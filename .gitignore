@@ -1,0 +1,16 @@
+# Unanchored: crates/retained-repair and testing/transport-conformance are
+# their own workspaces and build beside themselves.
+target/
+/testing/transport-conformance/results/
+
+# Per-session build output and cargo homes that sessions create in the repo
+# root. Never versioned.
+target-*/
+cargo-home-*/
+
+# Station and peer identities minted beside the working directory are private
+# keys: never committed.
+*.id
+
+# Not tracked: Cargo generates the lock in each checkout.
+Cargo.lock

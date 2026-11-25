@@ -53,7 +53,7 @@ murm-sync.workspace = true
 # Path + version: path is used during local workspace builds; version is
 # required for `cargo publish` to record the crates.io dependency.
 identity.workspace = true
-truchman = { version = "0.1.1", path = "../../../crates/truchman", optional = true }
+truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main", optional = true }
 # `time` paces `endpoint_addr`'s brief wait for iroh's interface discovery.
 tokio = { version = "1", features = ["io-util", "sync", "rt", "macros", "time"] }
 snow = { version = "0.10", optional = true }

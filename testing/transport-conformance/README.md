@@ -44,7 +44,7 @@ physical-throughput claim. Channels are ideal parallel transmitter lanes;
 receivers already know the channel plan, manifest cadence and slot clock.
 The [scenario guide](scenarios/README.md) explains the knobs and bounded JSON
 `--simulation-peer` run/checkpoint/resume interface. The
-[prototype profile](../../design_docs/2026-10-11_retained_repair_simulation_profile.md)
+[prototype profile](https://github.com/merely-made/retinue/blob/main/design_docs/2026-10-11_retained_repair_simulation_profile.md)
 records the authored schedule and exact narrow CBOR arrays; its field schema is
 [retained-repair-v1.cddl](scenarios/retained-repair-v1.cddl).
 

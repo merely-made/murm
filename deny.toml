@@ -1,5 +1,14 @@
-# cargo-deny configuration for native, which is its own workspace.
-# The rule and how a skip is argued are in the root deny.toml.
+# cargo-deny configuration for Murm.
+#
+# Two versions of one crate in a build are a defect: move the older version's
+# holder forward. Each skip below is a duplicate that cannot be removed from
+# here yet, with the holder that keeps it and what would remove it. A holder
+# that is our own manifest is updated, not skipped.
+#
+#   cargo deny --workspace --all-features check -D unmatched-skip bans
+#
+# The licence policy at the end came with this workspace from Retinue's root
+# deny.toml on 2026-11-25.
 
 [bans]
 multiple-versions = "deny"
@@ -107,3 +116,73 @@ skip = [
   { crate = "winnow@0.7.15", reason = "toml_edit 0.22.27 requires it, via emissary-util 0.4.0 (latest) under murm-i2p; goes when toml_edit moves to winnow 1" },
   { crate = "x509-parser@0.17.0", reason = "emissary-util 0.4.0 requires it, via emissary-util 0.4.0 (latest) under murm-i2p; goes when emissary-util moves to x509-parser 0.18" },
 ]
+
+[graph]
+# Check optional dependencies too, so nothing hides behind a feature flag.
+all-features = true
+
+[licenses]
+version = 2
+# Kept tight on purpose: a dependency that introduces any other license fails
+# this check and forces a review. GPL, LGPL and AGPL are never added.
+# LicenseRef-Reticulum is allowed for `retinue` and `tulle` only, through the
+# clarify entries below; they arrive with the opt-in Reticulum carrier.
+allow = [
+    "MPL-2.0",
+    "MIT",
+    "ISC",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "bzip2-1.0.6",
+    "LicenseRef-Reticulum",
+]
+confidence-threshold = 0.9
+
+[[licenses.clarify]]
+crate = "retinue"
+expression = "LicenseRef-Reticulum"
+license-files = [{ path = "LICENSE", hash = 0xa9865ee2 }]
+
+[[licenses.clarify]]
+crate = "tulle"
+expression = "LicenseRef-Reticulum"
+license-files = [{ path = "LICENSE", hash = 0xa9865ee2 }]
+
+# Per-crate exceptions for iroh, p2panda and the embedded emissary router. Each license
+# is permissive, and each is allowed only for the crates named here (owner's choice,
+# 2026-10-22), so a new crate under one of these licenses still fails until it is reviewed.
+[[licenses.exceptions]]
+crate = "async_io_stream"
+allow = ["Unlicense"]
+
+[[licenses.exceptions]]
+crate = "pharos"
+allow = ["Unlicense"]
+
+[[licenses.exceptions]]
+crate = "ws_stream_wasm"
+allow = ["Unlicense"]
+
+[[licenses.exceptions]]
+crate = "foldhash"
+allow = ["Zlib"]
+
+[[licenses.exceptions]]
+crate = "spez"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
+# Via emissary-core.
+[[licenses.exceptions]]
+crate = "tiny-keccak"
+allow = ["CC0-1.0"]

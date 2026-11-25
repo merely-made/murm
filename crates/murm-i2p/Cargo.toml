@@ -12,7 +12,7 @@ description = "An embedded emissary I2P router for murm hosts, handing out its S
 emissary-core = "0.4.0"
 emissary-util = "0.4.0"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
-truchman = { version = "0.1.1", path = "../../../crates/truchman" }
+truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main" }
 
 [dev-dependencies]
 retinue = { workspace = true, features = ["i2p"] }
