@@ -136,6 +136,7 @@ allow = [
     "BSD-1-Clause",
     "BSD-3-Clause",
     "Unicode-3.0",
+    "Zlib",
     "bzip2-1.0.6",
     "LicenseRef-Reticulum",
 ]
@@ -165,10 +166,6 @@ allow = ["Unlicense"]
 [[licenses.exceptions]]
 crate = "ws_stream_wasm"
 allow = ["Unlicense"]
-
-[[licenses.exceptions]]
-crate = "foldhash"
-allow = ["Zlib"]
 
 [[licenses.exceptions]]
 crate = "spez"
