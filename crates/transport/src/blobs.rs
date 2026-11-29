@@ -740,7 +740,9 @@ impl BlobStore {
     /// store that holds the blob.
     ///
     /// On success the bytes are persisted into this local store; you
-    /// can then call [`get_bytes`](Self::get_bytes) on the same hash.
+    /// can then call [`get_bytes`](Self::get_bytes) on the same hash. They
+    /// carry no tag, so a collecting store may take them on its next pass:
+    /// fetch with [`fetch_from_named`](Self::fetch_from_named) to keep them.
     #[tracing::instrument(
         level = "debug",
         skip(self, transport),
@@ -766,6 +768,12 @@ impl BlobStore {
     }
 
     /// Fetch a blob and retain it under a caller-owned stable tag.
+    ///
+    /// A temporary tag holds the hash from before the first byte until the
+    /// stable tag lands, so a collecting store cannot take the fetched bytes
+    /// in between. A failed or cancelled fetch drops it with nothing to undo,
+    /// which a stable tag taken early could not promise: it would replace
+    /// whatever the tag named before.
     pub async fn fetch_from_named(
         &self,
         transport: &crate::P2pandaTransport,
@@ -773,6 +781,12 @@ impl BlobStore {
         hash: BlobHash,
         tag: impl AsRef<[u8]>,
     ) -> Result<(), BlobError> {
+        let _held = self
+            .store()
+            .tags()
+            .temp_tag(hash.0)
+            .await
+            .map_err(|e| BlobError::Backend(format!("hold blob for fetch: {e:?}")))?;
         self.fetch_from(transport, peer, hash).await?;
         self.pin(tag, hash).await
     }
@@ -1093,6 +1107,74 @@ mod tests {
         assert!(bob_blobs.has(hash).await.unwrap());
         let got = bob_blobs.get_bytes(hash).await.unwrap();
         assert_eq!(got, payload);
+    }
+
+    /// A collecting store must not take a named fetch before its tag lands.
+    /// Bob collects every millisecond while pulling megabyte blobs from Alice,
+    /// so passes fall inside every transfer; each blob must arrive tagged and
+    /// whole. A fetch nobody serves leaves no tag behind.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_collecting_store_keeps_a_named_fetch_until_its_tag_lands() {
+        use crate::P2pandaTransport;
+        use identity::{IdentityProvider, InMemoryProvider};
+
+        let alice_provider = InMemoryProvider::from_seed([11; 32]);
+        let bob_provider = InMemoryProvider::from_seed([21; 32]);
+        let alice_blobs = BlobStore::new();
+        let bob_blobs = BlobStore::new_collecting(Duration::from_millis(1));
+        let alice_transport = P2pandaTransport::bind_with_blobs(
+            alice_provider.master_keypair(),
+            vec![],
+            Some(&alice_blobs),
+        )
+        .await
+        .unwrap();
+        let bob_transport = P2pandaTransport::bind_with_blobs(
+            bob_provider.master_keypair(),
+            vec![],
+            Some(&bob_blobs),
+        )
+        .await
+        .unwrap();
+        alice_transport
+            .add_peer(bob_transport.endpoint_addr().await.unwrap())
+            .await
+            .unwrap();
+        bob_transport
+            .add_peer(alice_transport.endpoint_addr().await.unwrap())
+            .await
+            .unwrap();
+        let alice_id = crate::PeerID::from_public_key(alice_provider.master_public_key());
+
+        for round in 0u8..8 {
+            let payload: Vec<u8> = (0..1usize << 20).map(|i| (i as u8) ^ round).collect();
+            let hash = alice_blobs.put_bytes(payload.clone()).await.unwrap();
+            let tag = [b"fetch-race/".as_slice(), &[round]].concat();
+            bob_blobs
+                .fetch_from_named(&bob_transport, alice_id, hash, &tag)
+                .await
+                .unwrap_or_else(|error| panic!("round {round}: {error:?}"));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            assert_eq!(bob_blobs.get_bytes(hash).await.unwrap().to_vec(), payload);
+        }
+
+        let missing = BlobHash::from_bytes([0xee; 32]);
+        assert!(
+            bob_blobs
+                .fetch_from_named(&bob_transport, alice_id, missing, b"fetch-race/missing")
+                .await
+                .is_err()
+        );
+        assert!(
+            bob_blobs
+                .store()
+                .tags()
+                .get(b"fetch-race/missing")
+                .await
+                .unwrap()
+                .is_none(),
+            "a failed fetch leaves no tag"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
