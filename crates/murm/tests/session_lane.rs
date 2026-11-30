@@ -404,11 +404,13 @@ mod p2panda {
         endpoint: &InMemoryProvider,
     ) -> (P2pandaTransport, P2pandaTransport, PeerID, PeerID) {
         let client = P2pandaTransport::builder_from_seed_ref(&endpoint.master_keypair().to_seed())
+            .loopback()
             .alpns(vec![alpn()])
             .bind()
             .await
             .expect("bind Murm client");
         let server = P2pandaTransport::builder_from_seed_ref(&server_key().to_seed())
+            .loopback()
             .alpns(vec![alpn()])
             .bind()
             .await

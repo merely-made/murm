@@ -431,10 +431,16 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
         "the premise: the application identity is a different key from the carrier's"
     );
 
-    let alice = P2pandaTransport::bind(&alice_carrier, vec![alpn.clone()])
+    let alice = P2pandaTransport::builder(&alice_carrier)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::bind(&bob_carrier, vec![alpn.clone()])
+    let bob = P2pandaTransport::builder(&bob_carrier)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind bob");
 

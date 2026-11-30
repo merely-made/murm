@@ -29,6 +29,9 @@
 //! against p2panda-net with gossip and mDNS spawned in the transport's order
 //! (ruling 60).
 //!
+//! Every shape binds loopback, as single-host tests do (long-runs D1); the
+//! transport and the p2panda-net baseline hand p2panda the same config.
+//!
 //! No libtest harness: the allocator is process-wide.
 
 #[path = "residue/mod.rs"]
@@ -36,19 +39,26 @@ mod residue;
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::pin::Pin;
 
 use muniment::{JsonCodec, MemoryBackend};
+use murm_sync::MunimentAddressBook;
 use p2panda_core::SigningKey;
 use p2panda_net::address_book::AddressBookStoreHandle;
 use p2panda_net::gossip::Gossip;
+use p2panda_net::iroh_endpoint::IrohConfig;
 use p2panda_net::iroh_mdns::MdnsDiscoveryMode;
 use p2panda_net::{AddressBook, Endpoint, MdnsDiscovery};
 use residue::*;
-use murm_sync::MunimentAddressBook;
-use transport::{P2pandaHostPolicy, P2pandaTransport, Transport};
+use transport::{BindIps, P2pandaHostPolicy, P2pandaTransport, Transport};
 
 const RUNS: usize = 5;
+
+/// mDNS opens a socket on every interface, which Windows raises a firewall
+/// prompt for even on a loopback bind: the mDNS shapes run on the Linux host
+/// and are skipped on Windows by name (long-runs D5 (4)).
+const MDNS_SHAPES: bool = !cfg!(windows);
 
 /// One armed run: the sizes of blocks freed uncleared, and of blocks still
 /// live at disarm, that held the seed.
@@ -104,6 +114,11 @@ fn spawn_endpoint(
     Box::pin(
         Endpoint::builder(address_book)
             .signing_key(SigningKey::from_bytes(seed))
+            .config(IrohConfig {
+                bind_ip_v4: Ipv4Addr::LOCALHOST,
+                bind_ip_v6: Ipv6Addr::LOCALHOST,
+                ..IrohConfig::default()
+            })
             .hooks(NoHook)
             .spawn(),
     )
@@ -179,15 +194,19 @@ async fn p2panda_net(seed: &'static [u8; 32], shape: Shape) {
 /// Between bind and close it asks each question that reads iroh's endpoint
 /// (ruling 54), so a message to p2panda's actor from any of them shows here.
 /// With `mdns`, the builder goes through the default host policy, as every
-/// overlay host's does (ruling 60).
+/// overlay host's does (ruling 60), bound to loopback.
 async fn transport(seed: &'static [u8; 32], shape: Shape) {
-    let builder = P2pandaTransport::builder_from_seed_ref(seed);
+    let builder = P2pandaTransport::builder_from_seed_ref(seed).loopback();
     let builder = match shape.gossip {
         true => builder.gossip(),
         false => builder,
     };
     let builder = match shape.mdns {
-        true => P2pandaHostPolicy::default().configure(builder),
+        true => P2pandaHostPolicy {
+            bind: BindIps::LOOPBACK,
+            ..P2pandaHostPolicy::default()
+        }
+        .configure(builder),
         false => builder,
     };
     let bound = builder.bind().await.unwrap();
@@ -205,6 +224,10 @@ async fn transport(seed: &'static [u8; 32], shape: Shape) {
 async fn iroh_alone(seed: &'static [u8; 32], mdns: bool) {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(iroh::SecretKey::from_bytes(seed))
+        .bind_addr(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .bind_addr(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+        .unwrap()
         .bind()
         .await
         .unwrap();
@@ -251,7 +274,13 @@ fn main() {
     plant(0, "transport seed", seed, true);
 
     let iroh = measure(&rt, "iroh endpoint alone", || iroh_alone(seed, false));
-    let iroh_mdns = measure(&rt, "iroh endpoint alone, mDNS", || iroh_alone(seed, true));
+    let iroh_mdns = match MDNS_SHAPES {
+        true => measure(&rt, "iroh endpoint alone, mDNS", || iroh_alone(seed, true)),
+        false => {
+            println!("seed residue: mDNS shapes skipped on Windows, run on the Linux host");
+            Vec::new()
+        },
+    };
     let [plain, gossip, policy] = [
         Shape {
             gossip: false,
@@ -270,28 +299,36 @@ fn main() {
     let net_gossip = measure(&rt, "p2panda-net alone, gossip", || {
         p2panda_net(seed, gossip)
     });
-    let net_policy = measure(&rt, "p2panda-net alone, gossip, mDNS", || {
-        p2panda_net(seed, policy)
-    });
+    let net_policy = match MDNS_SHAPES {
+        true => measure(&rt, "p2panda-net alone, gossip, mDNS", || {
+            p2panda_net(seed, policy)
+        }),
+        false => Vec::new(),
+    };
     let bare = measure(&rt, "transport", || transport(seed, plain));
     let with_gossip = measure(&rt, "transport, gossip", || transport(seed, gossip));
-    let with_policy = measure(&rt, "transport, default host policy", || {
-        transport(seed, policy)
-    });
+    let with_policy = match MDNS_SHAPES {
+        true => measure(&rt, "transport, default host policy", || {
+            transport(seed, policy)
+        }),
+        false => Vec::new(),
+    };
     clear_canaries();
     drop(rt);
 
     // iroh's own blocks are reported above, never failed on: they are its.
     // Which of the default policy's blocks iroh's mDNS lookup accounts for,
     // and which p2panda-net's mDNS actor adds (ruling 60), reported only.
-    println!(
-        "seed residue iroh mDNS lookup: blocks beyond iroh alone {:?}",
-        transports_own(&iroh_mdns, &iroh)
-    );
-    println!(
-        "seed residue p2panda-net mDNS: blocks beyond p2panda-net with gossip {:?}",
-        transports_own(&net_policy, &net_gossip)
-    );
+    if MDNS_SHAPES {
+        println!(
+            "seed residue iroh mDNS lookup: blocks beyond iroh alone {:?}",
+            transports_own(&iroh_mdns, &iroh)
+        );
+        println!(
+            "seed residue p2panda-net mDNS: blocks beyond p2panda-net with gossip {:?}",
+            transports_own(&net_policy, &net_gossip)
+        );
+    }
     drop((iroh, iroh_mdns));
     let mut failures = Vec::new();
     for (name, runs, baseline) in [
@@ -299,6 +336,9 @@ fn main() {
         ("transport, gossip", &with_gossip, &net_gossip),
         ("transport, default host policy", &with_policy, &net_policy),
     ] {
+        if runs.is_empty() {
+            continue;
+        }
         let own = transports_own(runs, baseline);
         println!("seed residue {name}: blocks (live, size) beyond p2panda-net {own:?}");
         if !own.is_empty() {

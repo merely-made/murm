@@ -23,6 +23,7 @@ async fn unassociated_key_binds_p2panda_and_links_to_no_persona() {
     let provider = InMemoryProvider::from_seed([61; 32]);
     let key = UnassociatedKeypair::generate();
     let transport = P2pandaTransport::builder_for(&key)
+        .loopback()
         .alpns(vec![Alpn::new("mere/test/v1")])
         .bind()
         .await
@@ -40,6 +41,7 @@ async fn derived_key_still_binds_p2panda() {
     let provider = InMemoryProvider::from_seed([62; 32]);
     let derived = provider.derived_keypair(b"anon").unwrap();
     let transport = P2pandaTransport::builder_for(&derived)
+        .loopback()
         .alpns(vec![Alpn::new("mere/test/v1")])
         .bind()
         .await

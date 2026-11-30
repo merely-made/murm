@@ -122,11 +122,13 @@ mod tests {
         let a = InMemoryProvider::from_seed([41; 32]);
         let b = InMemoryProvider::from_seed([42; 32]);
         let alice = P2pandaTransport::builder_for(&a.derived_keypair(b"ads").unwrap())
+            .loopback()
             .gossip()
             .bind()
             .await
             .unwrap();
         let bob = P2pandaTransport::builder_for(&b.derived_keypair(b"ads").unwrap())
+            .loopback()
             .gossip()
             .bind()
             .await

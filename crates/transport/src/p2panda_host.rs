@@ -11,7 +11,9 @@
 //! setup, overlay route seeding, endpoint reporting, and orderly endpoint
 //! shutdown.
 
-use crate::p2panda_transport::{KnownPeer, MdnsDiscoveryMode, P2pandaTransportBuilder, RelayUrl};
+use crate::p2panda_transport::{
+    BindIps, KnownPeer, MdnsDiscoveryMode, P2pandaTransportBuilder, RelayUrl,
+};
 use crate::{P2pandaTransport, PeerID, PeerPath, Transport, TransportError};
 
 /// Owner-selected network policy for a resident p2panda endpoint.
@@ -21,6 +23,9 @@ pub struct P2pandaHostPolicy {
     pub mdns: Option<MdnsDiscoveryMode>,
     /// Explicit relays trusted by the owner.
     pub relay_urls: Vec<RelayUrl>,
+    /// Where the endpoint binds: every interface unless a single-host test
+    /// asks for [`BindIps::LOOPBACK`] (long-runs D1).
+    pub bind: BindIps,
 }
 
 impl Default for P2pandaHostPolicy {
@@ -28,6 +33,7 @@ impl Default for P2pandaHostPolicy {
         Self {
             mdns: Some(MdnsDiscoveryMode::Active),
             relay_urls: Vec::new(),
+            bind: BindIps::WILDCARD,
         }
     }
 }
@@ -45,11 +51,13 @@ impl P2pandaHostPolicy {
             .collect()
     }
 
-    /// Apply owner-selected discovery and relay policy to a product builder.
+    /// Apply owner-selected bind, discovery and relay policy to a product
+    /// builder. The policy's bind replaces any the builder was given.
     pub fn configure<'a>(
         &self,
         mut builder: P2pandaTransportBuilder<'a>,
     ) -> P2pandaTransportBuilder<'a> {
+        builder = builder.bind_ips(self.bind);
         if let Some(mode) = &self.mdns {
             builder = builder.mdns(mode.clone());
         }
@@ -187,6 +195,7 @@ mod tests {
         let policy = P2pandaHostPolicy {
             mdns: None,
             relay_urls: Vec::new(),
+            bind: BindIps::LOOPBACK,
         };
         let personal = P2pandaOverlayHost::bind(
             P2pandaTransport::builder_from_seed([31; 32]).gossip(),

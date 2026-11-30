@@ -59,11 +59,13 @@ async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
         );
 
         let a_transport = P2pandaTransport::builder(alice.master_keypair())
+            .loopback()
             .gossip()
             .bind()
             .await
             .unwrap();
         let b_transport = P2pandaTransport::builder(bob.master_keypair())
+            .loopback()
             .gossip()
             .bind()
             .await

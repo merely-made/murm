@@ -81,11 +81,13 @@ async fn carry_conversation_drop(count: usize, body_len: usize) {
     authority.allow_reader(scope, bob_id.to_bytes());
     authority.retain(scope, hash);
     let provider = P2pandaTransport::builder(alice.master_keypair())
+        .loopback()
         .scoped_blobs(&owner, scope, authority)
         .bind()
         .await
         .unwrap();
     let client = P2pandaTransport::builder(bob.master_keypair())
+        .loopback()
         .bind()
         .await
         .unwrap();

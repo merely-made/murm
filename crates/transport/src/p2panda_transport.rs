@@ -79,6 +79,8 @@ use p2panda_net::{AddressBook, Discovery, MdnsDiscovery};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Mutex as TokioMutex, mpsc};
 
+mod bind;
+pub use bind::BindIps;
 mod bounded_accept;
 use bounded_accept::AcceptReceiver;
 pub use bounded_accept::{BoundedAcceptHandle, BoundedAcceptStats};
@@ -444,6 +446,7 @@ pub struct P2pandaTransportBuilder<'a> {
     discovery: Option<DiscoveryConfig>,
     gossip: bool,
     relay_urls: Vec<iroh::RelayUrl>,
+    bind: BindIps,
     /// Off only in the control test that proves the count matters.
     #[cfg(test)]
     connection_hook: bool,
@@ -515,6 +518,7 @@ impl<'a> P2pandaTransportBuilder<'a> {
             discovery: self.discovery,
             gossip: self.gossip,
             relay_urls: self.relay_urls,
+            bind: self.bind,
             #[cfg(test)]
             connection_hook: self.connection_hook,
         }
@@ -535,6 +539,19 @@ impl<'a> P2pandaTransportBuilder<'a> {
     pub fn relay_url(mut self, url: iroh::RelayUrl) -> Self {
         self.relay_urls.push(url);
         self
+    }
+
+    /// The addresses the endpoint binds; [`BindIps::WILDCARD`] unless set.
+    pub fn bind_ips(mut self, bind: BindIps) -> Self {
+        self.bind = bind;
+        self
+    }
+
+    /// Bind `127.0.0.1` and `::1` only, as single-host tests and fixtures do
+    /// (long-runs D1): nothing off this machine can reach the endpoint, so
+    /// no LAN traffic reaches it to raise a Windows firewall prompt.
+    pub fn loopback(self) -> Self {
+        self.bind_ips(BindIps::LOOPBACK)
     }
 
     /// Enable mDNS discovery so peers on the same local network auto-populate
@@ -647,6 +664,7 @@ impl P2pandaTransport {
             discovery: None,
             relay_urls: Vec::new(),
             gossip: false,
+            bind: BindIps::WILDCARD,
             #[cfg(test)]
             connection_hook: true,
         }
@@ -737,6 +755,7 @@ impl P2pandaTransport {
             discovery,
             gossip,
             relay_urls,
+            bind,
             #[cfg(test)]
             connection_hook,
         } = builder;
@@ -769,7 +788,8 @@ impl P2pandaTransport {
         // residue test).
         let spawn = {
             let mut endpoint_builder = Endpoint::builder(address_book.clone())
-                .signing_key(SigningKey::from_bytes(&signing_seed));
+                .signing_key(SigningKey::from_bytes(&signing_seed))
+                .config(bind::iroh_config(bind));
             #[cfg(not(test))]
             {
                 endpoint_builder = endpoint_builder.hooks(open.clone());
@@ -936,7 +956,9 @@ impl P2pandaTransport {
         // candidates a remote machine actually needs, not only the loopback
         // fallback below.
         let mut addr = iroh_ep.addr();
-        for _ in 0..40 {
+        // A loopback bind has no LAN candidates to wait for.
+        let wait = !self.bound_sockets().iter().all(|s| s.ip().is_loopback());
+        for _ in 0..if wait { 40 } else { 0 } {
             if addr.ip_addrs().any(|a| !a.ip().is_loopback()) {
                 break;
             }
@@ -959,6 +981,12 @@ impl P2pandaTransport {
             addr = addr.with_ip_addr(dial);
         }
         Ok(addr)
+    }
+
+    /// The sockets the endpoint is bound to, as the system reports them: how a
+    /// test shows its bind stayed on loopback.
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.iroh.bound_sockets()
     }
 
     /// Gracefully stop the underlying iroh endpoint.

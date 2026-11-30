@@ -386,6 +386,7 @@ async fn p2panda_reader_finds_a_topic_tagged_holder() {
         let alpn = alpn.clone();
         async move {
             P2pandaTransport::builder_from_seed_ref(&[seed; 32])
+                .loopback()
                 .alpns(vec![alpn])
                 .bind()
                 .await

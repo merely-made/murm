@@ -310,6 +310,7 @@ mod tests {
         let provider = Arc::new(InMemoryProvider::from_seed([50; 32]));
         let kp = provider.master_keypair().clone();
         let transport = P2pandaTransport::builder(&kp)
+            .loopback()
             .gossip()
             .bind()
             .await
@@ -340,11 +341,13 @@ mod tests {
         let bob_kp = bob_provider.master_keypair().clone();
 
         let alice_t = P2pandaTransport::builder(&alice_kp)
+            .loopback()
             .gossip()
             .bind()
             .await
             .expect("bind alice");
         let bob_t = P2pandaTransport::builder(&bob_kp)
+            .loopback()
             .gossip()
             .bind()
             .await
@@ -414,11 +417,13 @@ mod tests {
         let bob_kp = bob_provider.master_keypair().clone();
 
         let alice_t = P2pandaTransport::builder(&alice_kp)
+            .loopback()
             .gossip()
             .bind()
             .await
             .expect("bind alice");
         let bob_t = P2pandaTransport::builder(&bob_kp)
+            .loopback()
             .gossip()
             .bind()
             .await

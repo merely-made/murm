@@ -34,10 +34,12 @@ async fn a_peer_that_never_discloses_its_first_stream_releases_ingress_capacity(
         let server_key = server_id.derived_keypair(b"ingress-test").unwrap();
         let client_key = client_id.derived_keypair(b"ingress-test").unwrap();
         let server = P2pandaTransport::builder_for(&server_key)
+            .loopback()
             .bind()
             .await
             .unwrap();
         let client = P2pandaTransport::builder_for(&client_key)
+            .loopback()
             .bind()
             .await
             .unwrap();
@@ -116,6 +118,7 @@ async fn native_admission_and_captp_reuse_the_endpoint_alongside_another_service
         let other = Alpn::new("mere/ocapn-endpoint-reuse-test/v1");
         let server = Arc::new(
             P2pandaTransport::builder_for(&server_key)
+                .loopback()
                 .alpns(vec![other.clone()])
                 .bind()
                 .await
@@ -123,6 +126,7 @@ async fn native_admission_and_captp_reuse_the_endpoint_alongside_another_service
         );
         let client = Arc::new(
             P2pandaTransport::builder_for(&client_key)
+                .loopback()
                 .alpns(vec![other.clone()])
                 .bind()
                 .await

@@ -96,10 +96,16 @@ mod tests {
             let client_id = PeerID::from_public_key(client_key.public_key());
             let server_id = PeerID::from_public_key(server_key.public_key());
             let alpn = Alpn::new("mere/native-security-test/v1");
-            let client = P2pandaTransport::bind(&client_key, vec![alpn.clone()])
+            let client = P2pandaTransport::builder(&client_key)
+                .alpns(vec![alpn.clone()])
+                .loopback()
+                .bind()
                 .await
                 .unwrap();
-            let server = P2pandaTransport::bind(&server_key, vec![alpn.clone()])
+            let server = P2pandaTransport::builder(&server_key)
+                .alpns(vec![alpn.clone()])
+                .loopback()
+                .bind()
                 .await
                 .unwrap();
             client

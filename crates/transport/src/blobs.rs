@@ -1070,11 +1070,16 @@ mod tests {
         let alice_blobs = BlobStore::new();
         let bob_blobs = BlobStore::new();
 
-        let alice_transport =
-            P2pandaTransport::bind_with_blobs(&alice_kp, vec![], Some(&alice_blobs))
-                .await
-                .expect("alice bind");
-        let bob_transport = P2pandaTransport::bind_with_blobs(&bob_kp, vec![], Some(&bob_blobs))
+        let alice_transport = P2pandaTransport::builder(&alice_kp)
+            .blobs(&alice_blobs)
+            .loopback()
+            .bind()
+            .await
+            .expect("alice bind");
+        let bob_transport = P2pandaTransport::builder(&bob_kp)
+            .blobs(&bob_blobs)
+            .loopback()
+            .bind()
             .await
             .expect("bob bind");
 
@@ -1122,20 +1127,18 @@ mod tests {
         let bob_provider = InMemoryProvider::from_seed([21; 32]);
         let alice_blobs = BlobStore::new();
         let bob_blobs = BlobStore::new_collecting(Duration::from_millis(1));
-        let alice_transport = P2pandaTransport::bind_with_blobs(
-            alice_provider.master_keypair(),
-            vec![],
-            Some(&alice_blobs),
-        )
-        .await
-        .unwrap();
-        let bob_transport = P2pandaTransport::bind_with_blobs(
-            bob_provider.master_keypair(),
-            vec![],
-            Some(&bob_blobs),
-        )
-        .await
-        .unwrap();
+        let alice_transport = P2pandaTransport::builder(alice_provider.master_keypair())
+            .blobs(&alice_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
+        let bob_transport = P2pandaTransport::builder(bob_provider.master_keypair())
+            .blobs(&bob_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
         alice_transport
             .add_peer(bob_transport.endpoint_addr().await.unwrap())
             .await
@@ -1192,25 +1195,24 @@ mod tests {
         let alice_id = PeerID::from_public_key(alice.master_public_key());
         let access = BlobPeerAuthorizer::from_peers([bob_id.to_bytes()]);
 
-        let alice_transport = P2pandaTransport::bind_with_authorized_blobs(
-            alice.master_keypair(),
-            vec![],
-            &alice_blobs,
-            access,
-        )
-        .await
-        .unwrap();
-        let bob_transport =
-            P2pandaTransport::bind_with_blobs(bob.master_keypair(), vec![], Some(&bob_blobs))
-                .await
-                .unwrap();
-        let charlie_transport = P2pandaTransport::bind_with_blobs(
-            charlie.master_keypair(),
-            vec![],
-            Some(&charlie_blobs),
-        )
-        .await
-        .unwrap();
+        let alice_transport = P2pandaTransport::builder(alice.master_keypair())
+            .authorized_blobs(&alice_blobs, access)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
+        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+            .blobs(&bob_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
+        let charlie_transport = P2pandaTransport::builder(charlie.master_keypair())
+            .blobs(&charlie_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
         let alice_addr = alice_transport.endpoint_addr().await.unwrap();
         bob_transport.add_peer(alice_addr.clone()).await.unwrap();
         charlie_transport.add_peer(alice_addr).await.unwrap();
@@ -1277,26 +1279,29 @@ mod tests {
         authority.retain(space_b, shared);
 
         let host_a = P2pandaTransport::builder(alice_a.master_keypair())
+            .loopback()
             .scoped_blobs(&owner_blobs, space_a, authority.clone())
             .bind()
             .await
             .unwrap();
         let host_b = P2pandaTransport::builder(alice_b.master_keypair())
+            .loopback()
             .scoped_blobs(&owner_blobs, space_b, authority.clone())
             .bind()
             .await
             .unwrap();
-        let bob_transport =
-            P2pandaTransport::bind_with_blobs(bob.master_keypair(), vec![], Some(&bob_blobs))
-                .await
-                .unwrap();
-        let charlie_transport = P2pandaTransport::bind_with_blobs(
-            charlie.master_keypair(),
-            vec![],
-            Some(&charlie_blobs),
-        )
-        .await
-        .unwrap();
+        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+            .blobs(&bob_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
+        let charlie_transport = P2pandaTransport::builder(charlie.master_keypair())
+            .blobs(&charlie_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
         let host_a_addr = host_a.endpoint_addr().await.unwrap();
         let host_b_addr = host_b.endpoint_addr().await.unwrap();
         bob_transport.add_peer(host_a_addr.clone()).await.unwrap();
@@ -1415,21 +1420,23 @@ mod tests {
         });
         // The provider binds with no BlobStore of its own.
         let provider = P2pandaTransport::builder(alice.master_keypair())
+            .loopback()
             .scoped_source(source.clone(), scope)
             .bind()
             .await
             .unwrap();
-        let bob_transport =
-            P2pandaTransport::bind_with_blobs(bob.master_keypair(), vec![], Some(&bob_blobs))
-                .await
-                .unwrap();
-        let mallory_transport = P2pandaTransport::bind_with_blobs(
-            mallory.master_keypair(),
-            vec![],
-            Some(&mallory_blobs),
-        )
-        .await
-        .unwrap();
+        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+            .blobs(&bob_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
+        let mallory_transport = P2pandaTransport::builder(mallory.master_keypair())
+            .blobs(&mallory_blobs)
+            .loopback()
+            .bind()
+            .await
+            .unwrap();
         let addr = provider.endpoint_addr().await.unwrap();
         bob_transport.add_peer(addr.clone()).await.unwrap();
         mallory_transport.add_peer(addr).await.unwrap();

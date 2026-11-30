@@ -23,7 +23,10 @@ fn inputs_from(seed: [u8; 32]) -> (Ed25519Keypair, PeerID) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn raw_seed_constructor_preserves_peer_identity() {
     let (keypair, expected_peer) = make_inputs(41);
-    let transport = P2pandaTransport::bind_seed(keypair.to_seed(), vec![Alpn::new("mere/test/v1")])
+    let transport = P2pandaTransport::builder_from_seed(keypair.to_seed())
+        .alpns(vec![Alpn::new("mere/test/v1")])
+        .loopback()
+        .bind()
         .await
         .expect("bind from external identity seed");
 
@@ -36,10 +39,16 @@ async fn paired_p2panda_transports_round_trip_bytes() {
     let (alice_kp, alice_id) = make_inputs(1);
     let (bob_kp, bob_id) = make_inputs(2);
 
-    let alice = P2pandaTransport::bind(&alice_kp, vec![alpn.clone()])
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::bind(&bob_kp, vec![alpn.clone()])
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind bob");
 
@@ -105,10 +114,16 @@ async fn shutdown_keeps_a_small_final_frame_alive_until_acknowledged() {
     let alpn = Alpn::new("mere/final-frame/v1");
     let (alice_kp, alice_id) = make_inputs(11);
     let (bob_kp, bob_id) = make_inputs(12);
-    let alice = P2pandaTransport::bind(&alice_kp, vec![alpn.clone()])
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::bind(&bob_kp, vec![alpn.clone()])
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .expect("bind bob");
     alice
@@ -162,10 +177,16 @@ async fn shutdown_keeps_a_small_final_frame_alive_until_acknowledged() {
 async fn ticket_round_trips_identity_and_registers_the_peer() {
     let (alice_kp, alice_id) = make_inputs(30);
     let (bob_kp, _) = make_inputs(31);
-    let alice = P2pandaTransport::bind(&alice_kp, vec![Alpn::new("mere/test/v1")])
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .alpns(vec![Alpn::new("mere/test/v1")])
+        .loopback()
+        .bind()
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::bind(&bob_kp, vec![Alpn::new("mere/test/v1")])
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .alpns(vec![Alpn::new("mere/test/v1")])
+        .loopback()
+        .bind()
         .await
         .expect("bind bob");
 
@@ -186,7 +207,10 @@ async fn ticket_round_trips_identity_and_registers_the_peer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unregistered_alpn_accept_returns_error() {
     let (kp, _) = make_inputs(7);
-    let t = P2pandaTransport::bind(&kp, vec![Alpn::new("mere/test/v1")])
+    let t = P2pandaTransport::builder(&kp)
+        .alpns(vec![Alpn::new("mere/test/v1")])
+        .loopback()
+        .bind()
         .await
         .expect("bind");
     let err = t
@@ -196,7 +220,50 @@ async fn unregistered_alpn_accept_returns_error() {
     assert!(matches!(err, TransportError::AlpnNotRegistered));
 }
 
+/// The setting single-host tests use: every socket the endpoint holds is on
+/// loopback, and so is every address it hands a peer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loopback_bind_listens_on_loopback_only() {
+    let (kp, _) = make_inputs(13);
+    let t = P2pandaTransport::builder(&kp)
+        .loopback()
+        .bind()
+        .await
+        .unwrap();
+    let sockets = t.bound_sockets();
+    assert!(!sockets.is_empty());
+    assert!(
+        sockets.iter().all(|s| s.ip().is_loopback()),
+        "a loopback bind holds {sockets:?}"
+    );
+    let addr = t.endpoint_addr().await.unwrap();
+    assert!(addr.ip_addrs().all(|a| a.ip().is_loopback()), "{addr:?}");
+    t.close().await.unwrap();
+}
+
+/// A real run's bind, as built: every interface. Windows prompts for this
+/// executable, so it runs on the Linux host (long-runs D1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    windows,
+    ignore = "binds every interface: runs on the Linux host (long-runs D1)"
+)]
+async fn a_default_bind_listens_on_every_interface() {
+    let (kp, _) = make_inputs(14);
+    let t = P2pandaTransport::builder(&kp).bind().await.unwrap();
+    let sockets = t.bound_sockets();
+    assert!(
+        sockets.iter().any(|s| s.ip().is_unspecified()),
+        "a default bind holds {sockets:?}"
+    );
+    t.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    windows,
+    ignore = "opens an mDNS socket on every interface: runs on the Linux host (long-runs D5 (4))"
+)]
 async fn binds_with_mdns_discovery() {
     // The discovery capability wires up: the mDNS service spawns off the
     // same endpoint without error. (End-to-end LAN discovery is multi-host
@@ -219,6 +286,7 @@ async fn binds_with_random_walk_discovery() {
     // a multi-host deployment concern, not single-machine-deterministic.)
     let (kp, _) = make_inputs(11);
     let t = P2pandaTransport::builder(&kp)
+        .loopback()
         .alpns(vec![Alpn::new("mere/cable/v1")])
         .discovery()
         .bind()
@@ -228,6 +296,10 @@ async fn binds_with_random_walk_discovery() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    windows,
+    ignore = "opens an mDNS socket on every interface: runs on the Linux host (long-runs D5 (4))"
+)]
 async fn binds_with_mdns_and_random_walk_together() {
     // LAN (mDNS) and internet (random-walk) discovery coexist on one
     // endpoint; both handles are held.
@@ -255,11 +327,13 @@ async fn gossip_propagates_ops_between_subscribed_peers() {
     let (bob_kp, bob_id) = make_inputs(21);
 
     let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
         .expect("bind alice");
     let bob = P2pandaTransport::builder(&bob_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
@@ -331,11 +405,13 @@ async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     let (bob_kp, bob_id) = make_inputs(91);
 
     let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
         .expect("bind alice");
     let bob = P2pandaTransport::builder(&bob_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
@@ -462,11 +538,13 @@ async fn a_peer_tagged_before_its_address_is_joined_once_the_address_arrives() {
     let (alice_kp, _) = make_inputs(120);
     let (bob_kp, bob_id) = make_inputs(121);
     let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
         .expect("bind alice");
     let bob = P2pandaTransport::builder(&bob_kp)
+        .loopback()
         .gossip()
         .bind()
         .await
@@ -544,11 +622,17 @@ async fn joined_pair(
 ) {
     let (alice_kp, alice_id) = inputs_from(alice_seed);
     let (bob_kp, bob_id) = inputs_from(bob_seed);
-    let alice = P2pandaTransport::builder(&alice_kp).gossip().bind();
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
+        .gossip()
+        .bind();
     let alice = within("bind", Duration::from_secs(10), alice)
         .await
         .unwrap();
-    let bob = P2pandaTransport::builder(&bob_kp).gossip().bind();
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .loopback()
+        .gossip()
+        .bind();
     let bob = within("bind", Duration::from_secs(10), bob).await.unwrap();
     alice
         .add_peer(bob.endpoint_addr().await.unwrap())
@@ -813,8 +897,16 @@ async fn connections_the_transport_did_not_open_are_counted() {
     let mounted = b"mere/test/mounted/v1";
     let (alice_kp, alice_id) = make_inputs(142);
     let (bob_kp, bob_id) = make_inputs(143);
-    let alice = P2pandaTransport::bind(&alice_kp, Vec::new()).await.unwrap();
-    let bob = P2pandaTransport::bind(&bob_kp, Vec::new()).await.unwrap();
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
+        .bind()
+        .await
+        .unwrap();
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .loopback()
+        .bind()
+        .await
+        .unwrap();
     bob.protocol_endpoint()
         .accept(mounted, HoldOpen)
         .await
@@ -875,8 +967,15 @@ async fn a_peer_off_the_overlay_that_closes_reads_not_connected_within_a_second(
     let topic = [0x8d; 32];
     let (alice_kp, _) = make_inputs(148);
     let (bob_kp, bob_id) = make_inputs(149);
-    let alice = P2pandaTransport::bind(&alice_kp, Vec::new()).await.unwrap();
-    let bob = P2pandaTransport::bind(&bob_kp, vec![alpn.clone()])
+    let alice = P2pandaTransport::builder(&alice_kp)
+        .loopback()
+        .bind()
+        .await
+        .unwrap();
+    let bob = P2pandaTransport::builder(&bob_kp)
+        .alpns(vec![alpn.clone()])
+        .loopback()
+        .bind()
         .await
         .unwrap();
     alice
@@ -943,7 +1042,10 @@ async fn killed_peer_child() {
         return;
     };
     let (keypair, _) = make_inputs(seed.parse().expect("seed"));
-    let child = P2pandaTransport::bind(&keypair, vec![Alpn::new(KILLED_PEER_ALPN)])
+    let child = P2pandaTransport::builder(&keypair)
+        .alpns(vec![Alpn::new(KILLED_PEER_ALPN)])
+        .loopback()
+        .bind()
         .await
         .expect("bind the child");
     // Serial libtest prints its label without a newline before this fixture.
@@ -1022,7 +1124,7 @@ async fn killed_peer_off_the_overlay(
     use std::sync::atomic::{AtomicBool, Ordering};
     let topic = [seed; 32];
     let (keypair, _) = make_inputs(seed);
-    let mut builder = P2pandaTransport::builder(&keypair);
+    let mut builder = P2pandaTransport::builder(&keypair).loopback();
     if !hooked {
         builder = builder.without_connection_hook();
     }

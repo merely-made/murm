@@ -868,6 +868,10 @@ fn assert_vanished_peer(
 ///
 /// This is that configuration end to end. Before the fix it fails by timeout.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "binds every interface: runs on the Linux host (long-runs D1)"
+)]
 async fn a_wildcard_bind_connects_on_the_address_its_candidates_advertise() {
     a_wildcard_bind_connects(DriverPlacement::SharedRuntime).await;
 }
@@ -880,6 +884,10 @@ async fn a_wildcard_bind_connects_on_the_address_its_candidates_advertise() {
 /// wildcard bind is where getting that wrong shows up as a timeout rather than
 /// as an error, which is what makes this the right test to run twice.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "binds every interface: runs on the Linux host (long-runs D1)"
+)]
 async fn a_wildcard_bind_connects_on_its_advertised_address_on_a_dedicated_thread() {
     a_wildcard_bind_connects(DEDICATED).await;
 }

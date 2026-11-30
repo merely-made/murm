@@ -371,11 +371,13 @@ mod p2panda {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let alpn = Alpn::new(PROTOCOL);
         let holder = P2pandaTransport::builder_from_seed_ref(&[36; 32])
+            .loopback()
             .alpns(vec![alpn.clone()])
             .bind()
             .await
             .unwrap();
         let reader = P2pandaTransport::builder_from_seed_ref(&[37; 32])
+            .loopback()
             .bind()
             .await
             .unwrap();
@@ -420,6 +422,7 @@ mod p2panda {
             let alpn = alpn.clone();
             async move {
                 P2pandaTransport::builder_from_seed_ref(&[seed; 32])
+                    .loopback()
                     .alpns(vec![alpn])
                     .bind()
                     .await
