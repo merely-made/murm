@@ -117,6 +117,7 @@ fn spawn_endpoint(
             .config(IrohConfig {
                 bind_ip_v4: Ipv4Addr::LOCALHOST,
                 bind_ip_v6: Ipv6Addr::LOCALHOST,
+                portmapper: false,
                 ..IrohConfig::default()
             })
             .hooks(NoHook)
@@ -228,6 +229,7 @@ async fn iroh_alone(seed: &'static [u8; 32], mdns: bool) {
         .unwrap()
         .bind_addr(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
         .unwrap()
+        .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
         .bind()
         .await
         .unwrap();

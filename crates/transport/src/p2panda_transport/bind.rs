@@ -51,10 +51,13 @@ impl Default for BindIps {
 }
 
 /// p2panda's endpoint config for `bind`, everything else at p2panda's default.
+/// A loopback endpoint has no gateway to map, and UPnP's gateway search would
+/// bind a socket on every interface, so the portmapper goes off with it.
 pub(super) fn iroh_config(bind: BindIps) -> IrohConfig {
     IrohConfig {
         bind_ip_v4: bind.v4,
         bind_ip_v6: bind.v6,
+        portmapper: !bind.is_loopback(),
         ..IrohConfig::default()
     }
 }
@@ -75,20 +78,26 @@ mod tests {
         let config = iroh_config(builder.bind);
         assert_eq!(config.bind_ip_v4, Ipv4Addr::UNSPECIFIED);
         assert_eq!(config.bind_ip_v6, Ipv6Addr::UNSPECIFIED);
+        assert!(config.portmapper, "a wildcard bind keeps the portmapper on");
         assert_eq!(config, IrohConfig::default());
     }
 
     #[test]
-    fn loopback_is_both_families_and_nothing_else_changes() {
+    fn loopback_is_both_families_with_the_portmapper_off() {
         assert!(BindIps::LOOPBACK.is_loopback());
         assert!(!BindIps::WILDCARD.is_loopback());
         let config = iroh_config(BindIps::LOOPBACK);
         assert_eq!(config.bind_ip_v4, Ipv4Addr::LOCALHOST);
         assert_eq!(config.bind_ip_v6, Ipv6Addr::LOCALHOST);
+        assert!(
+            !config.portmapper,
+            "a loopback bind turns the portmapper off"
+        );
         assert_eq!(
             IrohConfig {
                 bind_ip_v4: Ipv4Addr::UNSPECIFIED,
                 bind_ip_v6: Ipv6Addr::UNSPECIFIED,
+                portmapper: true,
                 ..config
             },
             IrohConfig::default()
