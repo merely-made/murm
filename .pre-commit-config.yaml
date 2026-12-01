@@ -21,15 +21,15 @@ repos:
         language: system
         files: '(^|/)(Cargo\.toml|rust-toolchain\.toml|[^/]+\.rs)$'
         pass_filenames: false
-      - id: dependency-bans
-        name: dependency bans
-        entry: cargo deny --workspace --all-features check -D unmatched-skip bans
+      - id: convergence
+        name: convergence
+        entry: house convergence
         language: system
         pass_filenames: false
         always_run: true
-      - id: dependency-bans-crates-retained-repair
-        name: dependency bans crates/retained-repair
-        entry: cargo deny --manifest-path crates/retained-repair/Cargo.toml --workspace --all-features --config crates/retained-repair/deny.toml check -D unmatched-skip bans
+      - id: convergence-crates-retained-repair
+        name: convergence crates/retained-repair
+        entry: house convergence --manifest crates/retained-repair/Cargo.toml
         language: system
         pass_filenames: false
         always_run: true
