@@ -44,19 +44,19 @@
 //! [`endpoint_addr`]: P2pandaTransport::endpoint_addr
 //! [`add_peer`]: P2pandaTransport::add_peer
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::pin::Pin;
-use std::sync::{Arc, Mutex as StdMutex};
-use std::task::{Context, Poll};
+use std::net::SocketAddr;
+use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 
 use identity::CarrierKeypair;
 #[cfg(any(test, feature = "test-identity"))]
 use identity::Ed25519Keypair;
 use iroh::EndpointAddr;
-use iroh::endpoint::{Connection, RecvStream, SendStream};
+use iroh::endpoint::Connection;
+#[cfg(test)]
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh_tickets::endpoint::EndpointTicket;
 use p2panda_core::{SigningKey, Topic, VerifyingKey};
@@ -76,288 +76,23 @@ use muniment::{JsonCodec, MemoryBackend};
 use murm_sync::MunimentAddressBook;
 use p2panda_net::address_book::AddressBookStoreHandle;
 use p2panda_net::{AddressBook, Discovery, MdnsDiscovery};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::{Mutex as TokioMutex, mpsc};
 
 mod bind;
 pub use bind::BindIps;
-mod bounded_accept;
-use bounded_accept::AcceptReceiver;
-pub use bounded_accept::{BoundedAcceptHandle, BoundedAcceptStats};
-use zeroize::{Zeroize, Zeroizing};
+mod routes;
+pub use crate::iroh_carrier::{BoundedAcceptHandle, BoundedAcceptStats, P2pandaStream};
+use zeroize::Zeroize;
 
-#[cfg(feature = "noise")]
-mod native_security;
-mod open_connections;
-
-use open_connections::OpenConnections;
-
-use crate::blob_source::{SharedBlobSource, StoreBlobSource, plan_request};
+use crate::blob_source::{SharedBlobSource, StoreBlobSource};
 use crate::blobs::{BlobPeerAuthorizer, BlobReadAuthorizer, BlobScope, BlobStore};
-use crate::peer_route::{PeerPath, peer_addr};
+use crate::iroh_carrier::blob_protocols::{
+    AuthorizedBlobsProtocol, BlobServing, ScopedBlobsProtocol,
+};
+use crate::iroh_carrier::bounded_accept::AcceptQueues;
+use crate::iroh_carrier::open_connections::OpenConnections;
+use crate::iroh_carrier::{HeldSeed, hold};
+use crate::peer_route::PeerPath;
 use crate::{AcceptedSession, Alpn, PeerID, Transport, TransportError};
-
-/// A bidirectional p2panda-net QUIC stream presented as `AsyncRead + AsyncWrite`.
-///
-/// `_connection` is held so the QUIC connection stays open for the stream's life.
-pub struct P2pandaStream {
-    #[cfg(feature = "noise")]
-    local_peer: PeerID,
-    #[cfg(feature = "noise")]
-    service_protocol: Alpn,
-    send: SendStream,
-    recv: RecvStream,
-    _connection: Connection,
-    shutdown_ack: Option<Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>>,
-    shutdown_finished: bool,
-    shutdown_complete: bool,
-}
-
-#[cfg(feature = "sync-lane")]
-impl P2pandaStream {
-    pub(crate) fn connection(&self) -> &Connection {
-        &self._connection
-    }
-}
-
-impl std::fmt::Debug for P2pandaStream {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("P2pandaStream").finish_non_exhaustive()
-    }
-}
-
-impl AsyncRead for P2pandaStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        // Disambiguate to the tokio AsyncRead impl (RecvStream also has an
-        // inherent read with a different error type).
-        <RecvStream as AsyncRead>::poll_read(Pin::new(&mut self.recv), cx, buf)
-    }
-}
-
-impl AsyncWrite for P2pandaStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        <SendStream as AsyncWrite>::poll_write(Pin::new(&mut self.send), cx, buf)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        <SendStream as AsyncWrite>::poll_flush(Pin::new(&mut self.send), cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        if self.shutdown_complete {
-            return Poll::Ready(Ok(()));
-        }
-        if self.shutdown_ack.is_none() {
-            // Create this before finishing so `stopped` cannot miss the
-            // acknowledgement that all stream bytes reached the peer. The
-            // connection handle is the stream's last handle in the usual
-            // one-stream case; dropping it immediately after `finish` can
-            // otherwise race the peer reading a small final frame.
-            let stopped = self.send.stopped();
-            self.shutdown_ack = Some(Box::pin(async move {
-                match stopped.await {
-                    Ok(None) => Ok(()),
-                    Ok(Some(code)) => Err(std::io::Error::new(
-                        std::io::ErrorKind::ConnectionReset,
-                        format!("peer stopped stream before acknowledging final bytes: {code}"),
-                    )),
-                    Err(error) => Err(std::io::Error::from(error)),
-                }
-            }));
-        }
-        if !self.shutdown_finished {
-            match <SendStream as AsyncWrite>::poll_shutdown(Pin::new(&mut self.send), cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-                Poll::Ready(Ok(())) => self.shutdown_finished = true,
-            }
-        }
-        let acknowledgement = self
-            .shutdown_ack
-            .as_mut()
-            .expect("shutdown acknowledgement initialized");
-        match acknowledgement.as_mut().poll(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(result) => {
-                self.shutdown_ack = None;
-                self.shutdown_complete = result.is_ok();
-                Poll::Ready(result)
-            },
-        }
-    }
-}
-
-/// A queued inbound p2panda stream and the peer the transport authenticated.
-///
-/// The peer is captured in the handler, where the [`Connection`] is still in
-/// hand: `accept` drains a queue and no longer has it. `None` only if the
-/// remote key fails to decode, which would mean the connection is not usable
-/// as an authenticated peer anyway.
-struct QueuedStream {
-    stream: P2pandaStream,
-    peer: Option<PeerID>,
-    arrived_at: tokio::time::Instant,
-    _queue_permit: Option<tokio::sync::OwnedSemaphorePermit>,
-}
-
-/// Registered per ALPN on the p2panda-net endpoint; pushes each accepted
-/// bi-stream to a queue that [`Transport::accept`] drains.
-#[derive(Debug, Clone)]
-struct StreamQueueHandler {
-    tx: mpsc::UnboundedSender<QueuedStream>,
-    #[cfg(feature = "noise")]
-    local_peer: PeerID,
-    #[cfg(feature = "noise")]
-    service_protocol: Alpn,
-}
-
-impl ProtocolHandler for StreamQueueHandler {
-    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
-        let arrived_at = tokio::time::Instant::now();
-        // p2panda authenticates its connections, so the remote id is a
-        // transport fact (plan D4) and may be reported as the peer.
-        let peer = PeerID::from_bytes(connection.remote_id().as_bytes()).ok();
-        let (send, recv) = connection
-            .accept_bi()
-            .await
-            .map_err(AcceptError::from_err)?;
-        let _ = self.tx.send(QueuedStream {
-            stream: P2pandaStream {
-                #[cfg(feature = "noise")]
-                local_peer: self.local_peer,
-                #[cfg(feature = "noise")]
-                service_protocol: self.service_protocol.clone(),
-                send,
-                recv,
-                _connection: connection,
-                shutdown_ack: None,
-                shutdown_finished: false,
-                shutdown_complete: false,
-            },
-            peer,
-            arrived_at,
-            _queue_permit: None,
-        });
-        Ok(())
-    }
-}
-
-/// Domain-authorized wrapper around the ordinary iroh-blobs protocol.
-///
-/// Authorization is evaluated from the transport-authenticated remote key
-/// before the peer can name or read any hash in the store.
-struct AuthorizedBlobsProtocol {
-    inner: iroh_blobs::BlobsProtocol,
-    authorizer: BlobPeerAuthorizer,
-}
-
-/// Hash-scoped provider for iroh-blobs requests.
-///
-/// iroh authenticates the remote endpoint and parses each request. Murm asks
-/// the [`BlobSource`](crate::blob_source::BlobSource) about every named hash
-/// before any byte is written, then writes the source's verified stream for
-/// each blob in wire order.
-struct ScopedBlobsProtocol {
-    source: SharedBlobSource,
-    scope: BlobScope,
-}
-
-impl std::fmt::Debug for ScopedBlobsProtocol {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScopedBlobsProtocol")
-            .field("scope", &self.scope)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ProtocolHandler for ScopedBlobsProtocol {
-    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
-        use iroh_blobs::protocol::Request;
-        use iroh_blobs::util::SendStream as _;
-
-        let peer = *connection.remote_id().as_bytes();
-        while let Ok(mut pair) = iroh_blobs::provider::StreamPair::accept(
-            &connection,
-            iroh_blobs::provider::events::EventSender::DEFAULT,
-        )
-        .await
-        {
-            let request = match pair.read_request().await {
-                Ok(request) => request,
-                Err(_) => continue,
-            };
-            let Some(wanted) = plan_request(&*self.source, self.scope, &peer, &request).await
-            else {
-                connection.close(
-                    iroh_blobs::protocol::ERR_PERMISSION,
-                    b"hash is not authorized in this blob scope",
-                );
-                break;
-            };
-            let source = self.source.clone();
-            let scope = self.scope;
-            tokio::spawn(async move {
-                let tracker = match &request {
-                    Request::Get(get) => pair.get_request(|| get.clone()).await,
-                    Request::GetMany(many) => pair.get_many_request(|| many.clone()).await,
-                    _ => return,
-                };
-                let Ok(tracker) = tracker else { return };
-                let Ok(mut writer) = pair.into_writer(tracker).await else {
-                    return;
-                };
-                let sent: std::io::Result<()> = async {
-                    for item in wanted {
-                        let mut stream = source
-                            .export_bao(scope, &peer, item.hash, item.ranges)
-                            .await?;
-                        while let Some(piece) = stream.next().await? {
-                            writer.inner.send_bytes(piece).await?;
-                        }
-                    }
-                    writer.inner.sync().await
-                }
-                .await;
-                if sent.is_err() {
-                    let _ = writer.inner.reset(iroh_blobs::protocol::ERR_INTERNAL);
-                }
-            });
-        }
-        Ok(())
-    }
-}
-
-impl std::fmt::Debug for AuthorizedBlobsProtocol {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuthorizedBlobsProtocol")
-            .field("admitted_peers", &self.authorizer.peers().len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl ProtocolHandler for AuthorizedBlobsProtocol {
-    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
-        if !self.authorizer.allows(connection.remote_id().as_bytes()) {
-            return Err(AcceptError::from_err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "peer is not authorized for this blob store",
-            )));
-        }
-        self.inner.accept(connection).await
-    }
-
-    async fn shutdown(&self) {
-        self.inner.shutdown().await;
-    }
-}
-
-type AlpnQueues = Arc<StdMutex<HashMap<Alpn, Arc<TokioMutex<AcceptReceiver>>>>>;
 
 type AddressStore = MunimentAddressBook<MemoryBackend, JsonCodec>;
 
@@ -404,37 +139,6 @@ pub struct KnownPeer {
     /// Whether this node is subscribed to the topic's gossip, so `connected`
     /// is gossip's answer; false means the open-connection count gave it.
     pub on_overlay: bool,
-}
-
-/// How, and to whom, this transport serves iroh-blobs.
-///
-/// One choice rather than a store plus two optional authorizers: the three were
-/// mutually exclusive in every builder method that set them, and the reader of
-/// the bind path had to reconstruct that from a priority chain of `if let`s.
-enum BlobServing<'a> {
-    /// Do not register the blobs protocol at all.
-    None,
-    /// Serve the store to any peer that connects.
-    Plain(&'a BlobStore),
-    /// Serve only peers the domain-owned authorizer admits.
-    Authorized(&'a BlobStore, BlobPeerAuthorizer),
-    /// Serve only hashes retained by one scope, to that scope's readers.
-    Scoped(&'a BlobStore, BlobScope, BlobReadAuthorizer),
-    /// Serve only what a source allows for one scope, with no store in this
-    /// process.
-    Source(SharedBlobSource, BlobScope),
-}
-
-/// The seed a builder holds (vault lock ruling 51): boxed, so moving the
-/// builder through `bind`'s futures moves a pointer, and the bytes stay in
-/// one allocation, cleared when it drops. A `[u8; 32]` is `Copy`, and every
-/// future frame that took one by value kept a copy.
-type HeldSeed = Box<Zeroizing<[u8; 32]>>;
-
-fn hold(seed: &[u8; 32]) -> HeldSeed {
-    let mut held = Box::new(Zeroizing::new([0u8; 32]));
-    held.copy_from_slice(seed);
-    held
 }
 
 /// Builder for [`P2pandaTransport`]. Use the appropriate scoped-identity constructor on [`P2pandaTransport`].
@@ -614,7 +318,7 @@ pub struct P2pandaTransport {
     /// make atomically: a record only if none exists.
     address_store: AddressStore,
     peer_id: PeerID,
-    queues: AlpnQueues,
+    queues: AcceptQueues,
     /// mDNS discovery handle, held so the service keeps running while the
     /// transport is alive.
     _mdns: Option<Box<MdnsDiscovery>>,
@@ -815,26 +519,12 @@ impl P2pandaTransport {
             .endpoint()
             .await
             .map_err(|e| TransportError::Backend(format!("endpoint(): {e}")))?;
-        let queues: AlpnQueues = Arc::new(StdMutex::new(HashMap::new()));
+        let queues = AcceptQueues::default();
         for alpn in &alpns {
-            let (tx, rx) = mpsc::unbounded_channel();
             endpoint
-                .accept(
-                    alpn.as_bytes(),
-                    StreamQueueHandler {
-                        tx,
-                        #[cfg(feature = "noise")]
-                        local_peer: peer_id,
-                        #[cfg(feature = "noise")]
-                        service_protocol: alpn.clone(),
-                    },
-                )
+                .accept(alpn.as_bytes(), queues.unbounded(alpn, peer_id))
                 .await
                 .map_err(|e| TransportError::Backend(format!("accept register: {e}")))?;
-            queues.lock().unwrap().insert(
-                alpn.clone(),
-                Arc::new(TokioMutex::new(AcceptReceiver::Unbounded(rx))),
-            );
         }
 
         // One total match: each arm builds only the protocol it registers. The
@@ -950,37 +640,7 @@ impl P2pandaTransport {
     /// peer's [`add_peer`](Self::add_peer), or share as a
     /// [`ticket`](Self::ticket), so they can connect without discovery.
     pub async fn endpoint_addr(&self) -> Result<EndpointAddr, TransportError> {
-        let iroh_ep = &self.iroh;
-        // iroh discovers its direct (interface) addresses asynchronously just
-        // after bind; give it a beat so the address carries the LAN
-        // candidates a remote machine actually needs, not only the loopback
-        // fallback below.
-        let mut addr = iroh_ep.addr();
-        // A loopback bind has no LAN candidates to wait for.
-        let wait = !self.bound_sockets().iter().all(|s| s.ip().is_loopback());
-        for _ in 0..if wait { 40 } else { 0 } {
-            if addr.ip_addrs().any(|a| !a.ip().is_loopback()) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-            addr = iroh_ep.addr();
-        }
-        // Wildcard binds are not dialable as-is; add their loopback rewrite
-        // so same-machine pairs connect even on an interface-less host.
-        for sock in iroh_ep.bound_sockets() {
-            let dial = if sock.ip().is_unspecified() {
-                let ip = if sock.is_ipv4() {
-                    IpAddr::V4(Ipv4Addr::LOCALHOST)
-                } else {
-                    IpAddr::V6(Ipv6Addr::LOCALHOST)
-                };
-                SocketAddr::new(ip, sock.port())
-            } else {
-                sock
-            };
-            addr = addr.with_ip_addr(dial);
-        }
-        Ok(addr)
+        Ok(crate::iroh_carrier::endpoint_addr(&self.iroh).await)
     }
 
     /// The sockets the endpoint is bound to, as the system reports them: how a
@@ -1026,13 +686,7 @@ impl P2pandaTransport {
     /// ([`add_peer`](Self::add_peer)), and return its [`PeerID`] — so the caller
     /// can tag it ([`set_topics`](Self::set_topics)) to bootstrap an overlay.
     pub async fn add_peer_ticket(&self, ticket: &str) -> Result<PeerID, TransportError> {
-        let ticket: EndpointTicket = ticket
-            .trim()
-            .parse()
-            .map_err(|e| TransportError::Backend(format!("parse ticket: {e}")))?;
-        let addr = EndpointAddr::from(ticket);
-        let peer = PeerID::from_bytes(addr.id.as_bytes())
-            .map_err(|e| TransportError::Backend(format!("ticket peer id: {e}")))?;
+        let (peer, addr) = crate::iroh_carrier::parse_ticket(ticket)?;
         self.add_peer(addr).await?;
         Ok(peer)
     }
@@ -1267,19 +921,7 @@ impl P2pandaTransport {
     /// yields the same ticket string, letting a caller compare tickets to
     /// decide whether anything actually changed.
     pub async fn peer_ticket(&self, peer: PeerID) -> Result<Option<String>, TransportError> {
-        let endpoint = &self.iroh;
-        let id = iroh::PublicKey::from_bytes(&peer.to_bytes())
-            .map_err(|e| TransportError::Backend(format!("peer key: {e}")))?;
-        let Some(info) = endpoint.remote_info(id).await else {
-            return Ok(None);
-        };
-        let mut addrs: Vec<_> = info.into_addrs().map(|addr| addr.into_addr()).collect();
-        if addrs.is_empty() {
-            return Ok(None);
-        }
-        addrs.sort_by_key(|addr| format!("{addr:?}"));
-        let addr = EndpointAddr::from_parts(id, addrs);
-        Ok(Some(EndpointTicket::from(addr).to_string()))
+        crate::iroh_carrier::peer_ticket(&self.iroh, peer).await
     }
 
     /// Every address the endpoint holds for `peer`, each marked active when it
@@ -1292,21 +934,7 @@ impl P2pandaTransport {
     /// [`connected`](KnownPeer::connected) with no address active here, or not
     /// connected while one still is.
     pub async fn peer_paths(&self, peer: PeerID) -> Result<Vec<PeerPath>, TransportError> {
-        let endpoint = &self.iroh;
-        let id = iroh::PublicKey::from_bytes(&peer.to_bytes())
-            .map_err(|e| TransportError::Backend(format!("peer key: {e}")))?;
-        let Some(info) = endpoint.remote_info(id).await else {
-            return Ok(Vec::new());
-        };
-        let mut paths: Vec<PeerPath> = info
-            .addrs()
-            .map(|addr| PeerPath {
-                addr: peer_addr(addr.addr()),
-                active: matches!(addr.usage(), iroh::endpoint::TransportAddrUsage::Active),
-            })
-            .collect();
-        paths.sort_by(|a, b| a.addr.cmp(&b.addr));
-        Ok(paths)
+        crate::iroh_carrier::peer_paths(&self.iroh, peer).await
     }
 
     /// Open a raw iroh `Connection` to a peer for an arbitrary ALPN.
@@ -1341,18 +969,7 @@ impl Transport for P2pandaTransport {
             .open_bi()
             .await
             .map_err(|e| TransportError::Backend(format!("open_bi: {e}")))?;
-        Ok(P2pandaStream {
-            #[cfg(feature = "noise")]
-            local_peer: self.peer_id,
-            #[cfg(feature = "noise")]
-            service_protocol: alpn,
-            send,
-            recv,
-            _connection: conn,
-            shutdown_ack: None,
-            shutdown_finished: false,
-            shutdown_complete: false,
-        })
+        Ok(P2pandaStream::new(send, recv, conn, self.peer_id, alpn))
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<P2pandaStream>, TransportError> {

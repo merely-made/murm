@@ -1,0 +1,296 @@
+// Copyright 2026 Mark Alan Boykin
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+
+//! [`IrohTransportBuilder`] and the bind: the endpoint p2panda-net 0.12.2
+//! built, made here.
+
+use std::net::{SocketAddrV4, SocketAddrV6};
+use std::sync::Arc;
+use std::time::Duration;
+
+use iroh::address_lookup::AddressLookupBuilder;
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh::endpoint::{EndpointHooks, PortmapperConfig, QuicTransportConfig, presets};
+
+use super::IrohTransport;
+use super::network::{DEFAULT_NETWORK_ID, NetworkId, salted_alpn};
+use super::outcome::Outcomes;
+use super::protocols::{self, Protocols};
+use crate::blob_source::SharedBlobSource;
+use crate::blobs::{BlobPeerAuthorizer, BlobReadAuthorizer, BlobScope, BlobStore};
+use crate::iroh_carrier::blob_protocols::{BlobHandler, BlobServing};
+use crate::iroh_carrier::bounded_accept::AcceptQueues;
+use crate::iroh_carrier::open_connections::OpenConnections;
+use crate::iroh_carrier::{BindIps, HeldSeed};
+use crate::{Alpn, PeerID, TransportError};
+
+/// Idle time before a keep-alive, p2panda-net's: lower than both peers' idle
+/// timeout.
+pub const DEFAULT_KEEP_ALIVE: Duration = Duration::from_secs(5);
+/// Inactivity before a connection times out, p2panda-net's.
+pub const DEFAULT_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Outcome records buffered for a subscriber that falls behind.
+pub const DEFAULT_OUTCOME_CAPACITY: usize = 256;
+
+/// One deferred change to iroh's endpoint builder: a hook or an address
+/// lookup the caller supplied.
+type EndpointStep = Box<dyn FnOnce(iroh::endpoint::Builder) -> iroh::endpoint::Builder + Send>;
+
+/// Builder for [`IrohTransport`]. Start one with the scoped-identity
+/// constructors on [`IrohTransport`].
+pub struct IrohTransportBuilder<'a> {
+    pub(super) signing_seed: HeldSeed,
+    alpns: Vec<Alpn>,
+    blobs: BlobServing<'a>,
+    relay_urls: Vec<iroh::RelayUrl>,
+    pub(super) bind: BindIps,
+    pub(super) network_id: NetworkId,
+    keep_alive: Duration,
+    max_idle_timeout: Duration,
+    outcome_capacity: usize,
+    steps: Vec<EndpointStep>,
+}
+
+impl<'a> IrohTransportBuilder<'a> {
+    pub(super) fn new(signing_seed: HeldSeed) -> Self {
+        Self {
+            signing_seed,
+            alpns: Vec::new(),
+            blobs: BlobServing::None,
+            relay_urls: Vec::new(),
+            bind: BindIps::WILDCARD,
+            network_id: DEFAULT_NETWORK_ID,
+            keep_alive: DEFAULT_KEEP_ALIVE,
+            max_idle_timeout: DEFAULT_MAX_IDLE_TIMEOUT,
+            outcome_capacity: DEFAULT_OUTCOME_CAPACITY,
+            steps: Vec::new(),
+        }
+    }
+
+    /// Mere-defined ALPNs to register, salted; each gets its own accept queue.
+    pub fn alpns(mut self, alpns: Vec<Alpn>) -> Self {
+        self.alpns = alpns;
+        self
+    }
+
+    /// Serve the iroh-blobs protocol against the given store.
+    pub fn blobs<'b>(self, store: &'b BlobStore) -> IrohTransportBuilder<'b> {
+        self.serving(BlobServing::Plain(store))
+    }
+
+    /// Serve blobs only to peers admitted by the domain-owned authorizer.
+    pub fn authorized_blobs<'b>(
+        self,
+        store: &'b BlobStore,
+        authorizer: BlobPeerAuthorizer,
+    ) -> IrohTransportBuilder<'b> {
+        self.serving(BlobServing::Authorized(store, authorizer))
+    }
+
+    /// Serve only hashes retained by `scope` to that scope's current readers.
+    pub fn scoped_blobs<'b>(
+        self,
+        store: &'b BlobStore,
+        scope: BlobScope,
+        authorizer: BlobReadAuthorizer,
+    ) -> IrohTransportBuilder<'b> {
+        self.serving(BlobServing::Scoped(store, scope, authorizer))
+    }
+
+    /// Serve `scope` from a [`BlobSource`](crate::blob_source::BlobSource)
+    /// instead of a store held here.
+    pub fn scoped_source<'b>(
+        self,
+        source: SharedBlobSource,
+        scope: BlobScope,
+    ) -> IrohTransportBuilder<'b> {
+        self.serving(BlobServing::Source(source, scope))
+    }
+
+    fn serving<'b>(self, blobs: BlobServing<'b>) -> IrohTransportBuilder<'b> {
+        IrohTransportBuilder {
+            signing_seed: self.signing_seed,
+            alpns: self.alpns,
+            blobs,
+            relay_urls: self.relay_urls,
+            bind: self.bind,
+            network_id: self.network_id,
+            keep_alive: self.keep_alive,
+            max_idle_timeout: self.max_idle_timeout,
+            outcome_capacity: self.outcome_capacity,
+            steps: self.steps,
+        }
+    }
+
+    /// Register an iroh relay. None by default: without one a peer is
+    /// reachable only at a directly routable address the other side knows.
+    pub fn relay_url(mut self, url: iroh::RelayUrl) -> Self {
+        self.relay_urls.push(url);
+        self
+    }
+
+    /// The addresses the endpoint binds; [`BindIps::WILDCARD`] unless set.
+    pub fn bind_ips(mut self, bind: BindIps) -> Self {
+        self.bind = bind;
+        self
+    }
+
+    /// Bind `127.0.0.1` and `::1` only, as single-host tests and fixtures do
+    /// (long-runs D1).
+    pub fn loopback(self) -> Self {
+        self.bind_ips(BindIps::LOOPBACK)
+    }
+
+    /// The network id Mere ALPNs are salted with; [`DEFAULT_NETWORK_ID`]
+    /// unless set. Peers on different ids cannot negotiate them.
+    pub fn network_id(mut self, network_id: NetworkId) -> Self {
+        self.network_id = network_id;
+        self
+    }
+
+    /// Idle time before a keep-alive; [`DEFAULT_KEEP_ALIVE`] unless set.
+    pub fn keep_alive(mut self, interval: Duration) -> Self {
+        self.keep_alive = interval;
+        self
+    }
+
+    /// Inactivity before a connection times out;
+    /// [`DEFAULT_MAX_IDLE_TIMEOUT`] unless set.
+    pub fn max_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.max_idle_timeout = timeout;
+        self
+    }
+
+    /// Outcome records buffered per subscriber;
+    /// [`DEFAULT_OUTCOME_CAPACITY`] unless set.
+    pub fn outcome_capacity(mut self, capacity: usize) -> Self {
+        self.outcome_capacity = capacity;
+        self
+    }
+
+    /// Install an iroh endpoint hook, after the transport's own
+    /// open-connection hook.
+    pub fn hooks(mut self, hooks: impl EndpointHooks + 'static) -> Self {
+        self.steps
+            .push(Box::new(move |builder| builder.hooks(hooks)));
+        self
+    }
+
+    /// Add an address lookup consulted after the transport's own store.
+    pub fn address_lookup(mut self, lookup: impl AddressLookupBuilder) -> Self {
+        self.steps
+            .push(Box::new(move |builder| builder.address_lookup(lookup)));
+        self
+    }
+
+    /// Bind the endpoint. Consumes the builder.
+    pub async fn bind(self) -> Result<IrohTransport, TransportError> {
+        bind(self).await
+    }
+}
+
+fn quic_config(
+    keep_alive: Duration,
+    idle: Duration,
+) -> Result<QuicTransportConfig, TransportError> {
+    let idle = idle
+        .try_into()
+        .map_err(|e| TransportError::Backend(format!("max idle timeout: {e}")))?;
+    Ok(QuicTransportConfig::builder()
+        .keep_alive_interval(keep_alive)
+        .max_idle_timeout(Some(idle))
+        .build())
+}
+
+/// The portmapper setting for `bind`: a loopback endpoint has no gateway to
+/// map, and UPnP's search would bind a socket on every interface.
+pub(super) fn portmapper(bind: BindIps) -> PortmapperConfig {
+    match bind.is_loopback() {
+        false => PortmapperConfig::default(),
+        true => PortmapperConfig::Disabled,
+    }
+}
+
+async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, TransportError> {
+    let IrohTransportBuilder {
+        signing_seed,
+        alpns,
+        blobs,
+        relay_urls,
+        bind,
+        network_id,
+        keep_alive,
+        max_idle_timeout,
+        outcome_capacity,
+        steps,
+    } = builder;
+    let peer_id = PeerID::from_bytes(
+        iroh::SecretKey::from_bytes(&signing_seed)
+            .public()
+            .as_bytes(),
+    )
+    .map_err(|error| TransportError::Backend(format!("transport key: {error}")))?;
+    let transport_config = quic_config(keep_alive, max_idle_timeout)?;
+    let lookup = MemoryLookup::new();
+    let open = OpenConnections::default();
+    let invalid = |e: iroh::endpoint::InvalidSocketAddr| {
+        TransportError::Backend(format!("bind address: {e}"))
+    };
+    // iroh's builder carries the secret key by value: built in a statement
+    // with no await and boxed, so it lives in its own allocation, and the
+    // held seed is cleared once iroh has the key (ruling 51).
+    let binding = {
+        let mut endpoint = iroh::Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(relay_urls.into_iter().collect()))
+            .address_lookup(lookup.clone())
+            .secret_key(iroh::SecretKey::from_bytes(&signing_seed))
+            .transport_config(transport_config)
+            .hooks(open.clone())
+            .portmapper_config(portmapper(bind))
+            .bind_addr(SocketAddrV4::new(bind.v4, 0))
+            .map_err(invalid)?
+            .bind_addr(SocketAddrV6::new(bind.v6, 0, 0, 0))
+            .map_err(invalid)?;
+        for step in steps {
+            endpoint = step(endpoint);
+        }
+        Box::pin(endpoint.bind())
+    };
+    drop(signing_seed);
+    let endpoint = binding
+        .await
+        .map_err(|e| TransportError::Backend(format!("endpoint: {e}")))?;
+
+    let protocols = Protocols::default();
+    let queues = AcceptQueues::default();
+    for alpn in &alpns {
+        protocols.insert(
+            &endpoint,
+            salted_alpn(alpn.as_bytes(), &network_id),
+            Arc::new(queues.unbounded(alpn, peer_id)),
+        );
+    }
+    if let Some(handler) = BlobHandler::from_serving(blobs) {
+        protocols.insert(
+            &endpoint,
+            salted_alpn(iroh_blobs::ALPN, &network_id),
+            Arc::new(handler),
+        );
+    }
+    let outcomes = Outcomes::new(outcome_capacity);
+    let accept_loop = protocols::spawn(endpoint.clone(), protocols.clone(), outcomes.clone());
+    Ok(IrohTransport {
+        endpoint,
+        peer_id,
+        network_id,
+        lookup,
+        queues,
+        protocols,
+        open,
+        outcomes,
+        _accept_loop: accept_loop,
+    })
+}
