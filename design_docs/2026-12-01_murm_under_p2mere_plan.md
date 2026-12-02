@@ -349,6 +349,18 @@ Question: Upstream's rewrite deletes `poller.rs`, where the fork's shutdown drai
 
 Links: area transport · governs A1 · summary on the sync rewrite a fork patch is re-ported only where its guarantee test fails unpatched
 
+### murm_under_p2mere D27 — stickleback holds the fork at 0.12
+
+Question: eidetic's `stickleback` requires p2mere `"0.12.1"`, which excludes 0.13.0, so Murm's graph carries two copies of core, store and encryption and `murm-sync` fails on mismatched types. Against 0.13.0, with only its four bounds changed, `stickleback` passes 104 unit and 5 integration tests (eidetic `3c38baf`, all features). How does it move? **Ruled 2026-12-02: an eidetic worktree, landing together.** One commit sets the four bounds to `>=0.13.0`; Murm's branch builds against it through a local, uncommitted patch; eidetic main moves in the same step as the p2mere publish and the Murm landing, after the publish go-ahead. Loosening eidetic main first, and renumbering the fork 0.12.3 (reversing D25), were the options not taken. New; refines D25.
+
+Links: area transport · governs A3 · A4 · summary stickleback's fork bounds move to 0.13 in an eidetic worktree that lands with the p2mere publish and Murm
+
+### murm_under_p2mere D28 — when the eight fork consumers move
+
+Question: D25 said a repo would carry two copies of `p2mere-core` until a one-line edit per crate. That understated it: once eidetic main moves to 0.13.0, a repo that passes fork types through `stickleback` can stop compiling on a fresh resolve until its own bounds move. Files using both: gemot 33, graphshell 11, distillery 10, knot-editor 8, mere 2; isocosm, turnstone and retinue 0. D17 let turnstone, gemot, graphshell, isocosm and knot-editor break at the flip and move after; distillery, mere and retinue were not in it. How do the eight move? **Ruled 2026-12-02: prepare all eight first.** Each repo gets a worktree with its bounds and callers moved and compiling before anything is published; then eidetic, p2mere, Murm and the eight land in one window. Break then fix forward, and preparing only the three new ones, were the options not taken. Supersedes D17's "consumer repos move straight after"; D17's deletion of `P2pandaTransport` at the flip stands.
+
+Links: area transport · replaces part of murm_under_p2mere D17 · governs A3 · A4 · summary all eight fork consumers are moved and compiling in worktrees before the publish; everything lands in one window
+
 ## Findings
 
 Verified against source during the audit.
@@ -394,6 +406,8 @@ Verified against source during the audit.
 2026-12-02: on the branch, not yet on main: `murm-overlay` (`c42d41a`), the flip and the deletion of `P2pandaTransport` (`19efb5f`), dial-back and the fallible signer (`4d35bcc`), the bind-stack settings (`165dfd1`), iroh-blobs 0.105 (`8d8830e`). D18's outcome recorded; D19 re-ruled; D20 to D23 ruled. Still to do before it lands: D20's gossip port, D21's sync rewrite, D23's setting and test, then the full verification again.
 
 2026-12-02: on the branch: D20's gossip port (`daa55a4`), D23's setting and test (`f2cdf42`). D24 to D26 ruled. Still to do before it lands: the fork's 0.8.2 intake as p2mere 0.13.0 (D20's three small fixes, D21, D24, D25), the rewrite ported into `murm-overlay` (D21, D26), then the full verification again.
+
+2026-12-02: the fork intake is on p2mere branch `intake-0.8.2` (not pushed, not published); the rewrite port into `murm-overlay` is under way, uncommitted. D27 and D28 ruled. The landing now waits for: the port and `murm-sync`, eidetic branch `p2mere-0.13`, and worktrees of distillery, gemot, graphshell, isocosm, knot-editor, mere, retinue and turnstone compiling against all three.
 
 ## Risks, and what this leaves alone
 
