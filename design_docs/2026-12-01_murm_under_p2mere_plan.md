@@ -295,6 +295,18 @@ Question: The plan kept `P2pandaTransport` in `mere-transport` until A4 while A3
 
 Links: area transport · governs A3 · A4 · summary P2pandaTransport is deleted in the same landing as the edge flip; consumers move after
 
+### murm_under_p2mere D18 — seed copies iroh's bind leaves on worker stacks
+
+Question: The overlay half of the seed residue test showed extra freed blocks holding the seed (280, 376 and 1,824 bytes) that the carrier alone never shows: 1 in 120 idle runs, then 0 in 1,100; under load, 2 of 8 processes. The source is iroh's own `Endpoint::bind`, which leaves 11 to 43 copies of the seed in the worker thread's dead stack; code that boxes a message afterwards (ractor, when a gossip handle drops) copies stale stack bytes into the heap. The old carrier bound iroh the same way, and the old test hid it inside its baseline. What do we do about the stack copies? **Ruled 2026-12-02: measure both fixes this round.** The lane tries driving bind on a short-lived thread and wiping a configurable depth of stack after bind, counts copies left on worker stacks, and keeps whichever reaches zero, as a setting. If neither does, the flip lands with the finding recorded and the fix becomes its own step. Landing first, and ruling it outside the tracker's claim, were the options not taken. New; governs the A3 landing.
+
+Links: area transport · governs A3 · summary measure thread-bind and stack-wipe against iroh's bind-time seed copies; keep the one that reaches zero
+
+### murm_under_p2mere D19 — blobs lost to the collector on memory stores
+
+Question: iroh-blobs 0.103.1's collector, on its memory store, deletes any blob written while a pass runs, tagged or not: the memory store never fills the `protected` set its disk store fills on write and on tag set (`store/fs/meta.rs:382`, `:443`). A test with 4,000 filler tags, a 1 ms interval and 2,000 small puts loses a tagged blob in 10 of 10 runs on main's code. Disk-backed collecting stores are not affected. The flip did not cause it, but made the existing fetch test fail 8 runs in 40 where the old carrier failed 1. How do we close it? **Ruled 2026-12-02: our own collector.** For collecting memory stores, about 80 lines of our own mark-and-sweep over iroh-blobs' public API replace its `GcConfig`. A put or fetch holds its hash from before the bytes land until the next pass starts, and the sweep checks holds under a short lock before each delete. No fork of iroh-blobs; it lands with the flip. Backing memory stores with the disk store, making puts wait for a pass, and ledgering it for later were the options not taken. New; outside this plan's subject, recorded here because it lands with A3.
+
+Links: area transport · governs A3 · summary collecting memory blob stores run Murm's own collector with holds; iroh-blobs is not forked
+
 ## Findings
 
 Verified against source during the audit.
@@ -315,6 +327,9 @@ Verified against source during the audit.
 - 2026-12-02 (A1 assessment): at 0.12.2 the moving set is about 12,260 lines with tests: address book 1,623, discovery 1,574, gossip 2,753, mDNS 723, sync manager 3,668, shared helpers 1,568 (`addrs`, `codec`, `utils`, `watchers`), and two endpoint pieces 355 (`user_data.rs`, `discovery.rs`). 0.12.2 differs from 0.12.1 only in the endpoint module and `test_utils.rs`.
 - 2026-12-02 (A1 assessment): the moved code asks little of the endpoint: `node_id`, `network_id`, the raw `iroh::Endpoint` (one use), `accept` (three sites: discovery, gossip, sync), `connect` and `connect_with_config` (one each), the salt function (gossip), and connection outcomes, which the endpoint actors report to the address book today.
 - 2026-12-02 (A1 assessment): the fork's umbrella crate depends on net with default features (`p2panda/Cargo.toml`), so it loses that module when the fork drops net. Distillery's one hit for the name is a string in a JSON receipt, not a use.
+- 2026-12-02 (A3): the old endpoint actor dialled a peer by id from the address book and then from addresses observed on authenticated inbound connections (`p2mere-net` 0.12.2 `iroh_endpoint/actors/endpoint.rs:267`). The overlay host keeps that order for Mere ALPN dials.
+- 2026-12-02 (A3): `murm-overlay`'s seam is one trait, `Carrier`: hand over the endpoint, report the network id, mount a protocol, withdraw it, dial an address, stream connection outcomes. Withdrawing is needed because the carrier, not the overlay, now owns the protocol table.
+- 2026-12-02 (A3): notochord's `CarrierKind::P2panda` is in Dramatis; `TransportKind::Iroh` maps to it until that repo renames it (D10).
 
 ## Progress
 
