@@ -32,6 +32,8 @@ The plans that govern this code are still in Retinue's `design_docs`:
 [transport consolidation](https://github.com/merely-made/retinue/blob/main/design_docs/2026-10-28_transport_consolidation_plan.md)
 and
 [secure sessions and live interaction](https://github.com/merely-made/retinue/blob/main/design_docs/2026-10-29_secure_sessions_and_live_interaction_plan.md).
+The plan for Murm owning the endpoint is
+[Murm under p2mere](design_docs/2026-12-01_murm_under_p2mere_plan.md).
 
 ## Building
 
