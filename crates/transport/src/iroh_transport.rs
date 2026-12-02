@@ -42,7 +42,7 @@ mod signer;
 
 pub use builder::{
     DEFAULT_BIND_WIPE, DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT, DEFAULT_OUTCOME_CAPACITY,
-    IrohTransportBuilder,
+    DEFAULT_SEGMENTATION_OFFLOAD, IrohTransportBuilder,
 };
 pub use network::{DEFAULT_NETWORK_ID, NetworkId};
 pub use outcome::{ConnectionDirection, ConnectionOutcome};

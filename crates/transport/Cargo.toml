@@ -118,6 +118,12 @@ required-features = ["iroh"]
 name = "unassociated_key"
 required-features = ["iroh"]
 
+# Replies while two carriers connect both ways, by segmentation offload
+# setting (iroh #4708; murm_under_p2mere D23).
+[[test]]
+name = "both_ways"
+required-features = ["iroh"]
+
 [dev-dependencies]
 insigne = { workspace = true, features = ["verify"] }
 # The seed residue test's tracker (personae's) runs its own positive control.

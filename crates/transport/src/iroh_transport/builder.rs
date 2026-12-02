@@ -37,6 +37,11 @@ pub const DEFAULT_OUTCOME_CAPACITY: usize = 256;
 /// Stack zeroed after a bind when [`IrohTransportBuilder::wipe_after_bind`]
 /// is on: above the deepest seed copy measured below the bind (48 KiB).
 pub const DEFAULT_BIND_WIPE: usize = 128 * 1024;
+/// Whether QUIC sends go through the kernel's segmentation offload unless
+/// set. Off on Windows: iroh #4708 reports replies on an accepted connection
+/// lost there when the two peers also hold a connection the other way.
+/// `tests/both_ways.rs` measures it (murm_under_p2mere D23).
+pub const DEFAULT_SEGMENTATION_OFFLOAD: bool = !cfg!(windows);
 
 /// One deferred change to iroh's endpoint builder: a hook or an address
 /// lookup the caller supplied.
@@ -57,6 +62,7 @@ pub struct IrohTransportBuilder<'a> {
     steps: Vec<EndpointStep>,
     bind_thread: bool,
     bind_wipe: usize,
+    segmentation_offload: bool,
 }
 
 impl<'a> IrohTransportBuilder<'a> {
@@ -74,6 +80,7 @@ impl<'a> IrohTransportBuilder<'a> {
             steps: Vec::new(),
             bind_thread: false,
             bind_wipe: 0,
+            segmentation_offload: DEFAULT_SEGMENTATION_OFFLOAD,
         }
     }
 
@@ -131,6 +138,7 @@ impl<'a> IrohTransportBuilder<'a> {
             steps: self.steps,
             bind_thread: self.bind_thread,
             bind_wipe: self.bind_wipe,
+            segmentation_offload: self.segmentation_offload,
         }
     }
 
@@ -211,6 +219,14 @@ impl<'a> IrohTransportBuilder<'a> {
         self
     }
 
+    /// Send QUIC batches through the kernel's segmentation offload;
+    /// [`DEFAULT_SEGMENTATION_OFFLOAD`] unless set. Applies to accepted
+    /// connections and to dials that bring no QUIC settings of their own.
+    pub fn segmentation_offload(mut self, on: bool) -> Self {
+        self.segmentation_offload = on;
+        self
+    }
+
     /// Bind the endpoint. Consumes the builder.
     pub async fn bind(self) -> Result<IrohTransport, TransportError> {
         bind(self).await
@@ -245,6 +261,7 @@ fn wipe_stack(bytes: usize) {
 fn quic_config(
     keep_alive: Duration,
     idle: Duration,
+    segmentation_offload: bool,
 ) -> Result<QuicTransportConfig, TransportError> {
     let idle = idle
         .try_into()
@@ -252,6 +269,7 @@ fn quic_config(
     Ok(QuicTransportConfig::builder()
         .keep_alive_interval(keep_alive)
         .max_idle_timeout(Some(idle))
+        .enable_segmentation_offload(segmentation_offload)
         .build())
 }
 
@@ -360,6 +378,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         steps,
         bind_thread,
         bind_wipe,
+        segmentation_offload,
     } = builder;
     let lookup = MemoryLookup::new();
     let open = OpenConnections::default();
@@ -368,7 +387,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         relay_urls,
         lookup: lookup.clone(),
         open: open.clone(),
-        transport_config: quic_config(keep_alive, max_idle_timeout)?,
+        transport_config: quic_config(keep_alive, max_idle_timeout, segmentation_offload)?,
         bind,
         steps,
     };
