@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-02):** in progress. A2 landed on main (`8e3b3db`); A1 and A3 are next and land together.
+**Status (2026-12-02):** in progress. A2 landed on main (`8e3b3db`); A1 and A3 are next and land together. Since D14 the moved modules land in their own crate, `murm-overlay`.
 
 2026-12-01 · Mark
 
@@ -113,13 +113,14 @@ My earlier worry that retinue lacked Channel and Buffer was out of date. It has 
 
 Murm's iroh carrier binds and dispatches. The session layer mounts the overlay on it, and the overlay never binds anything.
 
-Since D12 (2026-12-02) the overlay is not a separate crate: the p2mere-net modules Murm keeps (address book, gossip, discovery manager, mDNS) live in `murm-sync`. Where this section says "adopt", read those modules taking the carrier's bound endpoint.
+Since D12 and D14 (2026-12-02) the overlay is a crate in Murm's workspace, `murm-overlay`, holding the p2mere-net modules Murm keeps (address book, gossip, discovery manager, mDNS) under their MIT/Apache licence (D13). It names no carrier crate: it reaches the endpoint through one small trait, and `murm-sync` supplies the `IrohTransport` side of it. Where this section says "adopt", read those modules taking the carrier's bound endpoint.
 
 ```text
-session layer   murm-sync: overlay (address book, mDNS, discovery, gossip), SyncLane, StreamSync
+session layer   murm-sync: overlay host, SyncLane, StreamSync
+                  |-- murm-overlay (MIT/Apache): address book, mDNS, discovery, gossip
                   |
-                  | crate dependency; at run time the overlay is handed
-                  v the iroh carrier's bound endpoint and registers on it
+                  | crate dependency; at run time murm-sync hands the overlay
+                  v the iroh carrier's bound endpoint and it registers on it
 carrier layer   mere-transport: Transport trait
                   |-- IrohTransport  binds, accept loop, salted ALPN table
                   |-- Reticulum
@@ -134,7 +135,8 @@ The one arrow that is not a crate dependency is the handoff of the bound endpoin
 | --- | --- | --- |
 | iroh endpoint, accept loop, protocol table | p2mere-net's endpoint actor | `IrohTransport` in `mere-transport` |
 | ALPN salt | p2mere-net | `IrohTransport`, same bytes, network id as a setting |
-| Address book, mDNS, discovery, gossip, topic tagging | `P2pandaTransport` | Overlay host in `murm-sync` |
+| Address book, mDNS, discovery, gossip | p2mere-net | `murm-overlay` |
+| Overlay host, topic tagging | `P2pandaTransport` | `murm-sync` |
 | `SyncLane` | `mere-transport` | `murm-sync` |
 | `AddressBookDiscovery` | Private to p2mere-net | Stays private; adopt mode adds it to the bound endpoint |
 | Crate edge | `mere-transport → murm-sync` | `murm-sync → mere-transport` |
@@ -152,8 +154,9 @@ Part A changes who owns what and leaves every byte on the wire alone. Each step 
 
 **Part A: Murm owns the endpoint**
 
-1. **A1. Move p2mere-net's kept modules into murm-sync.** Pull to 0.12.2. Move the address book, gossip, discovery manager and mDNS (about 5,500 lines) into `murm-sync`, with the sync manager until B4 deletes it. The endpoint actor is not moved: the modules take the carrier's bound `iroh::Endpoint`, salt their own ALPNs, register exact bytes with the carrier, and add `AddressBookDiscovery` to the bound endpoint (decision 9). Address records are signed through a closure (decision 2). Outcomes and observed addresses come from the carrier's feed (decision 8). `p2mere-core`, `-store`, `-sync` and `-discovery` stay dependencies. First move isocosm's `campaign_sync.rs` and the two residue baselines (knot-editor, mere-resident) off `p2mere-net`. No adopt patch is written (decision 12). It lands with A3's edge flip.
-   - Done when: the gossip, discovery, mDNS and log-sync tests pass in murm-sync on an endpoint the carrier bound.
+1. **A1. Move p2mere-net's kept modules into Murm.** Pull to 0.12.2. Move the address book, gossip, discovery manager and mDNS (about 5,500 lines) into a new crate, `murm-overlay` (decisions 13 and 14), with the sync manager until B4 deletes it. Files keep p2panda's shape and their MIT/Apache headers (decision 15); the supervisor comes along and the SQLite default does not (decision 16). The endpoint actor is not moved: the modules take the carrier's bound `iroh::Endpoint`, salt their own ALPNs, register exact bytes with the carrier, and add `AddressBookDiscovery` to the bound endpoint (decision 9). Address records are signed through a closure (decision 2). Outcomes and observed addresses come from the carrier's feed (decision 8). `p2mere-core`, `-store`, `-sync` and `-discovery` stay dependencies. First move isocosm's `campaign_sync.rs` and the two residue baselines (knot-editor, mere-resident) off `p2mere-net`. No adopt patch is written (decision 12). It lands with A3's edge flip.
+   - Done when: the gossip, discovery, mDNS and log-sync tests pass in Murm on an endpoint the carrier bound.
+   - Done when: `cargo tree -p murm-overlay` shows no `mere-transport`, no `murm-sync` and no MPL crate of Murm's.
    - Done when: dropping the overlay leaves the carrier's iroh endpoint open.
    - Done when: no manifest in the family names p2mere-net, and the fork's workspace no longer builds it.
 2. **A2. `IrohTransport` in mere-transport.** A carrier that binds `iroh::Endpoint` itself. Its builder takes the seed, bind addresses, relays, network id, hooks and extra address lookups. It owns the accept loop, the salted ALPN table, bounded accept, blobs, tickets, paths and close. It keeps its own address store, fed by `add_peer` and tickets, emits an outcome for every connection (decision 8), and registers outside protocols itself in place of `protocol_endpoint()`. It sits beside `P2pandaTransport` until A4.
@@ -262,6 +265,30 @@ Question: How does p2mere-net end? Decision 1 is reopened by two findings. The p
 
 Links: area transport · replaces murm_under_p2mere D1 · governs A1 · B4 · summary the kept net modules move into murm-sync; no adopt patch; the fork drops its net crate
 
+### murm_under_p2mere D13 — which licence the moved files carry
+
+Question: p2mere-net is MIT OR Apache-2.0 and Murm is MPL-2.0. Which licence do the moved files carry? **Ruled 2026-12-02 (Mark): "If it comes from P2 Panda ultimately, keep it MIT Apache. P2mere is a utility fork, we don't need to relicense away from mit/apache."** And: "that helps them if they wanna look at murm for how to integrate other backends later, if this approach works." New; governs A1.
+
+Links: area transport · governs A1 · summary files that came from p2panda keep MIT OR Apache-2.0 in Murm
+
+### murm_under_p2mere D14 — where the moved files live
+
+Question: Where do the moved files live? The moving set is about 12,260 lines with tests against 1,522 in `murm-sync`, and decision 13 wants p2panda's maintainers able to read it. **Ruled 2026-12-02: own crate, new name.** A crate in Murm's workspace, working name `murm-overlay`, licensed MIT OR Apache-2.0 as a whole. It depends on iroh and `p2mere-core`, `-store`, `-sync` and `-discovery`, and reaches the endpoint through one small trait; `murm-sync` supplies the `IrohTransport` side. Keeping the `p2mere-net` name, and modules inside `murm-sync`, were the options not taken. Refines decision 12, which said `murm-sync`.
+
+Links: area transport · refines murm_under_p2mere D12 · governs A1 · A3 · summary the moved modules are their own MIT/Apache crate, murm-overlay, with no carrier dependency
+
+### murm_under_p2mere D15 — moved files over the line ceiling
+
+Question: Five moved files exceed Murm's 600-line ceiling (`addrs.rs` 867, discovery manager 666, sync manager 617, gossip tests 850, log-sync tests 911). Split them or keep them? **Ruled 2026-12-02: keep upstream's shape.** Each gets a line-ceiling exception saying it keeps p2panda's shape so upstream fixes port by diff. The two sync exceptions go in B4. New; governs A1.
+
+Links: area transport · governs A1 · summary moved files keep p2panda's file shape; five line-ceiling exceptions
+
+### murm_under_p2mere D16 — the pieces Murm does not compile today
+
+Question: The supervisor (516 lines plus 123 in three per-module files, feature off in Murm) and the SQLite default address-book store (gates in three files; Murm opts out to keep sqlx out). Which come along? **Ruled 2026-12-02: supervisor yes, SQLite default no.** The supervisor moves behind its feature. The store trait moves, so any store can be passed in. New; governs A1.
+
+Links: area transport · governs A1 · summary the supervisor moves behind its feature; the SQLite default store stays behind
+
 ## Findings
 
 Verified against source during the audit.
@@ -279,6 +306,9 @@ Verified against source during the audit.
 - 2026-12-02 (A2): the seed residue test caught a 73,728-byte block holding the seed when freed, in 3 of 5 runs of the new transport and never in its baseline. It was the outcome feed's broadcast ring (256 slots of 288 bytes): tokio moves empty slots off the stack, and an empty `Option<ConnectionOutcome>` carried about 260 uninitialised bytes. Records now ride in an `Arc` (`iroh_transport/outcome.rs`), and the block is gone over 30 runs. The seed itself was seen in the ring in one session's runs and not reproduced in 60 others; the copying of stack bytes was shown in all.
 - 2026-12-02 (A2): inbound outcomes are recorded only once a peer is authenticated; an attempt that fails before the handshake names no peer. Observed addresses are reported in outcomes and not used for dialling; a fallback cache of them belongs to the overlay.
 - 2026-12-02 (A2): `IrohTransport` has no accessor for the raw `iroh::Endpoint`. The overlay needs one, or a dial-through method, to run iroh-gossip on it (A1, A3).
+- 2026-12-02 (A1 assessment): at 0.12.2 the moving set is about 12,260 lines with tests: address book 1,623, discovery 1,574, gossip 2,753, mDNS 723, sync manager 3,668, shared helpers 1,568 (`addrs`, `codec`, `utils`, `watchers`), and two endpoint pieces 355 (`user_data.rs`, `discovery.rs`). 0.12.2 differs from 0.12.1 only in the endpoint module and `test_utils.rs`.
+- 2026-12-02 (A1 assessment): the moved code asks little of the endpoint: `node_id`, `network_id`, the raw `iroh::Endpoint` (one use), `accept` (three sites: discovery, gossip, sync), `connect` and `connect_with_config` (one each), the salt function (gossip), and connection outcomes, which the endpoint actors report to the address book today.
+- 2026-12-02 (A1 assessment): the fork's umbrella crate depends on net with default features (`p2panda/Cargo.toml`), so it loses that module when the fork drops net. Distillery's one hit for the name is a string in a JSON receipt, not a use.
 
 ## Progress
 
