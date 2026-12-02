@@ -88,9 +88,37 @@ pub enum ToSyncManager<M, E> {
 /// already used once by a subscriber.
 type TopicManagerReceivers<E> = HashMap<Topic, (broadcast::Receiver<FromSync<E>>, bool)>;
 
+struct RunningTopic<M, E> {
+    actor: ActorRef<ToTopicManager<M, E>>,
+    live_mode: IsLiveModeEnabled,
+    task: JoinHandle<()>,
+}
+
+impl<M, E> RunningTopic<M, E>
+where
+    M: Send + 'static,
+    E: Send + 'static,
+{
+    async fn close(self) -> Result<(), ActorProcessingErr> {
+        let (reply, closed) = oneshot::channel();
+        if self
+            .actor
+            .send_message(ToTopicManager::CloseAll(reply))
+            .is_ok()
+        {
+            let _ = closed.await;
+        }
+        // The drain notification can precede destruction of the actor's state.
+        // Join the task itself before allowing the backend to be reopened.
+        let _ = self.actor.drain();
+        self.task.await?;
+        Ok(())
+    }
+}
+
 /// Mapping of the topic to the regarding manager.
 struct TopicManagers<M, E> {
-    topic_manager_map: HashMap<Topic, (ActorRef<ToTopicManager<M, E>>, IsLiveModeEnabled)>,
+    topic_manager_map: HashMap<Topic, RunningTopic<M, E>>,
     actor_topic_map: HashMap<ActorId, Topic>,
     handle_counts: HashMap<ActorId, usize>,
 }
@@ -134,8 +162,10 @@ where
     S: SessionBuilder,
 {
     /// Drop all internal state associated with the given topic.
-    fn drop_topic_state(&mut self, topic: &Topic) {
-        self.topic_managers.topic_manager_map.remove(topic);
+    async fn drop_topic_state(&mut self, topic: &Topic) -> Result<(), ActorProcessingErr> {
+        if let Some(manager) = self.topic_managers.topic_manager_map.remove(topic) {
+            manager.task.await?;
+        }
         self.sync_receivers.remove(topic);
 
         // Dropping the gossip handle will unsubscribe us from the gossip topic and remove it from
@@ -144,27 +174,20 @@ where
             // Close task running HyParView membership logic.
             handle.abort();
         }
+        Ok(())
     }
 
     /// Close all sync sessions running over this topic and drop the related topic manager.
     async fn close_topic(&mut self, topic: &Topic) -> Result<(), ActorProcessingErr> {
-        if let Some((sync_manager, _)) = self.topic_managers.topic_manager_map.remove(topic) {
-            let (reply, reply_rx) = oneshot::channel();
-            sync_manager.send_message(ToTopicManager::CloseAll(reply))?;
-            let _ = reply_rx.await;
-
-            let actor_id = sync_manager.get_id();
+        if let Some(manager) = self.topic_managers.topic_manager_map.remove(topic) {
+            let actor_id = manager.actor.get_id();
             self.topic_managers.actor_topic_map.remove(&actor_id);
             self.topic_managers.handle_counts.remove(&actor_id);
-
-            // Finish processing all messages in the queue.
-            sync_manager.drain()?;
+            manager.close().await?;
         }
 
         // Drop all channels and handles associated with the topic.
-        self.drop_topic_state(topic);
-
-        Ok(())
+        self.drop_topic_state(topic).await
     }
 
     /// Join gossip overlay to use HyParView membership algorithm for peer sampling.
@@ -308,14 +331,15 @@ where
         _myself: ActorRef<Self::Msg>,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        // Close all active sync sessions.
-        for (_, (actor, _)) in state.topic_managers.topic_manager_map.drain() {
-            let (reply, reply_rx) = oneshot::channel();
-            actor.send_message(ToTopicManager::CloseAll(reply))?;
-            let _ = reply_rx.await;
+        // Close all active sync sessions, then wait for every topic manager to
+        // drain. Topic managers own the protocol store, so returning before
+        // their post-stop hooks finish leaves durable backends locked after a
+        // top-level LogSync shutdown.
+        let mut result = Ok(());
+        for (_, manager) in state.topic_managers.topic_manager_map.drain() {
+            result = result.and(manager.close().await);
         }
-
-        Ok(())
+        result
     }
 
     async fn handle(
@@ -343,15 +367,13 @@ where
             }
             ToSyncManager::Create(topic, live_mode, reply) => {
                 // Check if we're already subscribed.
-                if let Some((sync_manager_ref, _)) =
-                    state.topic_managers.topic_manager_map.get(&topic)
-                {
+                if let Some(manager) = state.topic_managers.topic_manager_map.get(&topic) {
                     *state
                         .topic_managers
                         .handle_counts
-                        .entry(sync_manager_ref.get_id())
+                        .entry(manager.actor.get_id())
                         .or_default() += 1;
-                    let _ = reply.send(sync_manager_ref.clone());
+                    let _ = reply.send(manager.actor.clone());
                     return Ok(());
                 }
 
@@ -371,7 +393,7 @@ where
                 // TODO: Pass the from_sync_tx sender into the sync manager actor.
                 //
                 // Spawn a sync manager for this topic.
-                let (sync_manager_ref, _) = TopicManager::<S>::spawn_linked(
+                let (sync_manager_ref, task) = TopicManager::<S>::spawn_linked(
                     None,
                     (
                         state.protocol_id.clone(),
@@ -385,10 +407,14 @@ where
                 )
                 .await?;
 
-                state
-                    .topic_managers
-                    .topic_manager_map
-                    .insert(topic, (sync_manager_ref.clone(), live_mode));
+                state.topic_managers.topic_manager_map.insert(
+                    topic,
+                    RunningTopic {
+                        actor: sync_manager_ref.clone(),
+                        live_mode,
+                        task,
+                    },
+                );
 
                 state
                     .topic_managers
@@ -457,44 +483,38 @@ where
                     return Ok(());
                 }
 
-                if let Some((sync_manager_actor, live_mode)) =
-                    state.topic_managers.topic_manager_map.get(&topic)
-                {
+                if let Some(manager) = state.topic_managers.topic_manager_map.get(&topic) {
                     debug!(
                         topic = topic.fmt_short(),
                         remote_node_id = remote_node_id.fmt_short(),
                         "initiate sync session",
                     );
 
-                    sync_manager_actor.send_message(ToTopicManager::Initiate {
+                    manager.actor.send_message(ToTopicManager::Initiate {
                         node_id: remote_node_id,
                         topic,
-                        live_mode: *live_mode,
+                        live_mode: manager.live_mode,
                     })?;
                 }
             }
             ToSyncManager::Accept(node_id, topic, connection) => {
-                if let Some((sync_manager_actor, live_mode)) =
-                    state.topic_managers.topic_manager_map.get(&topic)
-                {
+                if let Some(manager) = state.topic_managers.topic_manager_map.get(&topic) {
                     debug!(
                         topic = topic.fmt_short(),
                         node_id = node_id.fmt_short(),
                         "accept sync session",
                     );
 
-                    sync_manager_actor.send_message(ToTopicManager::Accept {
+                    manager.actor.send_message(ToTopicManager::Accept {
                         node_id,
                         topic,
-                        live_mode: *live_mode,
+                        live_mode: manager.live_mode,
                         connection,
                     })?;
                 }
             }
             ToSyncManager::EndSync(topic, node_id) => {
-                if let Some((sync_manager_actor, _)) =
-                    state.topic_managers.topic_manager_map.get(&topic)
-                {
+                if let Some(manager) = state.topic_managers.topic_manager_map.get(&topic) {
                     debug!(
                         topic = topic.fmt_short(),
                         node_id = node_id.fmt_short(),
@@ -503,7 +523,7 @@ where
 
                     // We don't wish to await termination so we ignore / drop the receiver.
                     let (reply, _reply_rx) = oneshot::channel();
-                    sync_manager_actor.send_message(ToTopicManager::Close { node_id, reply })?;
+                    manager.actor.send_message(ToTopicManager::Close { node_id, reply })?;
                 }
             }
         }
@@ -513,7 +533,7 @@ where
 
     async fn handle_supervisor_evt(
         &self,
-        myself: ActorRef<Self::Msg>,
+        _myself: ActorRef<Self::Msg>,
         message: SupervisionEvent,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
@@ -539,7 +559,7 @@ where
                     );
 
                     // Drop all state associated with the terminated sync manager.
-                    state.drop_topic_state(&topic);
+                    state.drop_topic_state(&topic).await?;
                 }
             }
             SupervisionEvent::ActorFailed(actor, panic_msg) => {
@@ -554,9 +574,8 @@ where
                         "sync manager failed: {panic_msg:#?}",
                     );
 
-                    let (reply, reply_rx) = oneshot::channel();
-                    myself.send_message(ToSyncManager::Close(topic, reply))?;
-                    let _ = reply_rx.await;
+                    state.topic_managers.handle_counts.remove(&actor_id);
+                    state.drop_topic_state(&topic).await?;
                 }
             }
             _ => (),
