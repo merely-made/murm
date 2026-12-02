@@ -4,16 +4,20 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Old-shape space probe: `P2pandaTransport` + `JoinedSpace`.
+//! New-shape space probe: an `IrohOverlay` mounted on an `IrohTransport`,
+//! and `JoinedSpace`.
 //!
-//! Joins one space, writes operations, and prints convergence state and the
-//! `KnownPeer` report as JSON lines. Two processes find each other through
-//! ticket files. The dialer adds the other's address; the listener only tags
-//! its id. Kept to check the overlay flip against a build from before it.
+//! The same flags and JSON lines as the old-shape probe built before the
+//! overlay flip (`shape` reads `new`), so the two converge against each
+//! other. Two processes find each other through ticket files: the dialer adds
+//! the other's address, the listener only tags its id. `--network` sets the
+//! carrier's network id as 64 hex digits; a probe on another network must not
+//! converge with one on the default.
 //!
 //! ```text
 //! space_probe --seed 1 --space probe --write 3 --expect 6 \
-//!     --ticket-out a.ticket --peer-ticket b.ticket [--dial] [--timeout 60]
+//!     --ticket-out a.ticket --peer-ticket b.ticket [--dial] [--timeout 60] \
+//!     [--network HEX]
 //! ```
 
 use std::sync::Arc;
