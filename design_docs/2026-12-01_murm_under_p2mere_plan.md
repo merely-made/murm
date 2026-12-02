@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-02):** in progress. A2 under way on branch iroh-carrier; nothing landed.
+**Status (2026-12-02):** in progress. A2 landed on main (`8e3b3db`); A1 and A3 are next and land together.
 
 2026-12-01 · Mark
 
@@ -272,10 +272,19 @@ Verified against source during the audit.
 - 2026-12-01: `mere-transport` depends on `murm-sync` through two imports: `murm_sync::MunimentAddressBook` (`p2panda_transport.rs:76`) and `murm_sync::{StreamSession, …}` (`sync_lane.rs:31`). `murm-sync` names `transport` only inside a test module.
 - 2026-12-01: `CarrierKind` derives no serde and is not in `ProofBinding`.
 - 2026-12-02: outside Murm, only one source file still names `p2mere-net` (isocosm's `campaign_sync.rs`), plus two residue-test baselines (knot-editor, mere-resident).
+- 2026-12-02 (A2): p2mere-net's `hash_protocol_id_with_network_id` is private (`p2mere-net` 0.12.2 `lib.rs:323`), so the salt cannot be compared by calling it. `IrohTransport` computes BLAKE3(alpn ++ network id) itself (`iroh_transport/network.rs`); tests pin it against `p2panda_core::Hash::digest` and against the ALPN negotiated with a `P2pandaTransport` in both directions (`iroh_transport/tests/interop.rs`).
+- 2026-12-02 (A2): today every ALPN Murm registers or dials is salted, the blobs ALPN and `connect_raw` included. `IrohTransport` salts the same set; only `accept_protocol_exact` and `connect_exact` use exact bytes.
+- 2026-12-02 (A2): iroh 1.5.0 ships `address_lookup::memory::MemoryLookup`; it is the carrier's address store (D8), fed by `add_peer` and tickets.
+- 2026-12-02 (A2): `BlobStore::fetch_from` and `fetch_from_named` take `&impl RawConnect`. Both carriers and an `Arc` of either implement it, because graphshell (`iroh_blob.rs`) and distillery (`courier.rs`) pass `&Arc<P2pandaTransport>`.
+- 2026-12-02 (A2): the seed residue test caught a 73,728-byte block holding the seed when freed, in 3 of 5 runs of the new transport and never in its baseline. It was the outcome feed's broadcast ring (256 slots of 288 bytes): tokio moves empty slots off the stack, and an empty `Option<ConnectionOutcome>` carried about 260 uninitialised bytes. Records now ride in an `Arc` (`iroh_transport/outcome.rs`), and the block is gone over 30 runs. The seed itself was seen in the ring in one session's runs and not reproduced in 60 others; the copying of stack bytes was shown in all.
+- 2026-12-02 (A2): inbound outcomes are recorded only once a peer is authenticated; an attempt that fails before the handshake names no peer. Observed addresses are reported in outcomes and not used for dialling; a fallback cache of them belongs to the overlay.
+- 2026-12-02 (A2): `IrohTransport` has no accessor for the raw `iroh::Endpoint`. The overlay needs one, or a dial-through method, to run iroh-gossip on it (A1, A3).
 
 ## Progress
 
 2026-12-02: plan filed; A2 started in worktree murm-iroh-carrier (branch iroh-carrier).
+
+2026-12-02: A2 landed (`8e3b3db`, merging `05f632d`, `d925675`, `8a0e20f`). `IrohTransport` in `crates/transport/src/iroh_transport/`, shared pieces in `iroh_carrier/`. All four A2 done-conditions pass: stream and blob interop with `P2pandaTransport` both ways, the carrier subset of the transport tests ported, a bare carrier dials a ticketed peer, seed residue adds nothing beyond its baseline. Left as overlay-only for A3: the mDNS, gossip, topic and killed-peer tests. Not yet run on the new carrier: the authorized and scoped blob fetch tests.
 
 ## Risks, and what this leaves alone
 
