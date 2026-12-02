@@ -12,7 +12,7 @@
 //! runtime idle, the committed pages of every live runtime thread's stack
 //! are read and the seed's first sixteen bytes counted. Live frames of an
 //! idle thread are read too: across threads, dead and live are not told
-//! apart. Each run first plants a control value on a worker's stack and
+//! apart. Each run plants a control value on a blocking thread's stack and
 //! must find it. It records; it does not require zero, since neither
 //! setting reaches it (an iroh task leaves a copy on another worker). Windows only: the bounds come from
 //! `GetCurrentThreadStackLimits` and `VirtualQuery`.
@@ -106,8 +106,8 @@ mod scan {
         found
     }
 
-    /// Plant `bytes` below a 16 KiB frame, deeper than an idle worker's
-    /// own frames reach, so later polls do not overwrite it.
+    /// Plant `bytes` below a 16 KiB frame, deeper than an idle thread's
+    /// own frames reach.
     #[inline(never)]
     fn plant(bytes: [u8; 32]) {
         let mut pad = [0u8; 16 * 1024];
@@ -166,7 +166,13 @@ mod scan {
             .await
             .unwrap()
         });
-        rt.block_on(async { tokio::spawn(async move { plant(control) }).await.unwrap() });
+        // On a blocking thread: a worker's later polls overwrote the control
+        // under load, and planting on a worker zeroes 16 KiB of its dead stack.
+        rt.block_on(async {
+            tokio::task::spawn_blocking(move || plant(control))
+                .await
+                .unwrap()
+        });
         std::thread::sleep(Duration::from_millis(200));
 
         let needle: [u8; 16] = seed[..16].try_into().unwrap();
