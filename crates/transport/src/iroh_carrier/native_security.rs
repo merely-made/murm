@@ -76,16 +76,7 @@ mod tests {
         local_peer: PeerID,
         service_protocol: Alpn,
     ) -> P2pandaStream {
-        P2pandaStream {
-            local_peer,
-            service_protocol,
-            send,
-            recv,
-            _connection: connection,
-            shutdown_ack: None,
-            shutdown_finished: false,
-            shutdown_complete: false,
-        }
+        P2pandaStream::new(send, recv, connection, local_peer, service_protocol)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

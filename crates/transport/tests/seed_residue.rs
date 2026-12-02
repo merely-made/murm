@@ -29,6 +29,10 @@
 //! against p2panda-net with gossip and mDNS spawned in the transport's order
 //! (ruling 60).
 //!
+//! `IrohTransport`, which binds iroh itself, is measured against iroh built
+//! the way it builds it (its config, a memory lookup, a hook), nested as
+//! deep, so what it adds beyond iroh is its own.
+//!
 //! Every shape binds loopback, as single-host tests do (long-runs D1); the
 //! transport and the p2panda-net baseline hand p2panda the same config.
 //!
@@ -51,7 +55,8 @@ use p2panda_net::iroh_endpoint::IrohConfig;
 use p2panda_net::iroh_mdns::MdnsDiscoveryMode;
 use p2panda_net::{AddressBook, Endpoint, MdnsDiscovery};
 use residue::*;
-use transport::{BindIps, P2pandaHostPolicy, P2pandaTransport, Transport};
+use transport::iroh_transport::{DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT};
+use transport::{BindIps, IrohTransport, P2pandaHostPolicy, P2pandaTransport, Transport};
 
 const RUNS: usize = 5;
 
@@ -246,6 +251,63 @@ async fn iroh_alone(seed: &'static [u8; 32], mdns: bool) {
     drop(lookup);
 }
 
+/// iroh built as `IrohTransport` builds it, boxed where it is made.
+#[allow(clippy::type_complexity)]
+fn bind_iroh_like(
+    seed: &[u8; 32],
+) -> Pin<Box<impl Future<Output = Result<iroh::Endpoint, impl std::fmt::Debug>>>> {
+    let config = iroh::endpoint::QuicTransportConfig::builder()
+        .keep_alive_interval(DEFAULT_KEEP_ALIVE)
+        .max_idle_timeout(Some(DEFAULT_MAX_IDLE_TIMEOUT.try_into().unwrap()))
+        .build();
+    Box::pin(
+        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::empty()))
+            .address_lookup(iroh::address_lookup::memory::MemoryLookup::new())
+            .secret_key(iroh::SecretKey::from_bytes(seed))
+            .transport_config(config)
+            .hooks(NoHook)
+            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+            .bind_addr(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind_addr(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+            .unwrap()
+            .bind(),
+    )
+}
+
+/// Two async layers, as `IrohTransport`'s `bind` and its inner bind.
+async fn iroh_like_outer(seed: &'static [u8; 32]) -> iroh::Endpoint {
+    iroh_like_inner(seed).await
+}
+
+async fn iroh_like_inner(seed: &'static [u8; 32]) -> iroh::Endpoint {
+    bind_iroh_like(seed).await.unwrap()
+}
+
+/// The `IrohTransport` baseline: its endpoint, bound, closed and dropped.
+async fn iroh_like(seed: &'static [u8; 32]) {
+    let endpoint = iroh_like_outer(seed).await;
+    endpoint.addr();
+    endpoint.close().await;
+    drop(endpoint);
+}
+
+/// `IrohTransport`, asked each question that reads its endpoint.
+async fn iroh_transport(seed: &'static [u8; 32]) {
+    let bound = IrohTransport::builder_from_seed_ref(seed)
+        .loopback()
+        .bind()
+        .await
+        .unwrap();
+    let me = bound.local_peer_id();
+    bound.endpoint_addr().await.unwrap();
+    bound.peer_ticket(me).await.unwrap();
+    bound.peer_paths(me).await.unwrap();
+    bound.close().await.unwrap();
+    drop(bound);
+}
+
 /// Blocks, `(live, size)`, in every transport run and in no baseline run.
 fn transports_own(runs: &[Run], baseline: &[Run]) -> BTreeSet<(bool, usize)> {
     let blocks = |run: &Run| -> BTreeSet<(bool, usize)> {
@@ -315,6 +377,10 @@ fn main() {
         }),
         false => Vec::new(),
     };
+    let iroh_base = measure(&rt, "iroh built as IrohTransport builds it", || {
+        iroh_like(seed)
+    });
+    let iroh_carrier = measure(&rt, "iroh transport", || iroh_transport(seed));
     clear_canaries();
     drop(rt);
 
@@ -337,12 +403,13 @@ fn main() {
         ("transport", &bare, &net),
         ("transport, gossip", &with_gossip, &net_gossip),
         ("transport, default host policy", &with_policy, &net_policy),
+        ("iroh transport", &iroh_carrier, &iroh_base),
     ] {
         if runs.is_empty() {
             continue;
         }
         let own = transports_own(runs, baseline);
-        println!("seed residue {name}: blocks (live, size) beyond p2panda-net {own:?}");
+        println!("seed residue {name}: blocks (live, size) beyond its baseline {own:?}");
         if !own.is_empty() {
             failures.push(format!("{name}: the transport's own blocks {own:?}"));
         }
@@ -351,5 +418,5 @@ fn main() {
         println!("seed residue: FAILED {failures:?}");
         std::process::exit(1);
     }
-    println!("seed residue: the transport adds nothing beyond p2panda-net");
+    println!("seed residue: each transport adds nothing beyond its baseline");
 }

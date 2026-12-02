@@ -11,44 +11,9 @@
 //! executable that listens on TCP off loopback or whose socket hears the LAN
 //! (long-runs D12), and every test build is a new executable.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
-
 use p2panda_net::iroh_endpoint::IrohConfig;
 
-/// The addresses the endpoint binds its IPv4 and IPv6 sockets to, port chosen
-/// by the system.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BindIps {
-    /// The IPv4 socket's address.
-    pub v4: Ipv4Addr,
-    /// The IPv6 socket's address.
-    pub v6: Ipv6Addr,
-}
-
-impl BindIps {
-    /// Every interface: the default, and what a real run uses.
-    pub const WILDCARD: Self = Self {
-        v4: Ipv4Addr::UNSPECIFIED,
-        v6: Ipv6Addr::UNSPECIFIED,
-    };
-
-    /// `127.0.0.1` and `::1`: single-host tests and fixtures.
-    pub const LOOPBACK: Self = Self {
-        v4: Ipv4Addr::LOCALHOST,
-        v6: Ipv6Addr::LOCALHOST,
-    };
-
-    /// Whether both sockets stay on this machine.
-    pub fn is_loopback(&self) -> bool {
-        self.v4.is_loopback() && self.v6.is_loopback()
-    }
-}
-
-impl Default for BindIps {
-    fn default() -> Self {
-        Self::WILDCARD
-    }
-}
+pub use crate::iroh_carrier::BindIps;
 
 /// p2panda's endpoint config for `bind`, everything else at p2panda's default.
 /// A loopback endpoint has no gateway to map, and UPnP's gateway search would
@@ -66,6 +31,7 @@ pub(super) fn iroh_config(bind: BindIps) -> IrohConfig {
 mod tests {
     use super::*;
     use crate::{P2pandaHostPolicy, P2pandaTransport};
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     /// A real run binds every interface unless someone asks otherwise: the
     /// builder, the host policy and the config handed to p2panda all say so.

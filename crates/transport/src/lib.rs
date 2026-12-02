@@ -55,6 +55,9 @@ pub mod i2p;
 /// I2P as a [`Transport`], each stream a Noise session (graphshell:mere-cli D12).
 #[cfg(feature = "i2p-transport")]
 pub mod i2p_transport;
+mod iroh_carrier;
+/// A carrier that binds its own iroh endpoint, beside [`P2pandaTransport`].
+pub mod iroh_transport;
 pub mod memory;
 /// An encrypted session layer that composes *over* a carrier's stream, rather
 /// than being a carrier itself. See the module docs for the layering.
@@ -82,6 +85,10 @@ pub use crate::blobs::{
     BlobError, BlobHash, BlobLease, BlobPeerAuthorizer, BlobReadAuthorizer, BlobScope, BlobStore,
 };
 pub use crate::error::TransportError;
+pub use crate::iroh_carrier::RawConnect;
+pub use crate::iroh_transport::{
+    ConnectionDirection, ConnectionOutcome, IrohTransport, IrohTransportBuilder,
+};
 pub use crate::outbound::OutboundSession;
 pub use crate::p2panda_host::{P2pandaHostPolicy, P2pandaOverlayHost, RejectedPeerHint};
 pub use crate::p2panda_transport::{

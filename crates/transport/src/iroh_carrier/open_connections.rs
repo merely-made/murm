@@ -21,13 +21,13 @@ use iroh::endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks};
 /// Shared by its clones. Holds counts only: never the endpoint, never a strong
 /// connection handle.
 #[derive(Clone, Debug, Default)]
-pub(super) struct OpenConnections {
+pub(crate) struct OpenConnections {
     counts: Arc<Mutex<HashMap<[u8; 32], usize>>>,
 }
 
 impl OpenConnections {
     /// Connections to `peer` open on this endpoint now.
-    pub(super) fn count(&self, peer: &[u8; 32]) -> usize {
+    pub(crate) fn count(&self, peer: &[u8; 32]) -> usize {
         self.counts.lock().unwrap().get(peer).copied().unwrap_or(0)
     }
 

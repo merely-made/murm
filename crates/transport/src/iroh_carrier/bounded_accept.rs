@@ -4,26 +4,30 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+//! Per-ALPN accept queues, unbounded or bounded, shared by both iroh carriers.
+
+use std::collections::HashMap;
 use std::sync::{
-    Arc,
+    Arc, Mutex as StdMutex,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio::time::Instant;
 
-use super::{
-    AcceptError, Connection, P2pandaStream, P2pandaTransport, ProtocolHandler, QueuedStream,
-};
+use iroh::endpoint::Connection;
+use iroh::protocol::{AcceptError, ProtocolHandler};
+
+use super::{P2pandaStream, QueuedStream, StreamQueueHandler};
 use crate::{AcceptedSession, Alpn, IngressContext, PeerID, TransportError};
 
-pub(super) enum AcceptReceiver {
+pub(crate) enum AcceptReceiver {
     Unbounded(mpsc::UnboundedReceiver<QueuedStream>),
     Bounded(mpsc::Receiver<QueuedStream>),
 }
 
 impl AcceptReceiver {
-    pub(super) async fn recv(&mut self) -> Option<QueuedStream> {
+    pub(crate) async fn recv(&mut self) -> Option<QueuedStream> {
         match self {
             Self::Unbounded(rx) => rx.recv().await,
             Self::Bounded(rx) => rx.recv().await,
@@ -71,18 +75,17 @@ impl BoundedAcceptHandle {
     }
 }
 
+/// The handler a bounded route registers on the endpoint.
 #[derive(Clone, Debug)]
-struct Handler {
+pub(crate) struct BoundedHandler {
     tx: mpsc::Sender<QueuedStream>,
     state: Arc<State>,
     first_stream_timeout: Duration,
-    #[cfg(feature = "noise")]
-    local_peer: crate::PeerID,
-    #[cfg(feature = "noise")]
+    local_peer: PeerID,
     service_protocol: Alpn,
 }
 
-impl ProtocolHandler for Handler {
+impl ProtocolHandler for BoundedHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         if self.tx.is_closed() {
             connection.close(0u32.into(), b"service stopped");
@@ -114,18 +117,13 @@ impl ProtocolHandler for Handler {
             peer,
             arrived_at,
             _queue_permit: Some(permit),
-            stream: P2pandaStream {
-                #[cfg(feature = "noise")]
-                local_peer: self.local_peer,
-                #[cfg(feature = "noise")]
-                service_protocol: self.service_protocol.clone(),
+            stream: P2pandaStream::new(
                 send,
                 recv,
-                _connection: connection,
-                shutdown_ack: None,
-                shutdown_finished: false,
-                shutdown_complete: false,
-            },
+                connection,
+                self.local_peer,
+                self.service_protocol.clone(),
+            ),
         };
         if let Err(error) = self.tx.try_send(queued) {
             error
@@ -138,16 +136,37 @@ impl ProtocolHandler for Handler {
     }
 }
 
-impl P2pandaTransport {
-    /// Register a bounded opt-in protocol on the existing endpoint. This does not
-    /// change other routes. Capacity is reserved before first-stream waiting and
-    /// retained until dequeue; full routes close new connections immediately.
-    pub async fn register_bounded_alpn(
+/// The accept queues of one transport, keyed by service ALPN.
+#[derive(Clone, Default)]
+pub(crate) struct AcceptQueues {
+    queues: Arc<StdMutex<HashMap<Alpn, Arc<Mutex<AcceptReceiver>>>>>,
+}
+
+impl AcceptQueues {
+    /// Open an unbounded queue for `alpn` and return its handler.
+    pub(crate) fn unbounded(&self, alpn: &Alpn, local_peer: PeerID) -> StreamQueueHandler {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.queues.lock().unwrap().insert(
+            alpn.clone(),
+            Arc::new(Mutex::new(AcceptReceiver::Unbounded(rx))),
+        );
+        StreamQueueHandler {
+            tx,
+            local_peer,
+            service_protocol: alpn.clone(),
+        }
+    }
+
+    /// Open a bounded queue for `alpn`, refusing a profile out of range or an
+    /// ALPN already queued. The caller registers the handler, and removes the
+    /// queue if that fails.
+    pub(crate) fn bounded(
         &self,
-        alpn: Alpn,
+        alpn: &Alpn,
         capacity: usize,
         first_stream_timeout: Duration,
-    ) -> Result<BoundedAcceptHandle, TransportError> {
+        local_peer: PeerID,
+    ) -> Result<(BoundedHandler, BoundedAcceptHandle), TransportError> {
         if capacity == 0
             || capacity > 64
             || first_stream_timeout.is_zero()
@@ -166,7 +185,7 @@ impl P2pandaTransport {
         let (tx, rx) = mpsc::channel(capacity);
         {
             let mut queues = self.queues.lock().unwrap();
-            if queues.contains_key(&alpn) {
+            if queues.contains_key(alpn) {
                 return Err(TransportError::Backend("ALPN already registered".into()));
             }
             queues.insert(
@@ -174,33 +193,23 @@ impl P2pandaTransport {
                 Arc::new(Mutex::new(AcceptReceiver::Bounded(rx))),
             );
         }
-        if let Err(error) = self
-            .endpoint
-            .accept(
-                alpn.as_bytes(),
-                Handler {
-                    tx,
-                    state: state.clone(),
-                    first_stream_timeout,
-                    #[cfg(feature = "noise")]
-                    local_peer: self.peer_id,
-                    #[cfg(feature = "noise")]
-                    service_protocol: alpn.clone(),
-                },
-            )
-            .await
-        {
-            self.queues.lock().unwrap().remove(&alpn);
-            return Err(TransportError::Backend(format!(
-                "bounded ALPN registration: {error}"
-            )));
-        }
-        Ok(BoundedAcceptHandle { state })
+        let handler = BoundedHandler {
+            tx,
+            state: state.clone(),
+            first_stream_timeout,
+            local_peer,
+            service_protocol: alpn.clone(),
+        };
+        Ok((handler, BoundedAcceptHandle { state }))
     }
 
-    /// Dequeue a stream together with its carrier-observed arrival time. The
-    /// service uses this time for one deadline covering queue wait and all I/O.
-    pub async fn accept_observed(
+    /// Drop `alpn`'s queue, releasing queued streams.
+    pub(crate) fn remove(&self, alpn: &Alpn) {
+        self.queues.lock().unwrap().remove(alpn);
+    }
+
+    /// The next stream queued for `alpn`, with its carrier-observed arrival.
+    pub(crate) async fn recv(
         &self,
         alpn: Alpn,
     ) -> Result<(AcceptedSession<P2pandaStream>, Instant), TransportError> {
@@ -216,11 +225,5 @@ impl P2pandaTransport {
         let session =
             AcceptedSession::new(queued.stream, alpn, queued.peer, IngressContext::p2panda());
         Ok((session, arrived_at))
-    }
-
-    /// Stop accepting a custom protocol and release queued streams. Its registered
-    /// handler observes the closed channel and refuses further connections.
-    pub fn stop_accepting(&self, alpn: &Alpn) {
-        self.queues.lock().unwrap().remove(alpn);
     }
 }

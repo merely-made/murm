@@ -750,7 +750,7 @@ impl BlobStore {
     )]
     pub async fn fetch_from(
         &self,
-        transport: &crate::P2pandaTransport,
+        transport: &impl crate::RawConnect,
         peer: crate::PeerID,
         hash: BlobHash,
     ) -> Result<(), BlobError> {
@@ -776,7 +776,7 @@ impl BlobStore {
     /// whatever the tag named before.
     pub async fn fetch_from_named(
         &self,
-        transport: &crate::P2pandaTransport,
+        transport: &impl crate::RawConnect,
         peer: crate::PeerID,
         hash: BlobHash,
         tag: impl AsRef<[u8]>,
