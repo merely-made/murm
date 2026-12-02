@@ -1,0 +1,67 @@
+[package]
+name = "murm-overlay"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+# Moved from p2panda-net (through the p2mere fork); keeps p2panda's licence
+# (murm_under_p2mere D13), unlike the rest of the workspace.
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+description = "p2panda's address book, discovery, gossip, mDNS and log sync, running on an iroh endpoint the host binds."
+keywords = ["p2p", "local-first", "gossip", "discovery", "iroh"]
+categories = ["network-programming"]
+
+[lib]
+name = "murm_overlay"
+
+[features]
+default = []
+# Erlang-style supervision of the overlay's actors (D16: kept, off by default).
+supervisor = []
+# Test carrier, SQLite-backed test stores and fixtures for this crate's tests,
+# integration tests and example. Never on in a host build.
+test_utils = [
+  "dep:tracing-subscriber",
+  "p2panda-core/test_utils",
+  "p2panda-store/test_utils",
+  "p2panda-discovery/test_utils",
+  "p2panda-sync/test_utils",
+]
+
+[dependencies]
+futures-channel = { version = "0.3.32", features = ["sink"] }
+futures-util = "0.3.32"
+hex = "0.4.3"
+iroh = { version = "1.5.0", default-features = false, features = ["tls-ring"] }
+iroh-base = { version = "1.5.0", features = ["key"] }
+iroh-gossip = "0.103.0"
+iroh-mdns-address-lookup = "0.6.1"
+p2panda-core = { package = "p2mere-core", version = ">=0.12.2" }
+p2panda-discovery = { package = "p2mere-discovery", version = ">=0.12.2" }
+# No default features: the SQLite backend (and sqlx) stays out (D16). Any
+# address book store is passed in.
+p2panda-store = { package = "p2mere-store", version = ">=0.12.2", default-features = false }
+p2panda-sync = { package = "p2mere-sync", version = ">=0.12.2" }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std"] }
+ractor = "0.16.2"
+rand = "0.10.1"
+rand_chacha = "0.10.0"
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.18"
+tokio = { version = "1.52.3", features = ["rt", "sync"] }
+tokio-stream = { version = "0.1.18", features = ["sync"] }
+tokio-util = { version = "0.7.16", features = ["codec", "compat"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional = true }
+
+[dev-dependencies]
+clap = { version = "4.5.54", features = ["derive"] }
+futures-test = "0.3.32"
+mock_instant = "0.6.1"
+murm-overlay = { path = ".", features = ["test_utils"] }
+p2panda-store = { package = "p2mere-store", version = ">=0.12.2", features = ["test_utils"] }
+tokio = { version = "1.52.3", features = ["rt", "rt-multi-thread", "sync", "time", "signal", "macros"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[lints]
+workspace = true

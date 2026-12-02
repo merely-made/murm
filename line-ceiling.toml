@@ -52,3 +52,23 @@ reason = "The live session: the handles an application holds, and the state they
 [[exception]]
 path = "crates/webrtc-carrier/tests/native_loopback.rs"
 reason = "The native C1 receipts: two str0m peers, one loopback UDP pair, real DTLS. Existing source-size debt; a responsibility split must preserve SurvivorReport, Binds, EchoRun and existing module visibility."
+
+[[exception]]
+path = "crates/overlay/src/addrs.rs"
+reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
+
+[[exception]]
+path = "crates/overlay/src/discovery/actors/manager.rs"
+reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
+
+[[exception]]
+path = "crates/overlay/src/gossip/tests.rs"
+reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
+
+[[exception]]
+path = "crates/overlay/src/sync/actors/manager.rs"
+reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15); deleted in B4."
+
+[[exception]]
+path = "crates/overlay/src/sync/log_sync/tests.rs"
+reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15); deleted in B4."
