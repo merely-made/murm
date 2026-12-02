@@ -150,7 +150,7 @@ iroh takes lookups after bind, so a host mounts in this order:
 
 ## Phases
 
-Part A changes who owns what and leaves every byte on the wire alone. Each step deletes or moves what it supersedes, so nothing waits for a cleanup phase. Run A2 before A1: it needs no fork change, proves wire identity first, and settles the dial question before the patch shape is fixed. A3 needs both.
+Part A changes who owns what and leaves every byte on the wire alone. Each step deletes or moves what it supersedes, so nothing waits for a cleanup phase. Run A2 before A1: it needs no fork change, proves wire identity first, and settles the dial question before the patch shape is fixed. A3 needs both. Since decision 17, A1, A3 and A4's deletion and renames land in Murm as one landing; the consumer roots follow.
 
 **Part A: Murm owns the endpoint**
 
@@ -159,14 +159,14 @@ Part A changes who owns what and leaves every byte on the wire alone. Each step 
    - Done when: `cargo tree -p murm-overlay` shows no `mere-transport`, no `murm-sync` and no MPL crate of Murm's.
    - Done when: dropping the overlay leaves the carrier's iroh endpoint open.
    - Done when: no manifest in the family names p2mere-net, and the fork's workspace no longer builds it.
-2. **A2. `IrohTransport` in mere-transport.** A carrier that binds `iroh::Endpoint` itself. Its builder takes the seed, bind addresses, relays, network id, hooks and extra address lookups. It owns the accept loop, the salted ALPN table, bounded accept, blobs, tickets, paths and close. It keeps its own address store, fed by `add_peer` and tickets, emits an outcome for every connection (decision 8), and registers outside protocols itself in place of `protocol_endpoint()`. It sits beside `P2pandaTransport` until A4.
+2. **A2. `IrohTransport` in mere-transport.** A carrier that binds `iroh::Endpoint` itself. Its builder takes the seed, bind addresses, relays, network id, hooks and extra address lookups. It owns the accept loop, the salted ALPN table, bounded accept, blobs, tickets, paths and close. It keeps its own address store, fed by `add_peer` and tickets, emits an outcome for every connection (decision 8), and registers outside protocols itself in place of `protocol_endpoint()`. It sits beside `P2pandaTransport` until the flip (decision 17).
    - Done when: `IrohTransport` and today's `P2pandaTransport` open a Mere-ALPN stream to each other in both directions, and fetch a blob in both directions.
    - Done when: the carrier subset of the 20 tests in `p2panda_transport/tests.rs` passes on it, and `tests/seed_residue.rs` passes.
    - Done when: an `IrohTransport` with no overlay mounted dials a peer added by ticket.
 3. **A3. Overlay host in murm-sync, and flip the edge.** The overlay type takes a bound carrier. It creates the address book, adopts the endpoint, feeds the address book from the carrier's outcomes, and starts mDNS, discovery and gossip (decisions 8 and 9). `P2pandaOverlayHost`, topic tagging, `peers_for_topic`, `sync_parts` and `SyncLane` move with it. `tests/sync_lane.rs` moves too, and `tests/seed_residue.rs` splits into a carrier half and an overlay half, since both import `murm_sync` today. SyncLane needs transport's noise feature. iroh goes behind a default-on feature in `mere-transport`.
    - Done when: `cargo tree -p mere-transport` shows no `p2mere-*` and no `murm-sync`.
    - Done when: `mere-transport` builds with `--no-default-features --features reticulum` and no iroh, iroh-blobs or iroh-tickets in its tree. The feature also gates blobs, `blob_source` and `peer_route`, which name iroh today.
-   - Done when: a `JoinedSpace` on the new shape converges live with one on the old shape, and `KnownPeer` reports match for the same scenario.
+   - Done when: a `JoinedSpace` on the new shape converges live with one on the old shape, and `KnownPeer` reports match for the same scenario. The old shape is a probe binary built from the commit before the flip, since the two shapes cannot share a build (decision 17).
 4. **A4. Delete the old path, move the callers.** Remove `P2pandaTransport` and `p2panda_host.rs`. Update `murm`, `ocapn`, `resolve` and `sync`, then the consumer roots. Rename P2pandaStream, TransportKind::P2panda, IngressContext::p2panda() and notochord's CarrierKind::P2panda to Iroh, with no aliases (decision 10). Amend the consolidation plan's boundary sentence and the layers plan's Peer row.
    - Done when: no file in `murm` names `P2pandaTransport`.
    - Done when: every consumer root that takes `murm.git` builds against main.
@@ -289,6 +289,12 @@ Question: The supervisor (516 lines plus 123 in three per-module files, feature 
 
 Links: area transport · governs A1 · summary the supervisor moves behind its feature; the SQLite default store stays behind
 
+### murm_under_p2mere D17 — the old carrier at the edge flip
+
+Question: The plan kept `P2pandaTransport` in `mere-transport` until A4 while A3 flipped the edge to `murm-sync → mere-transport`. Both cannot hold: `P2pandaTransport` names `murm_sync::MunimentAddressBook` (`p2panda_transport.rs:76`, `:97`) and Cargo forbids the cycle. What happens to the old carrier at the flip? **Ruled 2026-12-02: delete it at the flip.** A1, A3 and A4's deletion and renames land in Murm as one landing. Old-to-new convergence is proven in the worktree against a build from before the deletion. The five consumer repos stop building against Murm main until their callers move, repo by repo, straight after. Parking it in `murm-sync`, and loosening it from `murm-sync`, were the options not taken. Contradicts the phase order as written; refines A3 and A4.
+
+Links: area transport · governs A3 · A4 · summary P2pandaTransport is deleted in the same landing as the edge flip; consumers move after
+
 ## Findings
 
 Verified against source during the audit.
@@ -315,6 +321,8 @@ Verified against source during the audit.
 2026-12-02: plan filed; A2 started in worktree murm-iroh-carrier (branch iroh-carrier).
 
 2026-12-02: A2 landed (`8e3b3db`, merging `05f632d`, `d925675`, `8a0e20f`). `IrohTransport` in `crates/transport/src/iroh_transport/`, shared pieces in `iroh_carrier/`. All four A2 done-conditions pass: stream and blob interop with `P2pandaTransport` both ways, the carrier subset of the transport tests ported, a bare carrier dials a ticketed peer, seed residue adds nothing beyond its baseline. Left as overlay-only for A3: the mDNS, gossip, topic and killed-peer tests. Not yet run on the new carrier: the authorized and scoped blob fetch tests.
+
+2026-12-02: A1 assessed; D13 to D17 ruled. A1, A3 and A4 start in worktree murm-overlay-flip (branch overlay-flip).
 
 ## Risks, and what this leaves alone
 
