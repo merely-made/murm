@@ -361,6 +361,12 @@ Question: D25 said a repo would carry two copies of `p2mere-core` until a one-li
 
 Links: area transport · replaces part of murm_under_p2mere D17 · governs A3 · A4 · summary all eight fork consumers are moved and compiling in worktrees before the publish; everything lands in one window
 
+### murm_under_p2mere D29 — StreamSync when accept is slow
+
+Question: `StreamSync` fed `accept` through a 4,096-slot broadcast channel. Past that the oldest operations were dropped, the session still ended `Ok`, and `StreamSyncOutcome::lagged` counted the loss. Upstream's rewritten protocol takes a bounded mpsc sender and waits for room, so a slow `accept` slows the session and its peer, nothing is dropped and `lagged` could only be 0. `accept` already ran inside the session deadline (60 s by default); a session that used to finish with losses can now end in `Deadline`. `lagged` is read in Turnstone (`reticulum_graph.rs:168`, `:398`) and asserted 0 in one gemot test. From reading, not measured. What should `StreamSync` do? **Ruled 2026-12-02: wait, remove `lagged`.** The field goes, with a Murm test that a slow `accept` past 4,096 operations loses none; Turnstone's two branches and gemot's assertion go in their D28 worktrees. Keeping the field at 0, and forwarding into the old broadcast to keep dropping, were the options not taken. Refines D21.
+
+Links: area transport · governs A3 · B4 · summary StreamSync applies backpressure and StreamSyncOutcome loses its lagged field
+
 ## Findings
 
 Verified against source during the audit.
