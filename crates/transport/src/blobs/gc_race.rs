@@ -127,7 +127,9 @@ async fn named_puts_survive_a_long_mark_phase_in_memory() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unnamed_puts_survive_a_long_mark_phase_in_memory() {
-    puts_while_marking(Kind::Memory, Put::Unnamed).await.unwrap();
+    puts_while_marking(Kind::Memory, Put::Unnamed)
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
