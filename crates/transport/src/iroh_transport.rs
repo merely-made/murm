@@ -166,7 +166,7 @@ impl IrohTransport {
     }
 
     /// Subscribe to connection outcomes from now on.
-    pub fn outcomes(&self) -> broadcast::Receiver<ConnectionOutcome> {
+    pub fn outcomes(&self) -> broadcast::Receiver<Arc<ConnectionOutcome>> {
         self.outcomes.subscribe()
     }
 

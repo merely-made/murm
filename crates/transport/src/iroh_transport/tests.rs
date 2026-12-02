@@ -317,7 +317,10 @@ async fn every_connection_reports_an_outcome() {
         (inbound.peer, inbound.direction, inbound.succeeded),
         (alice_id, ConnectionDirection::Inbound, true)
     );
-    let observed = inbound.observed.expect("an authenticated inbound address");
+    let observed = inbound
+        .observed
+        .clone()
+        .expect("an authenticated inbound address");
     assert_eq!(observed.id.as_bytes(), &alice_id.to_bytes());
     assert!(
         observed.ip_addrs().all(|a| a.ip().is_loopback()),

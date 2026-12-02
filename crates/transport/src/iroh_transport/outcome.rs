@@ -7,6 +7,8 @@
 //! The connection outcome feed (decision 8): one record per connection, for
 //! an overlay to keep its own address book from.
 
+use std::sync::Arc;
+
 use iroh::EndpointAddr;
 use iroh::endpoint::Connection;
 use tokio::sync::broadcast;
@@ -42,9 +44,15 @@ pub struct ConnectionOutcome {
 
 /// The sending half. Sending never waits: a subscriber that falls behind the
 /// buffer loses the oldest records and reads `Lagged`.
+///
+/// Records ride in an `Arc` so each slot of the ring is one pointer. tokio
+/// builds the ring by moving empty slots off the stack, and an empty
+/// `Option<ConnectionOutcome>` carried ~260 uninitialised bytes with it:
+/// whatever the stack held, at times key bytes iroh's bind left there (the
+/// seed residue test). A null pointer leaves no such bytes.
 #[derive(Clone, Debug)]
 pub(crate) struct Outcomes {
-    tx: broadcast::Sender<ConnectionOutcome>,
+    tx: broadcast::Sender<Arc<ConnectionOutcome>>,
 }
 
 impl Outcomes {
@@ -54,13 +62,13 @@ impl Outcomes {
         }
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<ConnectionOutcome> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Arc<ConnectionOutcome>> {
         self.tx.subscribe()
     }
 
     fn emit(&self, outcome: ConnectionOutcome) {
         // No subscriber is not an error.
-        let _ = self.tx.send(outcome);
+        let _ = self.tx.send(Arc::new(outcome));
     }
 
     /// An authenticated inbound connection, with the paths iroh observed.
