@@ -25,8 +25,9 @@ pub const DEFAULT_NETWORK_ID: NetworkId = [
     195, 246, 159, 132, 240, 79, 208, 1, 43, 132, 118,
 ];
 
-/// The ALPN negotiated for Mere protocol `alpn` on `network`.
-pub(crate) fn salted_alpn(alpn: &[u8], network: &NetworkId) -> Vec<u8> {
+/// The ALPN negotiated for Mere protocol `alpn` on `network`:
+/// `BLAKE3(alpn ++ network)`.
+pub fn salted_alpn(alpn: &[u8], network: &NetworkId) -> Vec<u8> {
     iroh_blobs::Hash::new([alpn, network.as_slice()].concat())
         .as_bytes()
         .to_vec()

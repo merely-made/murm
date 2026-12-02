@@ -28,7 +28,7 @@ use identity::CarrierKeypair;
 use identity::Ed25519Keypair;
 use iroh::EndpointAddr;
 use iroh::address_lookup::memory::MemoryLookup;
-use iroh::endpoint::Connection;
+use iroh::endpoint::{ConnectOptions, Connection, QuicTransportConfig};
 use iroh::protocol::ProtocolHandler;
 use iroh_tickets::endpoint::EndpointTicket;
 use tokio::sync::broadcast;
@@ -39,12 +39,14 @@ mod builder;
 pub mod network;
 mod outcome;
 mod protocols;
+mod signer;
 
 pub use builder::{
     DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT, DEFAULT_OUTCOME_CAPACITY, IrohTransportBuilder,
 };
 pub use network::{DEFAULT_NETWORK_ID, NetworkId};
 pub use outcome::{ConnectionDirection, ConnectionOutcome};
+pub use signer::AddressSigner;
 
 use crate::iroh_carrier::bounded_accept::AcceptQueues;
 use crate::iroh_carrier::open_connections::OpenConnections;
@@ -67,6 +69,8 @@ pub struct IrohTransport {
     /// Connections open per remote, from the handshake hook.
     open: OpenConnections,
     outcomes: Outcomes,
+    /// What [`AddressSigner`]s point at; they hold it weakly (decision 2).
+    signing: Arc<iroh::Endpoint>,
     _accept_loop: AcceptLoop,
 }
 
@@ -107,6 +111,19 @@ impl IrohTransport {
     /// The network id Mere ALPNs are salted with.
     pub fn network_id(&self) -> NetworkId {
         self.network_id
+    }
+
+    /// The bound iroh endpoint, for an overlay that runs its own protocols on
+    /// it. Close it through [`close`](Self::close), not here.
+    pub fn endpoint(&self) -> &iroh::Endpoint {
+        &self.endpoint
+    }
+
+    /// A signer over the key this endpoint already holds, for an overlay's
+    /// address records (decision 2). It holds the endpoint weakly and signs
+    /// nothing once this transport is gone.
+    pub fn address_signer(&self) -> AddressSigner {
+        AddressSigner::new(&self.signing)
     }
 
     /// This node's dialable [`EndpointAddr`], with wildcard binds also
@@ -192,6 +209,33 @@ impl IrohTransport {
         self.dial(peer, alpn.to_vec()).await
     }
 
+    /// Dial `addr` under exactly `wire_alpn`, with `config` in place of this
+    /// carrier's QUIC settings when given. Reports the outcome like every
+    /// other dial.
+    pub async fn connect_addr(
+        &self,
+        addr: EndpointAddr,
+        wire_alpn: &[u8],
+        config: Option<QuicTransportConfig>,
+    ) -> Result<Connection, TransportError> {
+        let peer = PeerID::from_bytes(addr.id.as_bytes())
+            .map_err(|e| TransportError::Backend(format!("peer key: {e}")))?;
+        let mut options = ConnectOptions::default();
+        if let Some(config) = config {
+            options = options.with_transport_config(config);
+        }
+        let result = match self
+            .endpoint
+            .connect_with_opts(addr, wire_alpn, options)
+            .await
+        {
+            Ok(connecting) => connecting.await.map_err(|e| format!("{e}")),
+            Err(e) => Err(format!("{e}")),
+        };
+        self.outcomes.outbound(peer, result.is_ok());
+        result.map_err(|e| TransportError::Backend(format!("connect: {e}")))
+    }
+
     async fn dial(&self, peer: PeerID, wire_alpn: Vec<u8>) -> Result<Connection, TransportError> {
         let id = iroh::PublicKey::from_bytes(&peer.to_bytes())
             .map_err(|e| TransportError::Backend(format!("peer key: {e}")))?;
@@ -215,6 +259,20 @@ impl IrohTransport {
     pub fn accept_protocol_exact(&self, alpn: &[u8], handler: impl ProtocolHandler) {
         self.protocols
             .insert(&self.endpoint, alpn.to_vec(), Arc::new(handler));
+    }
+
+    /// Withdraw a protocol mounted with
+    /// [`accept_protocol`](Self::accept_protocol). Returns whether one was.
+    pub fn stop_protocol(&self, alpn: &[u8]) -> bool {
+        self.protocols
+            .remove(&self.endpoint, &salted_alpn(alpn, &self.network_id))
+    }
+
+    /// Withdraw a protocol mounted with
+    /// [`accept_protocol_exact`](Self::accept_protocol_exact). Returns
+    /// whether one was.
+    pub fn stop_protocol_exact(&self, alpn: &[u8]) -> bool {
+        self.protocols.remove(&self.endpoint, alpn)
     }
 
     /// Register a bounded opt-in protocol. Capacity is reserved before

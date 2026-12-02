@@ -38,6 +38,15 @@ impl Protocols {
         endpoint.set_alpns(table.keys().cloned().collect());
     }
 
+    /// Withdraw the handler for `wire_alpn`, and stop offering it. Returns
+    /// whether one was registered.
+    pub(crate) fn remove(&self, endpoint: &iroh::Endpoint, wire_alpn: &[u8]) -> bool {
+        let mut table = self.table.write().unwrap();
+        let removed = table.remove(wire_alpn).is_some();
+        endpoint.set_alpns(table.keys().cloned().collect());
+        removed
+    }
+
     fn get(&self, wire_alpn: &[u8]) -> Option<Arc<dyn DynProtocolHandler>> {
         self.table.read().unwrap().get(wire_alpn).cloned()
     }

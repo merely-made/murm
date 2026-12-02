@@ -144,7 +144,10 @@ async fn main() {
 
     let peer_ticket = read_ticket(&args.peer_ticket).await;
     let peer = if args.dial {
-        transport.add_peer_ticket(&peer_ticket).await.expect("add peer")
+        transport
+            .add_peer_ticket(&peer_ticket)
+            .await
+            .expect("add peer")
     } else {
         ticket_peer(&peer_ticket)
     };
@@ -183,7 +186,10 @@ async fn main() {
     let mut converged_at = None;
     loop {
         let ops = store.operation_count().await.expect("count");
-        let known = transport.peers_for_topic(overlay).await.expect("known peers");
+        let known = transport
+            .peers_for_topic(overlay)
+            .await
+            .expect("known peers");
         let report: Vec<_> = known
             .iter()
             .map(|known| {

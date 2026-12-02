@@ -269,6 +269,46 @@ async fn mounted_protocols_are_served_and_counted() {
     assert!(alice.connect_raw(bob_id, b"stock/exact/1").await.is_err());
 }
 
+/// What an overlay asks of the carrier: a dial by address and exact ALPN
+/// that still reports its outcome, and a mount that can be withdrawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_address_dial_reports_and_a_withdrawn_mount_refuses() {
+    let (alice, _, bob, bob_id) = pair((144, 145), &[]).await;
+    bob.accept_protocol_exact(b"overlay/exact/1", HoldOpen);
+    bob.accept_protocol(b"mere/test/withdrawn/v1", HoldOpen);
+    let mut outcomes = alice.outcomes();
+    let addr = bob.endpoint_addr().await.unwrap();
+    let conn = alice
+        .connect_addr(addr.clone(), b"overlay/exact/1", None)
+        .await
+        .expect("dial by address");
+    let outcome = outcomes.recv().await.unwrap();
+    assert_eq!(
+        (outcome.peer, outcome.direction, outcome.succeeded),
+        (bob_id, ConnectionDirection::Outbound, true)
+    );
+    conn.close(0u32.into(), b"done");
+
+    assert!(bob.stop_protocol_exact(b"overlay/exact/1"));
+    assert!(!bob.stop_protocol_exact(b"overlay/exact/1"), "already gone");
+    assert!(bob.stop_protocol(b"mere/test/withdrawn/v1"));
+    let config = iroh::endpoint::QuicTransportConfig::builder().build();
+    assert!(
+        alice
+            .connect_addr(addr, b"overlay/exact/1", Some(config))
+            .await
+            .is_err()
+    );
+    let outcome = outcomes.recv().await.unwrap();
+    assert!(!outcome.succeeded, "a failed address dial is reported too");
+    assert!(
+        alice
+            .connect_raw(bob_id, b"mere/test/withdrawn/v1")
+            .await
+            .is_err()
+    );
+}
+
 /// Peers on different network ids cannot negotiate a Mere ALPN.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_network_id_cannot_connect() {

@@ -283,6 +283,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
     let outcomes = Outcomes::new(outcome_capacity);
     let accept_loop = protocols::spawn(endpoint.clone(), protocols.clone(), outcomes.clone());
     Ok(IrohTransport {
+        signing: Arc::new(endpoint.clone()),
         endpoint,
         peer_id,
         network_id,
