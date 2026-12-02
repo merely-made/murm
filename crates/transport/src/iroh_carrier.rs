@@ -69,6 +69,35 @@ impl RawConnect for crate::IrohTransport {
     }
 }
 
+/// Hosts hold a carrier in an `Arc` and pass `&self.transport` to blob fetch.
+impl<T: RawConnect> RawConnect for std::sync::Arc<T> {
+    fn connect_raw(
+        &self,
+        peer: PeerID,
+        alpn: &[u8],
+    ) -> impl std::future::Future<Output = Result<iroh::endpoint::Connection, TransportError>> + Send
+    {
+        (**self).connect_raw(peer, alpn)
+    }
+}
+
+#[cfg(test)]
+mod raw_connect_tests {
+    use super::RawConnect;
+
+    fn takes(_: &impl RawConnect) {}
+
+    /// The call shape graphshell and distillery use: `&Arc<carrier>`.
+    #[allow(dead_code)]
+    fn an_arc_of_either_carrier_is_a_raw_connect(
+        old: &std::sync::Arc<crate::P2pandaTransport>,
+        new: &std::sync::Arc<crate::IrohTransport>,
+    ) {
+        takes(old);
+        takes(new);
+    }
+}
+
 /// The seed a builder holds (vault lock ruling 51): boxed, so moving the
 /// builder through `bind`'s futures moves a pointer, and the bytes stay in
 /// one allocation, cleared when it drops. A `[u8; 32]` is `Copy`, and every
