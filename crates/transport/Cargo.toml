@@ -70,14 +70,16 @@ tracing = { version = "0.1", optional = true }
 # separate, crossed via raw 32-byte seeds, and retires with an ssh-key release
 # on dalek 3.
 iroh = { version = "1.0.3", optional = true }
-iroh-blobs = { version = "0.103", optional = true }
+# 0.105 is a floor: 0.103.1's collector deletes tagged blobs written while a
+# pass runs (`blobs/gc_race.rs` is the test; murm_under_p2mere D19).
+iroh-blobs = { version = "0.105", optional = true }
 # Shareable connection tickets: serialize this node's `EndpointAddr` to a string
 # a peer can paste to dial it (the explicit-bootstrap path, e.g. a host's
 # "connect to peer" verb), and parse it back. Pairs with `add_peer`.
 iroh-tickets = { version = "1.0", optional = true }
 bytes = { version = "1", optional = true }
 async-trait = { version = "0.1", optional = true }
-bao-tree = { version = "0.16", default-features = false, optional = true }
+bao-tree = { version = "0.17", default-features = false, optional = true }
 n0-future = { version = "0.3", optional = true }
 # The builder's held seed is cleared on drop (vault lock ruling 51).
 zeroize = "1"
