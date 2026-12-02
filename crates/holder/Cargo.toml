@@ -16,7 +16,7 @@ reticulum = ["murm-resolve/reticulum", "transport/reticulum"]
 getrandom = "0.4"
 identity.workspace = true
 murm-resolve = { path = "../resolve" }
-murm-sync.workspace = true
+murm-sync = { workspace = true, features = ["sync-lane"] }
 muniment.workspace = true
 stickleback.workspace = true
 thiserror = "2"

@@ -6,7 +6,7 @@
 
 //! What a scoped blob provider serves from (cycle breaks P2 step 3).
 //!
-//! [`P2pandaTransportBuilder::scoped_source`](crate::p2panda_transport::P2pandaTransportBuilder::scoped_source)
+//! [`IrohTransportBuilder::scoped_source`](crate::IrohTransportBuilder::scoped_source)
 //! answers iroh-blobs requests for one [`BlobScope`] from a [`BlobSource`]
 //! instead of from a [`BlobStore`] in its own process. A process that does not
 //! hold the store (a supervised application whose custody is a resident's)
@@ -76,6 +76,7 @@ pub struct StoreBlobSource {
 }
 
 impl StoreBlobSource {
+    /// Serve `blobs` to the readers `authorizer` admits.
     pub fn new(blobs: &BlobStore, authorizer: BlobReadAuthorizer) -> Self {
         Self {
             store: blobs.store().clone(),

@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 use identity::Ed25519Keypair;
 
 use super::*;
-use crate::{Alpn, P2pandaTransport, Transport, TransportKind};
+use crate::{Alpn, IrohTransport, Transport, TransportKind};
 
 fn keypair(seed: u8) -> Ed25519Keypair {
     Ed25519Keypair::from_seed([seed; 32])
@@ -431,13 +431,13 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
         "the premise: the application identity is a different key from the carrier's"
     );
 
-    let alice = P2pandaTransport::builder(&alice_carrier)
+    let alice = IrohTransport::builder(&alice_carrier)
         .alpns(vec![alpn.clone()])
         .loopback()
         .bind()
         .await
         .expect("bind alice");
-    let bob = P2pandaTransport::builder(&bob_carrier)
+    let bob = IrohTransport::builder(&bob_carrier)
         .alpns(vec![alpn.clone()])
         .loopback()
         .bind()
@@ -481,7 +481,7 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
         Some(alice_carrier_id),
         "iroh proves the identity it routed to"
     );
-    assert_eq!(accepted.ingress.transport, TransportKind::P2panda);
+    assert_eq!(accepted.ingress.transport, TransportKind::Iroh);
 
     let (mut secured, noise_peer, inner_alpn) = secure_responder(&bob_app, accepted.into_stream())
         .await

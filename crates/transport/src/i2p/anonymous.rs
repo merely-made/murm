@@ -9,7 +9,7 @@
 //! The destination's keys come from an [`UnassociatedKeypair`], never from a
 //! persona or a derived key: the argument type admits nothing else. They are
 //! HKDF children of the key's seed under their own labels, so the destination
-//! shares no public bytes with the key's p2panda or Reticulum identity, and
+//! shares no public bytes with the key's iroh or Reticulum identity, and
 //! stays stable across restarts without being stored apart from the key.
 //!
 //! Layout is I2P's destination with a key certificate for EdDSA-SHA512-Ed25519

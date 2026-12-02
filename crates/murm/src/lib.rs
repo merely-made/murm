@@ -44,7 +44,7 @@
 //! Pre-1.0. Phase 2B: the Cable-shaped Murm dialect is in place, and a cabal has a
 //! real **send** ([`CabalHandle::send_text`] and siblings), **history**
 //! ([`CabalHandle::history`]), and live **subscribe** ([`CabalHandle::subscribe`])
-//! API. With a [`transport::P2pandaTransport`], [`SyncedCabal`] adds the two sync lanes
+//! API. With a [`murm_sync::IrohOverlay`], [`SyncedCabal`] adds the two sync lanes
 //! (live gossip + LogSync catch-up) on top of the same surface.
 
 #![doc(html_root_url = "https://docs.rs/murm/0.0.1")]
@@ -125,7 +125,7 @@ use std::sync::Arc;
 /// ## Status
 ///
 /// Phase 2B. [`open_cabal`](Murm::open_cabal) returns a working
-/// [`CabalHandle`] (send / history / subscribe); over a [`transport::P2pandaTransport`],
+/// [`CabalHandle`] (send / history / subscribe); over a [`murm_sync::IrohOverlay`],
 /// [`subscribe_cabal`](Murm::subscribe_cabal) returns a [`SyncedCabal`] that
 /// also runs the gossip + LogSync lanes. Shared activity lifecycle belongs to
 /// the concrete application consuming the conversation and admission seams.

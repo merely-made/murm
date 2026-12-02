@@ -549,12 +549,13 @@ impl SetupGuard {
         ))
     }
     /// Apply native policy using evidence produced by the actual backend stream.
+    #[cfg(feature = "iroh")]
     pub fn native(
         self,
-        inner: crate::P2pandaStream,
+        inner: crate::IrohStream,
     ) -> Result<
         (
-            PreparedStream<crate::P2pandaStream>,
+            PreparedStream<crate::IrohStream>,
             SessionSecurityFacts,
             Self,
         ),

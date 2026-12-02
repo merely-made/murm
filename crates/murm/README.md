@@ -28,7 +28,7 @@ writes `murm::CabalHandle`. The `Source` column names the source file.
 | `post_sign` | `sign_post`, `verify_post` |
 | `post_hash` | `hash_cabal_id` (`cabal_id = BLAKE3-256(cabal_key)`) |
 | `post_wire` | `CabalExt`, `encode_post`, `decode_post`, `operation_id`, `post_to_operation`, `operation_to_post` |
-| `gossip_sync` | `SyncedCabal`, and `subscribe_cabal` on `Murm<P2pandaTransport>` |
+| `gossip_sync` | `SyncedCabal`, and `subscribe_cabal` on `Murm<IrohOverlay>` |
 | `session_lane` (feature) | `SessionLane`, `Admission`, `Credentials`, `SessionOutcome`, `MAX_POST_FRAME` |
 | `error` | `MurmError` |
 
@@ -46,7 +46,7 @@ and `Alpn`, `PeerID`, `Transport` from transport.
 | `Murm::derive_cabal_keypair(&CabalKey) -> Result<identity::Ed25519Keypair, MurmError>` | The identity provider derives a conversation author key using the cabal key as scope; the master secret stays in the provider. |
 | `Murm::local_peer_id() -> PeerID` | The transport's configured local peer identity, including a scoped derived carrier key. |
 | `Murm::conversation_engine() -> &Arc<ConversationEngine>` | The runtime, for operations `CabalHandle` does not expose. |
-| `Murm::<P2pandaTransport>::subscribe_cabal(&CabalKey) -> Result<SyncedCabal, MurmError>` | Joins the cabal's gossip topic and its LogSync overlay topic. |
+| `Murm::<IrohOverlay>::subscribe_cabal(&CabalKey) -> Result<SyncedCabal, MurmError>` | Joins the cabal's gossip topic and its LogSync overlay topic. |
 
 `CabalHandle` authoring: `send_text`, `send_topic`, `send_join`, `send_leave`,
 `send_info`, `send_delete`, each with an `_at` variant taking an explicit
@@ -57,7 +57,7 @@ broadcast::Receiver<Post>`. Ingress: `ingest_post`, `import_plain_drop`,
 `import_protected_drop`, `refresh`. Keys: `keyring`, `install_key_epoch`.
 
 `SyncedCabal` wraps a `CabalHandle` plus the two lanes over a
-`P2pandaTransport`. Authored posts broadcast on gossip; peers that were offline
+`IrohOverlay`. Authored posts broadcast on gossip; peers that were offline
 catch up over LogSync (RBSR) against the same muniment store. Both lanes ingest
 idempotently, so a post arriving on both lands once. It exposes `send_text`,
 `history`, `subscribe`, `handle`, `sync_status`, and `resync`.
@@ -70,14 +70,14 @@ idempotently, so a post arriving on both lands once. It exposes `send_text`,
 
 | Feature | Effect |
 | --- | --- |
-| `session-lane` (off) | Enables `session_lane`: an owner-gated point-to-point lane carrying posts, set up through `transport::security` (native iroh security on p2panda, Noise elsewhere) with Notochord secure v2 admission. Pulls in `notochord`, `insigne`, `transport/notochord` and `transport/noise`. |
+| `session-lane` (off) | Enables `session_lane`: an owner-gated point-to-point lane carrying posts, set up through `transport::security` (native iroh security on iroh, Noise elsewhere) with Notochord secure v2 admission. Pulls in `notochord`, `insigne`, `transport/notochord` and `transport/noise`. |
 
 ## Dependencies
 
 | Crate | Why |
 | --- | --- |
 | `identity` (`personae`) | `IdentityProvider::derive_keypair` for the per-cabal keypair; `Ed25519PublicKey`. |
-| `transport` (`mere-transport`) | The `Transport` trait `Murm<T>` is generic over; `P2pandaTransport` and `GossipHandle` for the sync lanes. |
+| `transport` (`mere-transport`) | The `Transport` trait `Murm<T>` is generic over; `IrohTransport` for session lanes; `IrohOverlay` and `GossipHandle` come from `murm-sync`. |
 | `stickleback` | `MunimentStore`, `OperationProcessor`, `JoinedSpace`, and the native-drop codec and export/import path. |
 | `muniment` (`redb`) | `MemoryBackend` / `RedbBackend` under `ConversationStore`. |
 | `p2panda-core` | `Operation`, `Topic`, header hashing; the stored form of a post. |
@@ -95,7 +95,7 @@ ceremony, so `p2panda-net` and `p2panda-sync` are not direct dependencies.
 Pre-1.0 (`STAGE = "pre-alpha"`). Cabal lifecycle, keypair derivation, the
 `CabalHandle` send / history / subscribe surface, durable redb storage with
 reopen reconstruction, and native drop import with materialization refresh are
-in place. Two peers on the same cabal key converge over a `P2pandaTransport`
+in place. Two peers on the same cabal key converge over an `IrohOverlay`
 (tested). The host wires a networked cabal into mere's Comms pane end to end
 (join ticket, connect-by-ticket, live post drain).
 

@@ -56,7 +56,7 @@ handoff tests are excluded explicitly rather than counted as qualified.
 The non-default `native` feature adds `murm_ocapn::native` (formerly the separate
 `murm-ocapn-transport` package, folded by engine-split D64). It composes the runtime with Murm's
 existing endpoint and Notochord secure v2 admission. A host calls
-`NativeService::register` on its existing `P2pandaTransport` and accepts through
+`NativeService::register` on its existing `IrohTransport` and accepts through
 the returned `NativeListener`. This requires the bounded first-stream/queue
 route; do not add the service to the builder's ordinary `alpns` list. Other
 registered services keep their routes. The adapter creates no endpoint, router, key store or

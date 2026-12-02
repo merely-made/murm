@@ -6,12 +6,11 @@
 
 //! [`IrohTransport`]: a carrier that binds its own `iroh::Endpoint`.
 //!
-//! [`P2pandaTransport`](crate::P2pandaTransport) asks p2panda-net for its
-//! endpoint; this carrier makes the same endpoint itself and runs its own
+//! It binds the endpoint p2panda-net's actor used to bind, and runs its own
 //! accept loop and protocol table, so it needs no overlay to carry streams
-//! and blobs. Nothing on the wire differs: Mere ALPNs and blobs are salted
-//! with the network id as p2panda-net salts them ([`network`]), and the two
-//! carriers interoperate.
+//! and blobs. Nothing on the wire differs from that older shape: Mere ALPNs
+//! and blobs are salted with the network id as p2panda-net salted them
+//! ([`network`]).
 //!
 //! It keeps its own address store, fed by [`add_peer`](IrohTransport::add_peer)
 //! and tickets, which iroh consults on every dial, and reports every
@@ -50,7 +49,7 @@ pub use signer::AddressSigner;
 
 use crate::iroh_carrier::bounded_accept::AcceptQueues;
 use crate::iroh_carrier::open_connections::OpenConnections;
-use crate::iroh_carrier::{BoundedAcceptHandle, P2pandaStream, hold};
+use crate::iroh_carrier::{BoundedAcceptHandle, IrohStream, hold};
 use crate::peer_route::PeerPath;
 use crate::{AcceptedSession, Alpn, PeerID, Transport, TransportError};
 use network::salted_alpn;
@@ -245,7 +244,7 @@ impl IrohTransport {
     }
 
     /// Mount an outside iroh protocol under Mere protocol `alpn`, salted with
-    /// the network id, as p2panda-net's `Endpoint::accept` did.
+    /// the network id.
     pub fn accept_protocol(&self, alpn: &[u8], handler: impl ProtocolHandler) {
         self.protocols.insert(
             &self.endpoint,
@@ -254,8 +253,7 @@ impl IrohTransport {
         );
     }
 
-    /// Mount a stock iroh protocol under its exact ALPN, as p2panda-net's
-    /// `Endpoint::accept_raw` did.
+    /// Mount a stock iroh protocol under its exact ALPN.
     pub fn accept_protocol_exact(&self, alpn: &[u8], handler: impl ProtocolHandler) {
         self.protocols
             .insert(&self.endpoint, alpn.to_vec(), Arc::new(handler));
@@ -295,7 +293,7 @@ impl IrohTransport {
     pub async fn accept_observed(
         &self,
         alpn: Alpn,
-    ) -> Result<(AcceptedSession<P2pandaStream>, Instant), TransportError> {
+    ) -> Result<(AcceptedSession<IrohStream>, Instant), TransportError> {
         self.queues.recv(alpn).await
     }
 
@@ -306,22 +304,22 @@ impl IrohTransport {
 }
 
 impl Transport for IrohTransport {
-    type Stream = P2pandaStream;
+    type Stream = IrohStream;
 
     fn local_peer_id(&self) -> PeerID {
         self.peer_id
     }
 
-    async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<P2pandaStream, TransportError> {
+    async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<IrohStream, TransportError> {
         let conn = self.connect_raw(peer, alpn.as_bytes()).await?;
         let (send, recv) = conn
             .open_bi()
             .await
             .map_err(|e| TransportError::Backend(format!("open_bi: {e}")))?;
-        Ok(P2pandaStream::new(send, recv, conn, self.peer_id, alpn))
+        Ok(IrohStream::new(send, recv, conn, self.peer_id, alpn))
     }
 
-    async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<P2pandaStream>, TransportError> {
+    async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<IrohStream>, TransportError> {
         self.accept_observed(alpn).await.map(|(session, _)| session)
     }
 
@@ -329,7 +327,7 @@ impl Transport for IrohTransport {
         &self,
         peer: PeerID,
         alpn: Alpn,
-    ) -> Result<crate::OutboundSession<P2pandaStream>, TransportError> {
+    ) -> Result<crate::OutboundSession<IrohStream>, TransportError> {
         let stream = self.connect(peer, alpn.clone()).await?;
         Ok(crate::OutboundSession::new(
             stream,

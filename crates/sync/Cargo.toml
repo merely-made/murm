@@ -8,6 +8,12 @@ repository.workspace = true
 description = "Shared peer sync sessions over injected endpoints and domain-validated operation stores."
 readme = "README.md"
 
+[features]
+# `SyncLane`: catch-up sync over any carrier through the shared security gate.
+sync-lane = ["transport/sync-lane", "tokio/net"]
+# The lane tests over Reticulum too.
+reticulum = ["sync-lane", "transport/reticulum"]
+
 [dependencies]
 getrandom = "0.4"
 identity.workspace = true
@@ -16,19 +22,41 @@ muniment = { workspace = true, features = ["json"] }
 p2panda-core = { package = "p2mere-core", version = ">=0.12.2" }
 p2panda-store = { package = "p2mere-store", version = ">=0.12.2", default-features = false }
 p2panda-sync = { package = "p2mere-sync", version = ">=0.12.2" }
-p2panda-net = { package = "p2mere-net", version = ">=0.12.2", default-features = false, features = ["address_book", "iroh_endpoint", "iroh_mdns", "discovery", "gossip", "sync"] }
+# The overlay (address book, mDNS, discovery, gossip, log sync), mounted here
+# on the iroh carrier `transport` binds (murm_under_p2mere A3).
+murm-overlay.workspace = true
+transport.workspace = true
+iroh = { version = "1.5.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "rt", "sync", "time"] }
-tokio-stream = "0.1"
+tokio-stream = { version = "0.1", features = ["sync"] }
 # Framing and sink/stream adapters for the carrier-neutral LogSync session.
 bytes = "1"
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 thiserror = "2"
 tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 transport = { workspace = true, features = ["test-identity"] }
+serde_json.workspace = true
+# The seed residue tracker's positive control drops a `Zeroizing` copy.
+zeroize = "1"
+
+# The lane tests pair real carriers; Reticulum is its own opt-in on top.
+[[test]]
+name = "sync_lane"
+required-features = ["sync-lane"]
+
+# Vault lock ruling 51, the overlay half: what mounting the overlay leaves of
+# the carrier's seed. The tracker installs its own global allocator, so this
+# runs outside libtest.
+[[test]]
+name = "seed_residue"
+harness = false
+
+[[example]]
+name = "space_probe"
 
 [lints]
 workspace = true

@@ -21,7 +21,7 @@ use crate::{Alpn, PeerID};
 /// A bidirectional iroh QUIC stream presented as `AsyncRead + AsyncWrite`.
 ///
 /// `_connection` is held so the QUIC connection stays open for the stream's life.
-pub struct P2pandaStream {
+pub struct IrohStream {
     #[cfg(feature = "noise")]
     pub(crate) local_peer: PeerID,
     #[cfg(feature = "noise")]
@@ -34,7 +34,7 @@ pub struct P2pandaStream {
     shutdown_complete: bool,
 }
 
-impl P2pandaStream {
+impl IrohStream {
     /// A stream over `send`/`recv`, holding `connection` open. The local peer
     /// and service name feed native channel facts under `noise`.
     pub(crate) fn new(
@@ -60,19 +60,21 @@ impl P2pandaStream {
         }
     }
 
+    /// The QUIC connection under this stream, for a lane that binds native
+    /// security to it (`murm-sync`'s `SyncLane`).
     #[cfg(feature = "sync-lane")]
-    pub(crate) fn connection(&self) -> &Connection {
+    pub fn connection(&self) -> &Connection {
         &self._connection
     }
 }
 
-impl std::fmt::Debug for P2pandaStream {
+impl std::fmt::Debug for IrohStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("P2pandaStream").finish_non_exhaustive()
+        f.debug_struct("IrohStream").finish_non_exhaustive()
     }
 }
 
-impl AsyncRead for P2pandaStream {
+impl AsyncRead for IrohStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -84,7 +86,7 @@ impl AsyncRead for P2pandaStream {
     }
 }
 
-impl AsyncWrite for P2pandaStream {
+impl AsyncWrite for IrohStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -146,7 +148,7 @@ impl AsyncWrite for P2pandaStream {
 /// remote key fails to decode, which would mean the connection is not usable
 /// as an authenticated peer anyway.
 pub(crate) struct QueuedStream {
-    pub(crate) stream: P2pandaStream,
+    pub(crate) stream: IrohStream,
     pub(crate) peer: Option<PeerID>,
     pub(crate) arrived_at: tokio::time::Instant,
     pub(crate) _queue_permit: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -171,7 +173,7 @@ impl ProtocolHandler for StreamQueueHandler {
             .accept_bi()
             .await
             .map_err(AcceptError::from_err)?;
-        let stream = P2pandaStream::new(
+        let stream = IrohStream::new(
             send,
             recv,
             connection,

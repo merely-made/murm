@@ -51,7 +51,7 @@ use transport::security::{
     PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError, SetupGate, SetupGuard,
     SetupLimits, SetupStats,
 };
-use transport::{AcceptedSession, Alpn, P2pandaStream, P2pandaTransport, PeerID, Transport};
+use transport::{AcceptedSession, Alpn, IrohStream, IrohTransport, PeerID, Transport};
 
 use crate::conversation_engine::ConversationEngine;
 use crate::error::MurmError;
@@ -174,7 +174,7 @@ impl SessionLane {
     /// touched on that path.
     pub async fn serve_native(
         &self,
-        accepted: AcceptedSession<P2pandaStream>,
+        accepted: AcceptedSession<IrohStream>,
         engine: &Arc<ConversationEngine>,
         cabal_id: [u8; 32],
         admission: Admission<'_>,
@@ -220,7 +220,7 @@ impl SessionLane {
     /// posts are away, so the peer sees a clean end.
     pub async fn push_native<I: IdentityProvider>(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         server: PeerID,
         credentials: Credentials<'_, I>,
         posts: &[Post],

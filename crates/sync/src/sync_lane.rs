@@ -11,34 +11,34 @@
 //! lane's [`SetupGate`] before any untrusted byte, one deadline through
 //! establishment and security, and a stream whose setup budgets last until the
 //! owner admits the peer. The owner picks the profile by the method called:
-//! native iroh security on p2panda, Noise on every other ordered carrier. A
-//! profile that fails is a refusal; nothing retries a weaker one.
+//! native iroh security on the iroh carrier, Noise on every other ordered
+//! carrier. A profile that fails is a refusal; nothing retries a weaker one.
 //!
 //! The lane admits on what the channel proved: it hands `allow` the
 //! authenticated peer and runs the session only if that returns true. The
 //! session then ingests each operation through the caller's `accept` closure
-//! (see `murm_sync::processor_accept`), so a peer admitted here still cannot
+//! (see [`processor_accept`](crate::processor_accept)), so a peer admitted here still cannot
 //! write an operation the domain policy refuses.
 //!
 //! Addresses for Noise over TCP are explicit input. [`NoiseListener`] is not
 //! used here: it handshakes on its own, outside the gate.
 //!
-//! [`NoiseListener`]: crate::noise::NoiseListener
+//! [`NoiseListener`]: transport::noise::NoiseListener
 
 use std::net::SocketAddr;
 
 use identity::Ed25519Keypair;
-use murm_sync::{StreamSession, StreamSyncError, StreamSyncOutcome};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-
-use crate::security::{
+use transport::security::{
     PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError, SetupGate, SetupGuard,
     SetupLimits, SetupStats,
 };
-use crate::{
-    AcceptedSession, Alpn, P2pandaStream, P2pandaTransport, PeerID, Transport, TransportError,
+use transport::{
+    AcceptedSession, Alpn, IrohStream, IrohTransport, PeerID, Transport, TransportError,
 };
+
+use crate::{StreamSession, StreamSyncError, StreamSyncOutcome};
 
 /// Why a lane session did not complete.
 #[derive(Debug, thiserror::Error)]
@@ -89,12 +89,12 @@ impl SyncLane {
         ServiceSecurityPolicy::noise(self.protocol.clone(), expected, self.limits.clone())
     }
 
-    /// Serve an accepted p2panda session through native iroh security.
+    /// Serve an accepted iroh session through native iroh security.
     /// After the local session finishes, allow one lane timeout for the dialer
     /// to finish its stream and close this connection normally.
     pub async fn serve_native(
         &self,
-        accepted: AcceptedSession<P2pandaStream>,
+        accepted: AcceptedSession<IrohStream>,
         allow: impl FnOnce(PeerID) -> bool,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
@@ -140,10 +140,10 @@ impl SyncLane {
         Ok(session.run(admit(secured, allow)?).await?)
     }
 
-    /// Dial `server` over p2panda, require that endpoint, then sync.
+    /// Dial `server` over iroh, require that endpoint, then sync.
     pub async fn dial_native(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         server: PeerID,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {

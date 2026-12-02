@@ -4,7 +4,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! The carrier half of `P2pandaTransport`'s tests, on `IrohTransport`.
+//! `IrohTransport`'s tests: the carrier half of the old combined transport's
+//! suite, and what the overlay asks of the carrier.
 
 use std::time::Duration;
 
@@ -16,8 +17,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::*;
 use crate::TransportKind;
 use crate::iroh_carrier::BindIps;
-
-mod interop;
 
 pub(super) fn make_inputs(seed: u8) -> (Ed25519Keypair, PeerID) {
     let provider = InMemoryProvider::from_seed([seed; 32]);
@@ -92,7 +91,7 @@ async fn paired_iroh_transports_round_trip_bytes() {
     );
     assert!(accepted.is_transport_authenticated());
     assert_eq!(accepted.protocol, alpn);
-    assert_eq!(accepted.ingress.transport, TransportKind::P2panda);
+    assert_eq!(accepted.ingress.transport, TransportKind::Iroh);
     let mut stream = accepted.into_stream();
     let mut buf = [0u8; 15];
     stream.read_exact(&mut buf).await.unwrap();
@@ -199,7 +198,7 @@ async fn a_default_bind_listens_on_every_interface() {
     t.close().await.unwrap();
 }
 
-/// The builder's defaults are p2panda-net's: every interface, the default
+/// The builder's defaults are p2panda-net 0.12.2's: every interface, the default
 /// network, the portmapper on except on loopback.
 #[test]
 fn the_builder_defaults_match_p2pandas_endpoint() {

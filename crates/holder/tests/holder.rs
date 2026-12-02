@@ -18,13 +18,13 @@ use murm_holder::{
 use murm_resolve::{
     Hint, Holder, LogAddress, NoiseTcpAdapter, Resolver, TransportAdapter, release_alpn,
 };
+use murm_sync::sync_lane::SyncLane;
 use stickleback::edition::{
     ContentRef, EditionBody, EditionId, EditionKind, EditionOperation, EditionWriter, Provenance,
     SigningKey,
 };
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
-use transport::sync_lane::SyncLane;
 use transport::{PeerID, Transport};
 
 fn hex(bytes: &[u8; 32]) -> String {
@@ -341,42 +341,8 @@ async fn a_conflicting_log_for_the_same_key_is_refused_and_a_shorter_one_adds_no
     assert_eq!((kept.before, kept.after, kept.added), (Some(2), 2, 0));
 }
 
-mod hostile {
-    use murm_sync::{
-        StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome,
-    };
-    use stickleback::MunimentStore;
-    use stickleback::edition::{EditionExt, edition_topic};
-    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-    use super::*;
-
-    /// Claims to hold the wanted log and sends another key's editions.
-    pub struct Liar {
-        pub store: MunimentStore<MemoryBackend, EditionExt>,
-        pub wanted: [u8; 32],
-    }
-
-    impl StreamSession for Liar {
-        async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
-        where
-            St: AsyncRead + AsyncWrite + Unpin,
-        {
-            let mut request = [0u8; 34];
-            stream.read_exact(&mut request).await.unwrap();
-            stream.write_all(&[1]).await.unwrap();
-            stream.flush().await.unwrap();
-            StreamSync::<_, u64, EditionExt, _>::new(
-                edition_topic(&self.wanted),
-                self.store,
-                StreamSyncLimits::default(),
-                |_| std::future::ready(false),
-            )
-            .run(stream)
-            .await
-        }
-    }
-}
+#[path = "holder/hostile.rs"]
+mod hostile;
 
 #[tokio::test]
 async fn a_holder_refuses_editions_not_signed_by_the_log_key() {

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use identity::Ed25519Keypair;
 use murm_sync::StreamSyncOutcome;
+use murm_sync::sync_lane::{SyncLane, SyncLaneError};
 use transport::security::SetupLimits;
-use transport::sync_lane::{SyncLane, SyncLaneError};
 use transport::{Alpn, PeerID, Transport};
 
 use crate::hint::Hint;

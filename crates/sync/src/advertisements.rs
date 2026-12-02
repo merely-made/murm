@@ -2,8 +2,8 @@
 //! Bounded opaque advertisements on a host-selected gossip topic. Applications
 //! verify authorship, scope, expiry and permissions. Topics are not subject tags.
 use crate::Gossip;
+use murm_overlay::gossip::GossipHandle;
 use p2panda_core::Topic;
-use p2panda_net::gossip::GossipHandle;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use tokio_stream::StreamExt;
@@ -114,25 +114,33 @@ impl Drop for Advertisements {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IrohOverlay;
     use identity::{IdentityProvider, InMemoryProvider};
+    use std::sync::Arc;
     use std::time::Duration;
-    use transport::{P2pandaTransport, PeerID};
+    use transport::{IrohTransport, IrohTransportBuilder, PeerID};
+
+    async fn gossiping(carrier: IrohTransportBuilder<'static>) -> IrohOverlay {
+        let carrier = Arc::new(carrier.loopback().bind().await.unwrap());
+        IrohOverlay::builder()
+            .gossip()
+            .mount(carrier)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn opaque_advertisements_cross_real_gossip_and_respect_budgets() {
         let a = InMemoryProvider::from_seed([41; 32]);
         let b = InMemoryProvider::from_seed([42; 32]);
-        let alice = P2pandaTransport::builder_for(&a.derived_keypair(b"ads").unwrap())
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .unwrap();
-        let bob = P2pandaTransport::builder_for(&b.derived_keypair(b"ads").unwrap())
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .unwrap();
+        let alice = gossiping(IrohTransport::builder_for(
+            &a.derived_keypair(b"ads").unwrap(),
+        ))
+        .await;
+        let bob = gossiping(IrohTransport::builder_for(
+            &b.derived_keypair(b"ads").unwrap(),
+        ))
+        .await;
         let topic = [0x9b; 32];
         let aa = alice.endpoint_addr().await.unwrap();
         let ba = bob.endpoint_addr().await.unwrap();

@@ -396,20 +396,18 @@ async fn a_server_the_invitation_did_not_name_gets_no_hello() {
 mod p2panda {
     use super::*;
     use std::time::Duration;
-    use transport::P2pandaTransport;
+    use transport::IrohTransport;
 
     static RECEIPT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    async fn pair(
-        endpoint: &InMemoryProvider,
-    ) -> (P2pandaTransport, P2pandaTransport, PeerID, PeerID) {
-        let client = P2pandaTransport::builder_from_seed_ref(&endpoint.master_keypair().to_seed())
+    async fn pair(endpoint: &InMemoryProvider) -> (IrohTransport, IrohTransport, PeerID, PeerID) {
+        let client = IrohTransport::builder_from_seed_ref(&endpoint.master_keypair().to_seed())
             .loopback()
             .alpns(vec![alpn()])
             .bind()
             .await
             .expect("bind Murm client");
-        let server = P2pandaTransport::builder_from_seed_ref(&server_key().to_seed())
+        let server = IrohTransport::builder_from_seed_ref(&server_key().to_seed())
             .loopback()
             .alpns(vec![alpn()])
             .bind()
@@ -491,7 +489,7 @@ mod p2panda {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn authenticated_member_reaches_murm_over_real_p2panda() {
+    async fn authenticated_member_reaches_murm_over_real_iroh() {
         let (pushed, served, held) =
             run_native(&member(), SecureIdentityPolicy::MatchCarrierWhenPresent).await;
         assert_eq!(pushed.expect("initiator setup"), Ok(1));

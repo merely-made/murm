@@ -8,7 +8,7 @@
 //!
 //! Each pairs two in-process peers holding different halves of one log set and
 //! requires both to end with all of it. Memory and Reticulum run Noise over the
-//! carrier's stream, TCP runs Noise over a loopback socket, and p2panda runs
+//! carrier's stream, TCP runs Noise over a loopback socket, and iroh runs
 //! native iroh security. Reticulum is behind its own feature.
 
 #![cfg(feature = "sync-lane")]
@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use identity::Ed25519Keypair;
 use muniment::MemoryBackend;
+use murm_sync::sync_lane::{SyncLane, SyncLaneError};
 use murm_sync::{StreamSession, StreamSync, StreamSyncLimits, StreamSyncOutcome, processor_accept};
 use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
 use stickleback::{
@@ -25,7 +26,6 @@ use stickleback::{
 };
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
-use transport::sync_lane::{SyncLane, SyncLaneError};
 use transport::{Alpn, PeerID, Transport};
 
 type Store = MunimentStore<MemoryBackend, ()>;
@@ -340,8 +340,8 @@ mod reticulum {
     }
 }
 
-mod p2panda {
-    use transport::P2pandaTransport;
+mod iroh_carrier {
+    use transport::IrohTransport;
 
     use super::*;
 
@@ -370,13 +370,13 @@ mod p2panda {
     async fn native_holder_waits_for_the_readers_final_close() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let alpn = Alpn::new(PROTOCOL);
-        let holder = P2pandaTransport::builder_from_seed_ref(&[36; 32])
+        let holder = IrohTransport::builder_from_seed_ref(&[36; 32])
             .loopback()
             .alpns(vec![alpn.clone()])
             .bind()
             .await
             .unwrap();
-        let reader = P2pandaTransport::builder_from_seed_ref(&[37; 32])
+        let reader = IrohTransport::builder_from_seed_ref(&[37; 32])
             .loopback()
             .bind()
             .await
@@ -415,13 +415,13 @@ mod p2panda {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn p2panda_peers_converge_through_native_security() {
+    async fn iroh_peers_converge_through_native_security() {
         let (left, right) = halves().await;
         let alpn = Alpn::new(PROTOCOL);
         let build = |seed: u8| {
             let alpn = alpn.clone();
             async move {
-                P2pandaTransport::builder_from_seed_ref(&[seed; 32])
+                IrohTransport::builder_from_seed_ref(&[seed; 32])
                     .loopback()
                     .alpns(vec![alpn])
                     .bind()
@@ -450,7 +450,7 @@ mod p2panda {
             tokio::join!(serving, dialing)
         })
         .await
-        .expect("p2panda sync timed out");
+        .expect("iroh sync timed out");
         assert_eq!((done(dialed).accepted, done(served).accepted), (2, 3));
         converged(&left, &right).await;
     }

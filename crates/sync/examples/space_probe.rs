@@ -16,16 +16,18 @@
 //!     --ticket-out a.ticket --peer-ticket b.ticket [--dial] [--timeout 60]
 //! ```
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use muniment::MemoryBackend;
-use murm_sync::JoinedSpace;
+use murm_sync::{IrohOverlay, JoinedSpace, sync_overlay_topic};
 use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic};
 use serde_json::json;
 use stickleback::{
     Admission, MunimentStore, OperationPolicy, OperationProcessor, Reject, StoreTarget,
 };
-use transport::{P2pandaTransport, PeerID, Transport, sync_overlay_topic};
+use transport::iroh_transport::{DEFAULT_NETWORK_ID, NetworkId};
+use transport::{IrohTransport, Transport};
 
 type Store = MunimentStore<MemoryBackend, ()>;
 
@@ -49,6 +51,7 @@ struct Args {
     peer_ticket: String,
     dial: bool,
     timeout: u64,
+    network: NetworkId,
 }
 
 fn args() -> Args {
@@ -61,6 +64,7 @@ fn args() -> Args {
         peer_ticket: String::new(),
         dial: false,
         timeout: 60,
+        network: DEFAULT_NETWORK_ID,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -74,6 +78,7 @@ fn args() -> Args {
             "--peer-ticket" => args.peer_ticket = value(),
             "--dial" => args.dial = true,
             "--timeout" => args.timeout = value().parse().expect("timeout"),
+            "--network" => args.network = network(&value()),
             other => panic!("unknown flag {other}"),
         }
     }
@@ -128,17 +133,22 @@ async fn main() {
     let overlay = sync_overlay_topic(space);
     let key = SigningKey::from_bytes(&[args.seed; 32]);
 
-    let transport = P2pandaTransport::builder_from_seed_ref(&[args.seed; 32])
+    let carrier = IrohTransport::builder_from_seed_ref(&[args.seed; 32])
         .loopback()
-        .gossip()
+        .network_id(args.network)
         .bind()
         .await
         .expect("bind");
+    let transport = IrohOverlay::builder()
+        .gossip()
+        .mount(Arc::new(carrier))
+        .await
+        .expect("mount");
     let ticket = transport.ticket().await.expect("ticket");
     std::fs::write(&args.ticket_out, &ticket).expect("write ticket");
     emit(json!({
         "event": "ready",
-        "shape": "old",
+        "shape": "new",
         "peer": hex(&transport.local_peer_id().to_bytes()),
     }));
 
@@ -149,7 +159,7 @@ async fn main() {
             .await
             .expect("add peer")
     } else {
-        ticket_peer(&peer_ticket)
+        transport::parse_ticket(&peer_ticket).expect("ticket").0
     };
     transport
         .set_topics(peer, &[overlay])
@@ -230,10 +240,12 @@ async fn main() {
     transport.close().await.ok();
 }
 
-fn ticket_peer(ticket: &str) -> PeerID {
-    let ticket: iroh_tickets::endpoint::EndpointTicket = ticket.parse().expect("ticket");
-    let addr = iroh::EndpointAddr::from(ticket);
-    PeerID::from_bytes(addr.id.as_bytes()).expect("peer id")
+fn network(text: &str) -> NetworkId {
+    let bytes: Vec<u8> = (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex network id"))
+        .collect();
+    bytes.try_into().expect("32-byte network id")
 }
 
 fn hex(bytes: &[u8]) -> String {

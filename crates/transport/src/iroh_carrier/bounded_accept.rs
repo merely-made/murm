@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 
-use super::{P2pandaStream, QueuedStream, StreamQueueHandler};
+use super::{IrohStream, QueuedStream, StreamQueueHandler};
 use crate::{AcceptedSession, Alpn, IngressContext, PeerID, TransportError};
 
 pub(crate) enum AcceptReceiver {
@@ -117,7 +117,7 @@ impl ProtocolHandler for BoundedHandler {
             peer,
             arrived_at,
             _queue_permit: Some(permit),
-            stream: P2pandaStream::new(
+            stream: IrohStream::new(
                 send,
                 recv,
                 connection,
@@ -212,7 +212,7 @@ impl AcceptQueues {
     pub(crate) async fn recv(
         &self,
         alpn: Alpn,
-    ) -> Result<(AcceptedSession<P2pandaStream>, Instant), TransportError> {
+    ) -> Result<(AcceptedSession<IrohStream>, Instant), TransportError> {
         let rx = self
             .queues
             .lock()
@@ -223,7 +223,7 @@ impl AcceptQueues {
         let queued = rx.lock().await.recv().await.ok_or(TransportError::Closed)?;
         let arrived_at = queued.arrived_at;
         let session =
-            AcceptedSession::new(queued.stream, alpn, queued.peer, IngressContext::p2panda());
+            AcceptedSession::new(queued.stream, alpn, queued.peer, IngressContext::iroh());
         Ok((session, arrived_at))
     }
 }

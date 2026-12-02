@@ -35,13 +35,13 @@ mod reticulum;
 mod wire;
 
 use muniment::MemoryBackend;
+use murm_sync::sync_lane::SyncLaneError;
 use murm_sync::{StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
 use stickleback::OperationProcessor;
 use stickleback::edition::{
     Edition, EditionChain, EditionError, EditionId, EditionLimits, EditionPolicy,
     verify_edition_chain,
 };
-use transport::sync_lane::SyncLaneError;
 
 pub use address::{AddressHost, LogAddress, MootCollection, ReleaseAddress};
 pub use carrier::{Ask, Carrier, Local, NoiseTcpAdapter, PullError, Route, TransportAdapter};

@@ -34,9 +34,9 @@ use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
 
+use murm_overlay::sync::SyncHandle;
+use murm_overlay::{CarrierHandle, Gossip, LogSync};
 use p2panda_core::{AnyOperation, Extensions, Hash, LogId, Operation, SeqNum, Topic, VerifyingKey};
-use p2panda_net::sync::SyncHandle;
-use p2panda_net::{Endpoint, Gossip, LogSync};
 use p2panda_store::logs::LogStore;
 use p2panda_store::topics::TopicStore;
 use p2panda_sync::protocols::TopicLogSyncEvent;
@@ -106,7 +106,7 @@ where
     pub async fn join<S, L, A, Fut>(
         lane: impl AsRef<[u8]>,
         store: S,
-        endpoint: Endpoint,
+        endpoint: CarrierHandle,
         gossip: Gossip,
         topic: impl Into<Topic>,
         accept: A,
@@ -140,7 +140,7 @@ where
     pub async fn join_with_hooks<S, L, A, Fut, H>(
         lane: impl AsRef<[u8]>,
         store: S,
-        endpoint: Endpoint,
+        endpoint: CarrierHandle,
         gossip: Gossip,
         topic: impl Into<Topic>,
         accept: A,

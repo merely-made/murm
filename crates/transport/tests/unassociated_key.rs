@@ -8,7 +8,7 @@
 //! nothing it yields matches the persona's derived or root keys.
 
 use identity::{IdentityProvider, InMemoryProvider, UnassociatedKeypair};
-use transport::p2panda_transport::P2pandaTransport;
+use transport::IrohTransport;
 use transport::{Alpn, PeerID, Transport};
 
 fn persona_peers(provider: &InMemoryProvider) -> [PeerID; 2] {
@@ -19,10 +19,10 @@ fn persona_peers(provider: &InMemoryProvider) -> [PeerID; 2] {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unassociated_key_binds_p2panda_and_links_to_no_persona() {
+async fn unassociated_key_binds_iroh_and_links_to_no_persona() {
     let provider = InMemoryProvider::from_seed([61; 32]);
     let key = UnassociatedKeypair::generate();
-    let transport = P2pandaTransport::builder_for(&key)
+    let transport = IrohTransport::builder_for(&key)
         .loopback()
         .alpns(vec![Alpn::new("mere/test/v1")])
         .bind()
@@ -37,10 +37,10 @@ async fn unassociated_key_binds_p2panda_and_links_to_no_persona() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn derived_key_still_binds_p2panda() {
+async fn derived_key_still_binds_iroh() {
     let provider = InMemoryProvider::from_seed([62; 32]);
     let derived = provider.derived_keypair(b"anon").unwrap();
-    let transport = P2pandaTransport::builder_for(&derived)
+    let transport = IrohTransport::builder_for(&derived)
         .loopback()
         .alpns(vec![Alpn::new("mere/test/v1")])
         .bind()

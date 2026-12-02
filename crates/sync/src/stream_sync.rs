@@ -219,12 +219,8 @@ where
         );
         let (mut sink, mut messages) = Framed::new(stream, codec).split();
         let (event_tx, mut events) = broadcast::channel(EVENT_BACKLOG);
-        let protocol = TopicLogSync::<Topic, S, L, E>::new(
-            self.topic,
-            self.store.clone(),
-            None,
-            event_tx,
-        );
+        let protocol =
+            TopicLogSync::<Topic, S, L, E>::new(self.topic, self.store.clone(), None, event_tx);
 
         let run = protocol.run(&mut sink, &mut messages);
         let accept = &mut self.accept;

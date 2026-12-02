@@ -12,7 +12,7 @@ use stickleback::{
     GroupSessionDispatch, JoinError, Operation, group_key_sync_topic, lane_id,
 };
 
-use crate::{Endpoint, Gossip, JoinedSpace};
+use crate::{CarrierHandle, Gossip, JoinedSpace};
 
 /// Live networking for an Eidetic group-key lane.
 pub trait GroupKeySync {
@@ -20,7 +20,7 @@ pub trait GroupKeySync {
     /// applies accepted frames through `GroupKeyLane::drain_ready`.
     fn join(
         &self,
-        endpoint: Endpoint,
+        endpoint: CarrierHandle,
         gossip: Gossip,
     ) -> impl Future<Output = Result<JoinedSpace<GroupKeyExt>, JoinError>> + Send;
 
@@ -36,7 +36,7 @@ pub trait GroupKeySync {
 impl<B: Backend + Clone + Send + Sync + 'static> GroupKeySync for GroupKeyLane<B> {
     async fn join(
         &self,
-        endpoint: Endpoint,
+        endpoint: CarrierHandle,
         gossip: Gossip,
     ) -> Result<JoinedSpace<GroupKeyExt>, JoinError> {
         let receiver = self.receiver();

@@ -6,7 +6,7 @@
 
 //! Native secure admission for an optional OCapN service on an existing endpoint.
 //!
-//! The host registers a bounded service route on its existing `P2pandaTransport`.
+//! The host registers a bounded service route on its existing `IrohTransport`.
 //! This module borrows that transport; it owns no endpoint, discovery or keys.
 //! Native iroh TLS supplies confidentiality and a stream-specific exporter
 //! binding. Notochord proves the application principal before CapTP starts.
@@ -23,8 +23,8 @@ use transport::security::{
     PreparedStream, ServiceSecurityPolicy, SetupError, SetupGate, SetupLimits, SetupStats,
 };
 use transport::{
-    Alpn, BoundedAcceptHandle, BoundedAcceptStats, P2pandaStream, P2pandaTransport, PeerID,
-    Transport, TransportError,
+    Alpn, BoundedAcceptHandle, BoundedAcceptStats, IrohStream, IrohTransport, PeerID, Transport,
+    TransportError,
 };
 
 /// The initial bounded Gemot service's exact, versioned protocol.
@@ -37,7 +37,7 @@ pub const GEMOT_SERVICE: &str = "/services/gemot-coop";
 pub const CONNECT: &str = "connect";
 
 /// One native confidential stream whose application principal was admitted.
-pub type NativeAdmitted = AdmittedSecureSession<PreparedStream<P2pandaStream>>;
+pub type NativeAdmitted = AdmittedSecureSession<PreparedStream<IrohStream>>;
 
 /// Failure before any CapTP runtime or object is exposed.
 #[derive(Debug, thiserror::Error)]
@@ -82,7 +82,7 @@ pub struct Credentials<'a, I: IdentityProvider> {
 /// Outbound channel after the trusted server key and admission reply verified.
 pub struct Connected {
     /// Admitted stream, ready for the selected CapTP handshake.
-    pub stream: PreparedStream<P2pandaStream>,
+    pub stream: PreparedStream<IrohStream>,
     /// Native stream binding retained for diagnostics/owner policy.
     pub secure_channel: SecureChannelFacts,
     /// The responder's admission decision; it is not a new identity credential.
@@ -103,7 +103,7 @@ pub struct NativeService {
 /// unrelated ordinary/unbounded ALPN queue.
 pub struct NativeListener<'a> {
     service: NativeService,
-    carrier: &'a P2pandaTransport,
+    carrier: &'a IrohTransport,
     ingress: BoundedAcceptHandle,
 }
 
@@ -172,17 +172,15 @@ impl NativeService {
     /// service in the builder's ordinary `alpns` list. Other routes are unchanged.
     pub async fn register<'a>(
         &self,
-        carrier: &'a P2pandaTransport,
+        carrier: &'a IrohTransport,
         capacity: usize,
         first_stream_timeout: Duration,
     ) -> Result<NativeListener<'a>, Error> {
-        let ingress = carrier
-            .register_bounded_alpn(
-                self.protocol.clone(),
-                capacity,
-                first_stream_timeout.min(self.limits.timeout),
-            )
-            .await?;
+        let ingress = carrier.register_bounded_alpn(
+            self.protocol.clone(),
+            capacity,
+            first_stream_timeout.min(self.limits.timeout),
+        )?;
         Ok(NativeListener {
             service: self.clone(),
             carrier,
@@ -197,7 +195,7 @@ impl NativeService {
     /// The setup deadline is reduced by that actual carrier-observed wait.
     async fn accept_bound(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         policy: &LocalNetworkPolicy,
         ledger: &RevocationLedger,
         clock: impl Fn() -> u64,
@@ -249,7 +247,7 @@ impl NativeService {
     /// No plaintext or Noise fallback is attempted.
     pub async fn connect<I: IdentityProvider>(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         expected_server: PeerID,
         credentials: Credentials<'_, I>,
     ) -> Result<Connected, Error> {

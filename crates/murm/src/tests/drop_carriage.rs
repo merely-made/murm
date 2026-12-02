@@ -8,7 +8,7 @@ use retinue::{
     identity::PrivateIdentity,
 };
 use std::time::Duration;
-use transport::{BlobReadAuthorizer, BlobScope, BlobStore, P2pandaTransport};
+use transport::{BlobReadAuthorizer, BlobScope, BlobStore, IrohTransport};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn protected_drop_has_one_identity_and_import_across_carriers() {
@@ -80,13 +80,13 @@ async fn carry_conversation_drop(count: usize, body_len: usize) {
     let authority = BlobReadAuthorizer::new();
     authority.allow_reader(scope, bob_id.to_bytes());
     authority.retain(scope, hash);
-    let provider = P2pandaTransport::builder(alice.master_keypair())
+    let provider = IrohTransport::builder(alice.master_keypair())
         .loopback()
         .scoped_blobs(&owner, scope, authority)
         .bind()
         .await
         .unwrap();
-    let client = P2pandaTransport::builder(bob.master_keypair())
+    let client = IrohTransport::builder(bob.master_keypair())
         .loopback()
         .bind()
         .await

@@ -11,29 +11,28 @@
 //! announce which logs it reads. Discovery (or `set_topics` for explicit
 //! bootstrap) tags holders; this adapter only asks who is tagged.
 
-use murm_sync::StreamSyncOutcome;
+use murm_sync::sync_lane::SyncLane;
+use murm_sync::{IrohOverlay, StreamSyncOutcome};
 use stickleback::edition::edition_topic;
-use transport::P2pandaTransport;
 use transport::security::SetupLimits;
-use transport::sync_lane::SyncLane;
 
 use crate::carrier::{Ask, Carrier, Local, PullError, Route, short};
 use crate::wire::{ReadSession, release_alpn};
 
-/// Resolve through a [`P2pandaTransport`] whose address book knows holders.
+/// Resolve through an [`IrohOverlay`] whose address book knows holders.
 pub struct P2pandaAdapter {
-    transport: P2pandaTransport,
+    transport: IrohOverlay,
 }
 
 impl P2pandaAdapter {
-    /// An adapter over `transport`, which must have bound the release ALPN
-    /// only if it also serves; a pure reader needs none.
-    pub fn new(transport: P2pandaTransport) -> Self {
+    /// An adapter over `transport`, whose carrier must have bound the
+    /// release ALPN only if it also serves; a pure reader needs none.
+    pub fn new(transport: IrohOverlay) -> Self {
         Self { transport }
     }
 
     /// The transport, for tagging holders (`add_peer`, `set_topics`).
-    pub fn transport(&self) -> &P2pandaTransport {
+    pub fn transport(&self) -> &IrohOverlay {
         &self.transport
     }
 }
@@ -87,7 +86,9 @@ impl Carrier for P2pandaAdapter {
         Box::pin(async move {
             let peer = route.peer.ok_or(PullError::Unusable)?;
             let lane = SyncLane::new(release_alpn(), 4, SetupLimits::default());
-            Ok(lane.dial_native(&self.transport, peer, session).await?)
+            Ok(lane
+                .dial_native(self.transport.carrier(), peer, session)
+                .await?)
         })
     }
 }

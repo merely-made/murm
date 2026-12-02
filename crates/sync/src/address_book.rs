@@ -46,8 +46,8 @@ use std::marker::PhantomData;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use muniment::{Backend, Codec, StoreError, WriteOp};
+use murm_overlay::addrs::NodeInfo;
 use p2panda_core::{Topic, VerifyingKey};
-use p2panda_net::addrs::NodeInfo;
 use p2panda_store::address_book::{AddressBookStore, NodeInfo as NodeInfoTrait};
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +81,7 @@ fn topics_key(id: &VerifyingKey) -> String {
 ///
 /// Generic over the backend `B` and the [`Codec`] `C` records are written
 /// through, matching [`SlotStore`](muniment::SlotStore). Cheap to clone over a
-/// `Clone` backend, which is what handing it to `p2panda_net::AddressBook`
+/// `Clone` backend, which is what handing it to `murm_overlay::AddressBook`
 /// requires.
 pub struct MunimentAddressBook<B, C> {
     backend: B,

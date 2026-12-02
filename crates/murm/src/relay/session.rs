@@ -12,9 +12,9 @@ use tokio::time::Instant;
 use transport::security::{
     PreparedStream, ServiceSecurityPolicy, SetupGate, SetupGuard, SetupLimits,
 };
-use transport::{AcceptedSession, Alpn, P2pandaStream, P2pandaTransport, PeerID, Transport};
+use transport::{AcceptedSession, Alpn, IrohStream, IrohTransport, PeerID, Transport};
 
-type Stream = PreparedStream<P2pandaStream>;
+type Stream = PreparedStream<IrohStream>;
 
 /// A registered logical target; never a client-supplied arbitrary address.
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +77,7 @@ impl RelayChannel {
 
     async fn connect_pending<I: IdentityProvider>(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         peer: PeerID,
         credentials: Credentials<'_, I>,
     ) -> Result<(Stream, SetupGuard), RelayError> {
@@ -99,7 +99,7 @@ impl RelayChannel {
     /// Connect and complete secure admission to a registered recipient host.
     pub async fn connect<I: IdentityProvider>(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         peer: PeerID,
         credentials: Credentials<'_, I>,
     ) -> Result<Stream, RelayError> {
@@ -110,7 +110,7 @@ impl RelayChannel {
 
     async fn accept_pending(
         &self,
-        accepted: AcceptedSession<P2pandaStream>,
+        accepted: AcceptedSession<IrohStream>,
         admission: Admission<'_>,
     ) -> Result<(Stream, AdmittedPrincipal, SetupGuard), RelayError> {
         let (stream, facts) = accepted.into_session();
@@ -128,7 +128,7 @@ impl RelayChannel {
     /// authenticates the final requester through the inner encrypted session.
     pub async fn accept(
         &self,
-        accepted: AcceptedSession<P2pandaStream>,
+        accepted: AcceptedSession<IrohStream>,
         admission: Admission<'_>,
     ) -> Result<(Stream, AdmittedPrincipal), RelayError> {
         let (stream, principal, guard) = self.accept_pending(accepted, admission).await?;
@@ -139,7 +139,7 @@ impl RelayChannel {
     /// Open a relay stream. No application bytes are sent until its route is accepted.
     pub async fn open<I: IdentityProvider>(
         &self,
-        carrier: &P2pandaTransport,
+        carrier: &IrohTransport,
         peer: PeerID,
         credentials: Credentials<'_, I>,
         request: RelayRequest,
@@ -155,7 +155,7 @@ impl RelayChannel {
 pub struct RelayService {
     pool: [u8; 32],
     targets: BTreeMap<[u8; 32], PeerID>,
-    carrier: Arc<P2pandaTransport>,
+    carrier: Arc<IrohTransport>,
     budget: PoolBudget,
     entry: RelayChannel,
     target_channel: RelayChannel,
@@ -166,7 +166,7 @@ impl RelayService {
     pub fn new(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
-        carrier: Arc<P2pandaTransport>,
+        carrier: Arc<IrohTransport>,
         device: DeviceBudget,
         flow: FlowLimits,
         setup: SetupLimits,
@@ -191,7 +191,7 @@ impl RelayService {
     /// must refresh the authorization view; failure/expiry cancels active work.
     pub async fn serve<I, F>(
         &self,
-        accepted: AcceptedSession<P2pandaStream>,
+        accepted: AcceptedSession<IrohStream>,
         admission: Admission<'_>,
         target_credentials: Credentials<'_, I>,
         authorize: F,

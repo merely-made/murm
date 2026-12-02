@@ -10,8 +10,20 @@ use identity::{IdentityProvider, InMemoryProvider};
 use muniment::{Backend, MemoryBackend};
 use murm_sync::GroupKeySync;
 use p2panda_core::{Body, Header, Operation, SigningKey};
+use std::sync::Arc;
 use stickleback::{GroupKeyExt, GroupKeyLane, GroupSession, GroupSessionId, group_key_sync_topic};
-use transport::{P2pandaTransport, PeerID, sync_overlay_topic};
+
+use murm_sync::{IrohOverlay, sync_overlay_topic};
+use transport::{IrohTransport, IrohTransportBuilder, PeerID};
+
+async fn gossiping(carrier: IrohTransportBuilder<'static>) -> IrohOverlay {
+    let carrier = Arc::new(carrier.loopback().bind().await.unwrap());
+    IrohOverlay::builder()
+        .gossip()
+        .mount(carrier)
+        .await
+        .unwrap()
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
@@ -58,18 +70,8 @@ async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
             b_lane.sync_store().backend().list("").await.unwrap()
         );
 
-        let a_transport = P2pandaTransport::builder(alice.master_keypair())
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .unwrap();
-        let b_transport = P2pandaTransport::builder(bob.master_keypair())
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .unwrap();
+        let a_transport = gossiping(IrohTransport::builder(alice.master_keypair())).await;
+        let b_transport = gossiping(IrohTransport::builder(bob.master_keypair())).await;
         let overlay = sync_overlay_topic(group_key_sync_topic(group));
         a_transport
             .add_peer(b_transport.endpoint_addr().await.unwrap())

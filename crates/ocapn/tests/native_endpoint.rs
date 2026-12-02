@@ -21,7 +21,7 @@ use notochord::{
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use transport::security::SetupLimits;
-use transport::{Alpn, P2pandaTransport, Transport};
+use transport::{Alpn, IrohTransport, Transport};
 
 const NETWORK: NetworkId = NetworkId([54; 32]);
 const ROOT: [u8; 32] = [55; 32];
@@ -33,12 +33,12 @@ async fn a_peer_that_never_discloses_its_first_stream_releases_ingress_capacity(
         let client_id = InMemoryProvider::from_seed([82; 32]);
         let server_key = server_id.derived_keypair(b"ingress-test").unwrap();
         let client_key = client_id.derived_keypair(b"ingress-test").unwrap();
-        let server = P2pandaTransport::builder_for(&server_key)
+        let server = IrohTransport::builder_for(&server_key)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let client = P2pandaTransport::builder_for(&client_key)
+        let client = IrohTransport::builder_for(&client_key)
             .loopback()
             .bind()
             .await
@@ -117,7 +117,7 @@ async fn native_admission_and_captp_reuse_the_endpoint_alongside_another_service
         let service = NativeService::gemot(2, SetupLimits::default());
         let other = Alpn::new("mere/ocapn-endpoint-reuse-test/v1");
         let server = Arc::new(
-            P2pandaTransport::builder_for(&server_key)
+            IrohTransport::builder_for(&server_key)
                 .loopback()
                 .alpns(vec![other.clone()])
                 .bind()
@@ -125,7 +125,7 @@ async fn native_admission_and_captp_reuse_the_endpoint_alongside_another_service
                 .unwrap(),
         );
         let client = Arc::new(
-            P2pandaTransport::builder_for(&client_key)
+            IrohTransport::builder_for(&client_key)
                 .loopback()
                 .alpns(vec![other.clone()])
                 .bind()

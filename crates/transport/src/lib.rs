@@ -30,9 +30,10 @@
 //!
 //! Pre-1.0. The trait surface and the in-memory test fixture
 //! ([`memory::MemoryTransport`]) shipped in 0.0.1 (Phase 2B).
-//! [`p2panda_transport::P2pandaTransport`] is the production transport: it makes
-//! p2panda-net's `Endpoint` the endpoint authority (gaining discovery + sync +
-//! relay/hole-punching), and replaced a hand-rolled iroh `Router`.
+//! `IrohTransport` (the default-on `iroh` feature) is the production
+//! carrier: it binds its own iroh endpoint, runs the accept loop and the
+//! salted ALPN table, and serves blobs. Gossip, discovery and topics are an
+//! overlay mounted on it from `murm-sync`, not part of this crate.
 //!
 //! ## Consumers
 //!
@@ -47,7 +48,9 @@
 
 mod accepted;
 mod alpn;
+#[cfg(feature = "iroh")]
 pub mod blob_source;
+#[cfg(feature = "iroh")]
 pub mod blobs;
 mod error;
 #[cfg(feature = "i2p")]
@@ -55,8 +58,10 @@ pub mod i2p;
 /// I2P as a [`Transport`], each stream a Noise session (graphshell:mere-cli D12).
 #[cfg(feature = "i2p-transport")]
 pub mod i2p_transport;
+#[cfg(feature = "iroh")]
 mod iroh_carrier;
-/// A carrier that binds its own iroh endpoint, beside [`P2pandaTransport`].
+/// The iroh carrier: binds its own endpoint (murm_under_p2mere A2).
+#[cfg(feature = "iroh")]
 pub mod iroh_transport;
 pub mod memory;
 /// An encrypted session layer that composes *over* a carrier's stream, rather
@@ -66,47 +71,46 @@ pub mod noise;
 #[cfg(feature = "notochord")]
 pub mod notochord;
 mod outbound;
-mod p2panda_host;
-pub mod p2panda_transport;
 mod peer_id;
+#[cfg(feature = "iroh")]
 mod peer_route;
 #[cfg(feature = "reticulum")]
 pub mod reticulum_transport;
 /// Owner-selected session security with bounded setup and admission leases.
 #[cfg(feature = "noise")]
 pub mod security;
-#[cfg(feature = "sync-lane")]
-pub mod sync_lane;
 mod transport;
 
 pub use crate::accepted::{AcceptedSession, IngressContext, IngressInterfaceId, TransportKind};
 pub use crate::alpn::Alpn;
+#[cfg(feature = "iroh")]
 pub use crate::blobs::{
     BlobError, BlobHash, BlobLease, BlobPeerAuthorizer, BlobReadAuthorizer, BlobScope, BlobStore,
 };
 pub use crate::error::TransportError;
-pub use crate::iroh_carrier::RawConnect;
+#[cfg(feature = "iroh")]
+pub use crate::iroh_carrier::{
+    BindIps, BoundedAcceptHandle, BoundedAcceptStats, IrohStream, RawConnect, parse_ticket,
+};
+#[cfg(feature = "iroh")]
 pub use crate::iroh_transport::{
-    ConnectionDirection, ConnectionOutcome, IrohTransport, IrohTransportBuilder,
+    AddressSigner, ConnectionDirection, ConnectionOutcome, IrohTransport, IrohTransportBuilder,
 };
-pub use crate::outbound::OutboundSession;
-pub use crate::p2panda_host::{P2pandaHostPolicy, P2pandaOverlayHost, RejectedPeerHint};
-pub use crate::p2panda_transport::{
-    BindIps, BoundedAcceptHandle, BoundedAcceptStats, P2pandaStream, P2pandaTransport,
-    sync_overlay_topic,
-};
-// The gossip handle returned by `P2pandaTransport::subscribe` (space live-sync):
-// `publish(bytes)` to broadcast, `subscribe()` for the received-bytes stream.
 #[cfg(feature = "notochord")]
 pub use crate::notochord::{initiator_binding, initiator_link_binding};
+pub use crate::outbound::OutboundSession;
 pub use crate::peer_id::PeerID;
+#[cfg(feature = "iroh")]
 pub use crate::peer_route::{PeerAddr, PeerPath, decode_peer_ticket, encode_peer_ticket};
 #[cfg(feature = "reticulum")]
 pub use crate::reticulum_transport::{
     ReticulumInterface, ReticulumStream, ReticulumTransport, ReticulumTransportBuilder,
 };
 pub use crate::transport::Transport;
-pub use p2panda_net::gossip::GossipHandle;
+/// A relay URL for [`IrohTransportBuilder::relay_url`], so a consumer needs
+/// no iroh dependency of its own to configure one.
+#[cfg(feature = "iroh")]
+pub use iroh::RelayUrl;
 /// Network stamp policy and cost for [`ReticulumTransportBuilder::network_stamps`].
 #[cfg(feature = "reticulum")]
 pub use retinue::{endpoint::NetworkStampPolicy, stamp::StampCost};

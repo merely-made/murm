@@ -4,13 +4,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-use super::P2pandaStream;
+use super::IrohStream;
 use crate::security::{NATIVE_PROFILE, NativeChannelFacts};
 use crate::{PeerID, TransportError};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-impl P2pandaStream {
+impl IrohStream {
     /// Derive native authenticated evidence for this exact bidirectional stream.
     ///
     /// The exporter context binds the stream ID as well as both role-ordered
@@ -26,7 +26,7 @@ impl P2pandaStream {
         } else {
             (remote, self.local_peer)
         };
-        // p2panda authenticates a network-salted hash of the service ALPN in
+        // The carrier authenticates a network-salted hash of the service ALPN in
         // TLS. The registered/dialled service name is backend metadata; bind
         // both its spelling and the actual negotiated TLS value.
         let protocol = self.service_protocol.clone();
@@ -65,7 +65,7 @@ impl P2pandaStream {
 mod tests {
     use super::*;
     use crate::security::{ServiceSecurityPolicy, SetupGate, SetupLimits};
-    use crate::{Alpn, P2pandaTransport, Transport};
+    use crate::{Alpn, IrohTransport, Transport};
     use identity::Ed25519Keypair;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -75,8 +75,8 @@ mod tests {
         recv: iroh::endpoint::RecvStream,
         local_peer: PeerID,
         service_protocol: Alpn,
-    ) -> P2pandaStream {
-        P2pandaStream::new(send, recv, connection, local_peer, service_protocol)
+    ) -> IrohStream {
+        IrohStream::new(send, recv, connection, local_peer, service_protocol)
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -87,13 +87,13 @@ mod tests {
             let client_id = PeerID::from_public_key(client_key.public_key());
             let server_id = PeerID::from_public_key(server_key.public_key());
             let alpn = Alpn::new("mere/native-security-test/v1");
-            let client = P2pandaTransport::builder(&client_key)
+            let client = IrohTransport::builder(&client_key)
                 .alpns(vec![alpn.clone()])
                 .loopback()
                 .bind()
                 .await
                 .unwrap();
-            let server = P2pandaTransport::builder(&server_key)
+            let server = IrohTransport::builder(&server_key)
                 .alpns(vec![alpn.clone()])
                 .loopback()
                 .bind()

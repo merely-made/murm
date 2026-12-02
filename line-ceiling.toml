@@ -22,14 +22,6 @@ path = "crates/transport/src/blobs.rs"
 reason = "Content-addressed blob store, backed by iroh-blobs. Existing source-size debt; a responsibility split must preserve BlobHash, BlobPeerAuthorizer, BlobScope and existing module visibility."
 
 [[exception]]
-path = "crates/transport/src/p2panda_transport.rs"
-reason = "p2panda-net-backed [Transport] implementation — the production transport. Existing source-size debt; a responsibility split must preserve P2pandaStream, QueuedStream, StreamQueueHandler and existing module visibility."
-
-[[exception]]
-path = "crates/transport/src/p2panda_transport/tests.rs"
-reason = "P2panda transport tests. Existing source-size debt; a responsibility split must preserve Traffic, HoldOpen, ChildPeer and existing module visibility."
-
-[[exception]]
 path = "crates/transport/src/security.rs"
 reason = "Exact owner-selected security profiles and bounded setup leases. Existing source-size debt; a responsibility split must preserve SecurityMode, SetupLimits, ServiceSecurityPolicy and existing module visibility."
 

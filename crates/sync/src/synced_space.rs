@@ -43,8 +43,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use murm_overlay::sync::SyncSubscription;
 use p2panda_core::{Extensions, Operation};
-use p2panda_net::sync::SyncSubscription;
 use p2panda_sync::protocols::TopicLogSyncEvent;
 use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;

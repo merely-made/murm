@@ -309,8 +309,9 @@ pub const DEFAULT_NETWORK_ID: NetworkId = [
     195, 246, 159, 132, 240, 79, 208, 1, 43, 132, 118,
 ];
 
-/// Hash the concatenation of the given protocol- and network identifiers.
-fn hash_protocol_id_with_network_id(
+/// Hash the concatenation of the given protocol- and network identifiers: the ALPN a carrier
+/// must register and dial for `protocol_id` on `network_id`.
+pub fn hash_protocol_id_with_network_id(
     protocol_id: impl AsRef<[u8]>,
     network_id: NetworkId,
 ) -> Vec<u8> {

@@ -19,7 +19,7 @@
 //! The plan's load-bearing rule. [`AcceptedSession::peer`] is `Some` **only**
 //! when the transport itself authenticated the peer:
 //!
-//! - p2panda authenticates its connections, so it reports the peer.
+//! - iroh authenticates its connections, so it reports the peer.
 //! - [`crate::MemoryTransport`] is a paired test fixture, so its counterparty
 //!   is known by construction.
 //! - Reticulum best-effort acceptance cannot identify its initiator, so it
@@ -37,8 +37,8 @@ use crate::{Alpn, PeerID};
 pub enum TransportKind {
     /// In-process paired fixture.
     Memory,
-    /// p2panda / iroh.
-    P2panda,
+    /// iroh QUIC.
+    Iroh,
     /// Reticulum, over any retinue interface (TCP, direct PHY, ...).
     Reticulum,
     /// Noise over plain TCP: encrypted and mutually authenticated with no
@@ -89,9 +89,9 @@ impl IngressContext {
         Self::bare(TransportKind::Memory)
     }
 
-    /// Context for a p2panda connection.
-    pub fn p2panda() -> Self {
-        Self::bare(TransportKind::P2panda)
+    /// Context for an iroh connection.
+    pub fn iroh() -> Self {
+        Self::bare(TransportKind::Iroh)
     }
 
     /// Context for a Noise session. Noise over TCP has neither an interface
@@ -189,7 +189,7 @@ mod tests {
             (),
             Alpn::new("mere/cable/v1"),
             Some(peer()),
-            IngressContext::p2panda(),
+            IngressContext::iroh(),
         );
         assert!(authed.is_transport_authenticated());
 
@@ -223,12 +223,12 @@ mod tests {
 
     #[test]
     fn bare_contexts_have_no_bearer_detail() {
-        for ctx in [IngressContext::memory(), IngressContext::p2panda()] {
+        for ctx in [IngressContext::memory(), IngressContext::iroh()] {
             assert!(ctx.interface.is_none());
             assert!(ctx.link.is_none());
         }
         assert_eq!(IngressContext::memory().transport, TransportKind::Memory);
-        assert_eq!(IngressContext::p2panda().transport, TransportKind::P2panda);
+        assert_eq!(IngressContext::iroh().transport, TransportKind::Iroh);
     }
 
     #[test]

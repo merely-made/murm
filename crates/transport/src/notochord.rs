@@ -14,7 +14,7 @@
 //! construction site now, and it is this file.
 //!
 //! The dependency deliberately runs this way: `notochord` never learns
-//! about iroh, p2panda, or retinue, so the policy core stays carrier-neutral
+//! about iroh or retinue, so the policy core stays carrier-neutral
 //! and no cycle can form.
 
 use notochord::{CarrierKind, IngressFacts, ProofBinding, SessionFacts};
@@ -24,7 +24,9 @@ use crate::{AcceptedSession, Alpn, OutboundSession, PeerID, TransportKind};
 fn carrier_of(transport: TransportKind) -> CarrierKind {
     match transport {
         TransportKind::Memory => CarrierKind::Memory,
-        TransportKind::P2panda => CarrierKind::P2panda,
+        // notochord's variant keeps its name until its own repo renames it
+        // (murm_under_p2mere D10).
+        TransportKind::Iroh => CarrierKind::P2panda,
         TransportKind::Reticulum => CarrierKind::Reticulum,
         // notochord has no Noise-specific vocabulary, and inventing one here
         // would claim knowledge that crate does not have.
@@ -44,7 +46,7 @@ impl<S> AcceptedSession<S> {
     /// Every field is read off the acceptance record. Nothing here can be
     /// influenced by the bytes the initiator later sends, because this is
     /// built before a single application byte is read: an authenticated peer
-    /// is `Some` only where the carrier itself proved one (p2panda, Memory),
+    /// is `Some` only where the carrier itself proved one (iroh, Memory),
     /// and Reticulum's honest `None` is preserved rather than being filled in
     /// from a claim.
     ///
@@ -143,8 +145,8 @@ mod tests {
     }
 
     #[test]
-    fn p2panda_facts_carry_the_authenticated_initiator() {
-        let facts = accepted(Some(peer(4)), IngressContext::p2panda()).session_facts();
+    fn iroh_facts_carry_the_authenticated_initiator() {
+        let facts = accepted(Some(peer(4)), IngressContext::iroh()).session_facts();
         assert_eq!(facts.transport, CarrierKind::P2panda);
         assert_eq!(facts.authenticated_initiator, Some(peer(4).to_bytes()));
         assert_eq!(facts.ingress.shared_link, None);
@@ -200,7 +202,7 @@ mod tests {
         let alpn = Alpn::new("mere/murm/v1");
         let initiator = peer(4);
         // Responder: off its own acceptance. Initiator: from its own identity.
-        let responder = accepted(Some(initiator), IngressContext::p2panda())
+        let responder = accepted(Some(initiator), IngressContext::iroh())
             .session_facts()
             .proof_binding();
         assert_eq!(responder, initiator_binding(&alpn, initiator));
@@ -260,7 +262,7 @@ mod tests {
 
     #[test]
     fn into_session_hands_back_the_stream_and_the_same_facts() {
-        let session = accepted(Some(peer(4)), IngressContext::p2panda());
+        let session = accepted(Some(peer(4)), IngressContext::iroh());
         let expected = session.session_facts();
         let ((), facts) = session.into_session();
         assert_eq!(facts, expected);

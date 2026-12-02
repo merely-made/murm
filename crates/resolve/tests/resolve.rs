@@ -17,13 +17,13 @@ use murm_resolve::{
     AddressHost, Failure, Hint, Holder, LogAddress, MootCollection, NoiseTcpAdapter,
     ReleaseAddress, ResolveError, Resolver, TransportAdapter, release_alpn,
 };
+use murm_sync::sync_lane::SyncLane;
 use stickleback::edition::{
     ContentRef, EditionBody, EditionId, EditionKind, EditionOperation, EditionWriter, Provenance,
     SigningKey, edition_topic,
 };
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
-use transport::sync_lane::SyncLane;
 use transport::{PeerID, Transport};
 
 fn hex(bytes: &[u8; 32]) -> String {
@@ -377,7 +377,9 @@ fn hints_parse_and_unknown_schemes_refuse() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn p2panda_reader_finds_a_topic_tagged_holder() {
     use murm_resolve::P2pandaAdapter;
-    use transport::P2pandaTransport;
+    use murm_sync::IrohOverlay;
+    use std::sync::Arc;
+    use transport::IrohTransport;
 
     let site = log(3);
     let holder = holder_of(&[&site]).await;
@@ -385,10 +387,14 @@ async fn p2panda_reader_finds_a_topic_tagged_holder() {
     let build = |seed: u8| {
         let alpn = alpn.clone();
         async move {
-            P2pandaTransport::builder_from_seed_ref(&[seed; 32])
+            let carrier = IrohTransport::builder_from_seed_ref(&[seed; 32])
                 .loopback()
                 .alpns(vec![alpn])
                 .bind()
+                .await
+                .unwrap();
+            IrohOverlay::builder()
+                .mount(Arc::new(carrier))
                 .await
                 .unwrap()
         }

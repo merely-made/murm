@@ -21,7 +21,7 @@
 //!   every operation below behaves identically either way.
 //! - `put_bytes(...) -> BlobHash`, `get_bytes(hash) -> Bytes`, `has(hash) -> bool`.
 //! - **Network transfer**: [`BlobStore::fetch_from`] downloads a blob
-//!   from a peer via [`P2pandaTransport`](crate::P2pandaTransport). The peer
+//!   from a peer via [`IrohTransport`](crate::IrohTransport). The peer
 //!   must have been constructed with
 //!   the transport builder's `blobs` method
 //!   so its router serves the iroh-blobs protocol.
@@ -736,7 +736,7 @@ impl BlobStore {
     ///
     /// The peer must have been constructed via
     /// the transport builder's `blobs` method
-    /// so its p2panda-net endpoint serves the iroh-blobs protocol against a
+    /// so its endpoint serves the iroh-blobs protocol against a
     /// store that holds the blob.
     ///
     /// On success the bytes are persisted into this local store; you
@@ -1052,13 +1052,13 @@ mod tests {
 
     /// End-to-end p2p blob fetch over real iroh.
     ///
-    /// Alice puts a blob into her local store. Bob's P2pandaTransport is
+    /// Alice puts a blob into her local store. Bob's IrohTransport is
     /// bound with his own (initially empty) BlobStore. Bob calls
     /// `fetch_from` to pull the blob from Alice, then reads it locally.
-    /// Validates the p2panda-net-served iroh-blobs ALPN end-to-end.
+    /// Validates the carrier-served iroh-blobs ALPN end-to-end.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn fetch_from_remote_peer_round_trips_blob() {
-        use crate::P2pandaTransport;
+        use crate::IrohTransport;
         use identity::{IdentityProvider, InMemoryProvider};
 
         let alice_provider = InMemoryProvider::from_seed([10; 32]);
@@ -1070,13 +1070,13 @@ mod tests {
         let alice_blobs = BlobStore::new();
         let bob_blobs = BlobStore::new();
 
-        let alice_transport = P2pandaTransport::builder(&alice_kp)
+        let alice_transport = IrohTransport::builder(&alice_kp)
             .blobs(&alice_blobs)
             .loopback()
             .bind()
             .await
             .expect("alice bind");
-        let bob_transport = P2pandaTransport::builder(&bob_kp)
+        let bob_transport = IrohTransport::builder(&bob_kp)
             .blobs(&bob_blobs)
             .loopback()
             .bind()
@@ -1120,20 +1120,20 @@ mod tests {
     /// whole. A fetch nobody serves leaves no tag behind.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_collecting_store_keeps_a_named_fetch_until_its_tag_lands() {
-        use crate::P2pandaTransport;
+        use crate::IrohTransport;
         use identity::{IdentityProvider, InMemoryProvider};
 
         let alice_provider = InMemoryProvider::from_seed([11; 32]);
         let bob_provider = InMemoryProvider::from_seed([21; 32]);
         let alice_blobs = BlobStore::new();
         let bob_blobs = BlobStore::new_collecting(Duration::from_millis(1));
-        let alice_transport = P2pandaTransport::builder(alice_provider.master_keypair())
+        let alice_transport = IrohTransport::builder(alice_provider.master_keypair())
             .blobs(&alice_blobs)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let bob_transport = P2pandaTransport::builder(bob_provider.master_keypair())
+        let bob_transport = IrohTransport::builder(bob_provider.master_keypair())
             .blobs(&bob_blobs)
             .loopback()
             .bind()
@@ -1182,7 +1182,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn blob_protocol_refuses_a_transport_authenticated_unadmitted_peer() {
-        use crate::{P2pandaTransport, PeerID};
+        use crate::{IrohTransport, PeerID};
         use identity::{IdentityProvider, InMemoryProvider};
 
         let alice = InMemoryProvider::from_seed([31; 32]);
@@ -1195,19 +1195,19 @@ mod tests {
         let alice_id = PeerID::from_public_key(alice.master_public_key());
         let access = BlobPeerAuthorizer::from_peers([bob_id.to_bytes()]);
 
-        let alice_transport = P2pandaTransport::builder(alice.master_keypair())
+        let alice_transport = IrohTransport::builder(alice.master_keypair())
             .authorized_blobs(&alice_blobs, access)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+        let bob_transport = IrohTransport::builder(bob.master_keypair())
             .blobs(&bob_blobs)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let charlie_transport = P2pandaTransport::builder(charlie.master_keypair())
+        let charlie_transport = IrohTransport::builder(charlie.master_keypair())
             .blobs(&charlie_blobs)
             .loopback()
             .bind()
@@ -1234,7 +1234,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn scoped_blob_serving_refuses_cross_scope_reads_and_live_revocation() {
-        use crate::{P2pandaTransport, PeerID};
+        use crate::{IrohTransport, PeerID};
         use identity::{IdentityProvider, InMemoryProvider};
 
         let alice_a = InMemoryProvider::from_seed([41; 32]);
@@ -1278,25 +1278,25 @@ mod tests {
         authority.retain(space_b, b_only);
         authority.retain(space_b, shared);
 
-        let host_a = P2pandaTransport::builder(alice_a.master_keypair())
+        let host_a = IrohTransport::builder(alice_a.master_keypair())
             .loopback()
             .scoped_blobs(&owner_blobs, space_a, authority.clone())
             .bind()
             .await
             .unwrap();
-        let host_b = P2pandaTransport::builder(alice_b.master_keypair())
+        let host_b = IrohTransport::builder(alice_b.master_keypair())
             .loopback()
             .scoped_blobs(&owner_blobs, space_b, authority.clone())
             .bind()
             .await
             .unwrap();
-        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+        let bob_transport = IrohTransport::builder(bob.master_keypair())
             .blobs(&bob_blobs)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let charlie_transport = P2pandaTransport::builder(charlie.master_keypair())
+        let charlie_transport = IrohTransport::builder(charlie.master_keypair())
             .blobs(&charlie_blobs)
             .loopback()
             .bind()
@@ -1383,7 +1383,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_source_serves_verified_streams_without_a_store_in_the_provider() {
-        use crate::{P2pandaTransport, PeerID};
+        use crate::{IrohTransport, PeerID};
         use identity::{IdentityProvider, InMemoryProvider};
         use std::sync::atomic::Ordering;
 
@@ -1419,19 +1419,19 @@ mod tests {
             exports: Default::default(),
         });
         // The provider binds with no BlobStore of its own.
-        let provider = P2pandaTransport::builder(alice.master_keypair())
+        let provider = IrohTransport::builder(alice.master_keypair())
             .loopback()
             .scoped_source(source.clone(), scope)
             .bind()
             .await
             .unwrap();
-        let bob_transport = P2pandaTransport::builder(bob.master_keypair())
+        let bob_transport = IrohTransport::builder(bob.master_keypair())
             .blobs(&bob_blobs)
             .loopback()
             .bind()
             .await
             .unwrap();
-        let mallory_transport = P2pandaTransport::builder(mallory.master_keypair())
+        let mallory_transport = IrohTransport::builder(mallory.master_keypair())
             .blobs(&mallory_blobs)
             .loopback()
             .bind()

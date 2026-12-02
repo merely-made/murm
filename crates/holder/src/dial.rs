@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use identity::Ed25519Keypair;
 use murm_resolve::{Local, key_alpn, release_alpn};
+use murm_sync::sync_lane::{SyncLane, SyncLaneError};
 use murm_sync::{StreamSession, StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::security::SetupLimits;
-use transport::sync_lane::{SyncLane, SyncLaneError};
 use transport::{Alpn, PeerID, Transport};
 
 use crate::ack::{ACK_LEN, Ack};

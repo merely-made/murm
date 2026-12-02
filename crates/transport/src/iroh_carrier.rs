@@ -4,13 +4,9 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! What both iroh carriers share: the stream, the accept queues, the blobs
-//! handlers, the connection count, the bind addresses, the held seed and the
-//! questions asked of a bound `iroh::Endpoint`.
-//!
-//! [`P2pandaTransport`](crate::P2pandaTransport) gets its endpoint from
-//! p2panda-net; [`IrohTransport`](crate::IrohTransport) binds its own. Both
-//! read that endpoint the same way, here.
+//! The pieces of the iroh carrier that read a bound `iroh::Endpoint`: the
+//! stream, the accept queues, the blobs handlers, the connection count, the
+//! bind addresses, the held seed, and the questions asked of the endpoint.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -29,7 +25,7 @@ mod stream;
 
 pub use bind_ips::BindIps;
 pub use bounded_accept::{BoundedAcceptHandle, BoundedAcceptStats};
-pub use stream::P2pandaStream;
+pub use stream::IrohStream;
 pub(crate) use stream::{QueuedStream, StreamQueueHandler};
 
 use crate::peer_route::{PeerPath, peer_addr};
@@ -37,7 +33,7 @@ use crate::{PeerID, TransportError};
 
 /// A carrier that opens raw iroh connections for a Mere ALPN, salted as its
 /// endpoint salts it: what [`BlobStore::fetch_from`](crate::BlobStore::fetch_from)
-/// dials through. Both iroh carriers implement it.
+/// dials through. [`IrohTransport`](crate::IrohTransport) implements it.
 pub trait RawConnect: Send + Sync {
     /// Open a raw iroh `Connection` to `peer` for `alpn`.
     fn connect_raw(
@@ -45,17 +41,6 @@ pub trait RawConnect: Send + Sync {
         peer: PeerID,
         alpn: &[u8],
     ) -> impl std::future::Future<Output = Result<iroh::endpoint::Connection, TransportError>> + Send;
-}
-
-impl RawConnect for crate::P2pandaTransport {
-    fn connect_raw(
-        &self,
-        peer: PeerID,
-        alpn: &[u8],
-    ) -> impl std::future::Future<Output = Result<iroh::endpoint::Connection, TransportError>> + Send
-    {
-        crate::P2pandaTransport::connect_raw(self, peer, alpn)
-    }
 }
 
 impl RawConnect for crate::IrohTransport {
@@ -89,12 +74,8 @@ mod raw_connect_tests {
 
     /// The call shape graphshell and distillery use: `&Arc<carrier>`.
     #[allow(dead_code)]
-    fn an_arc_of_either_carrier_is_a_raw_connect(
-        old: &std::sync::Arc<crate::P2pandaTransport>,
-        new: &std::sync::Arc<crate::IrohTransport>,
-    ) {
-        takes(old);
-        takes(new);
+    fn an_arc_of_the_carrier_is_a_raw_connect(carrier: &std::sync::Arc<crate::IrohTransport>) {
+        takes(carrier);
     }
 }
 
@@ -150,7 +131,7 @@ pub(crate) async fn endpoint_addr(endpoint: &iroh::Endpoint) -> EndpointAddr {
 }
 
 /// A ticket string's address and the peer it names.
-pub(crate) fn parse_ticket(ticket: &str) -> Result<(PeerID, EndpointAddr), TransportError> {
+pub fn parse_ticket(ticket: &str) -> Result<(PeerID, EndpointAddr), TransportError> {
     let ticket: EndpointTicket = ticket
         .trim()
         .parse()

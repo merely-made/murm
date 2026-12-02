@@ -1,11 +1,14 @@
 # murm-sync
 
-Shared network sessions over injected p2panda endpoints. `JoinedSpace` owns
+Shared network sessions over injected overlay endpoints. `JoinedSpace` owns
 one LogSync session, its live stream and the receive drain in shutdown order.
 `SyncedSpace` reports actual received operations and reconciliation rounds.
 `MunimentAddressBook` stores transport addresses over a caller's backend.
 
-The host supplies endpoints and gossip through Murm's `P2pandaTransport`.
+The host binds an `IrohTransport` and mounts `overlay::IrohOverlay` on it
+(address book, mDNS, discovery, gossip from `murm-overlay`); `sync_parts()`
+supplies the endpoint and gossip handles. Dropping the overlay leaves the
+carrier up.
 The domain supplies an operation store and an admission callback. Stickleback
 in Eidetic retains validated history, causal processing, retention and group
 encryption. `GroupKeySync` connects its receiver capability to this network
@@ -23,10 +26,9 @@ consolidation plan, T7.
 its own bounds (frame ceiling, read budget, one deadline) and hands each
 received operation to the caller's `accept`, usually `processor_accept` over a
 stickleback `OperationProcessor`. The caller secures and admits the stream
-first; `transport::sync_lane::SyncLane` (feature `sync-lane` on `mere-transport`)
-does that through the shared setup gate for p2panda, Noise over a carrier's
-stream and Noise over TCP. It sits in `mere-transport` because that crate
-already depends on this one; the reverse edge would be a cycle.
+first; `murm_sync::sync_lane::SyncLane` (feature `sync-lane`)
+does that through the shared setup gate for native iroh security, Noise over a
+carrier's stream and Noise over TCP.
 
 ## Catalogue advertisement carrier
 

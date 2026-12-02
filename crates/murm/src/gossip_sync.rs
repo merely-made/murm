@@ -4,11 +4,11 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Cabal sync over the gossip overlay + LogSync (P2pandaTransport-specific).
+//! Cabal sync over the gossip overlay + LogSync (overlay-specific).
 //!
 //! [`Murm<T>`](crate::Murm) is generic over the transport, but gossip and
-//! LogSync are [`P2pandaTransport`] capabilities. This module adds a concrete
-//! `impl Murm<P2pandaTransport>` running both sync lanes of the
+//! LogSync are [`IrohOverlay`] capabilities. This module adds a concrete
+//! `impl Murm<IrohOverlay>` running both sync lanes of the
 //! [sync-as-projection plan][plan] for a subscribed cabal:
 //!
 //! - **Live (gossip), Phase 3:** each authored post is broadcast to the cabal's
@@ -18,7 +18,7 @@
 //!   conversation's shared muniment store reconciles operations missed while a peer was away,
 //!   draining each received operation into the engine via
 //!   [`crate::ConversationEngine::ingest_operation`]. LogSync joins gossip on the *derived*
-//!   overlay topic ([`transport::sync_overlay_topic`]), so explicit bootstrap
+//!   overlay topic ([`murm_sync::sync_overlay_topic`]), so explicit bootstrap
 //!   must tag peers with it.
 //!
 //! Together they replace the manual `push_cabal_to_peer` / `accept_*` snapshot
@@ -30,10 +30,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use murm_sync::JoinedSpace;
+use murm_sync::{GossipHandle, IrohOverlay, JoinedSpace};
 use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
-use transport::{GossipHandle, P2pandaTransport};
 
 use crate::{
     CabalExt, CabalHandle, CabalKey, Murm, MurmError, Post, PostId, decode_post, encode_post,
@@ -86,7 +85,7 @@ struct GossipCounters {
     last_activity_ms: Option<u64>,
 }
 
-impl Murm<P2pandaTransport> {
+impl Murm<IrohOverlay> {
     /// Open a cabal and join its gossip overlay for live sync.
     ///
     /// Returns a [`SyncedCabal`]: authoring through it broadcasts each post to
@@ -94,7 +93,7 @@ impl Murm<P2pandaTransport> {
     /// background. The cabal's gossip topic is its `cabal_id`.
     ///
     /// Requires the transport to have been built with
-    /// [`.gossip()`](transport::P2pandaTransport). Until discovery is wired into
+    /// [`.gossip()`](murm_sync::overlay::IrohOverlayBuilder::gossip). Until discovery is wired into
     /// this path, peers must be tagged with the cabal topic via the transport's
     /// explicit bootstrap (`add_peer` + `set_topics`).
     pub async fn subscribe_cabal(&self, cabal_key: &CabalKey) -> Result<SyncedCabal, MurmError> {
@@ -301,7 +300,16 @@ mod tests {
     use super::*;
     use identity::{IdentityProvider, InMemoryProvider};
     use std::time::Duration;
-    use transport::{P2pandaTransport, PeerID};
+    use transport::{IrohTransport, IrohTransportBuilder, PeerID};
+
+    async fn gossiping(carrier: IrohTransportBuilder<'static>) -> IrohOverlay {
+        let carrier = Arc::new(carrier.loopback().bind().await.expect("bind"));
+        IrohOverlay::builder()
+            .gossip()
+            .mount(carrier)
+            .await
+            .expect("mount")
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn synced_cabal_subscribe_emits_a_locally_sent_post() {
@@ -309,12 +317,7 @@ mod tests {
         // subscribe to the cabal, send a post, and the live receiver yields it.
         let provider = Arc::new(InMemoryProvider::from_seed([50; 32]));
         let kp = provider.master_keypair().clone();
-        let transport = P2pandaTransport::builder(&kp)
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .expect("bind");
+        let transport = gossiping(IrohTransport::builder(&kp)).await;
         let murm = Murm::new(provider, transport);
         let cabal = murm
             .subscribe_cabal(&CabalKey::new([0x99; 32]))
@@ -340,18 +343,8 @@ mod tests {
         let alice_kp = alice_provider.master_keypair().clone();
         let bob_kp = bob_provider.master_keypair().clone();
 
-        let alice_t = P2pandaTransport::builder(&alice_kp)
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .expect("bind alice");
-        let bob_t = P2pandaTransport::builder(&bob_kp)
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .expect("bind bob");
+        let alice_t = gossiping(IrohTransport::builder(&alice_kp)).await;
+        let bob_t = gossiping(IrohTransport::builder(&bob_kp)).await;
 
         let cabal_key = CabalKey::new([0x77; 32]);
         let cabal_id = crate::hash_cabal_id(cabal_key.as_bytes());
@@ -416,24 +409,14 @@ mod tests {
         let alice_kp = alice_provider.master_keypair().clone();
         let bob_kp = bob_provider.master_keypair().clone();
 
-        let alice_t = P2pandaTransport::builder(&alice_kp)
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .expect("bind alice");
-        let bob_t = P2pandaTransport::builder(&bob_kp)
-            .loopback()
-            .gossip()
-            .bind()
-            .await
-            .expect("bind bob");
+        let alice_t = gossiping(IrohTransport::builder(&alice_kp)).await;
+        let bob_t = gossiping(IrohTransport::builder(&bob_kp)).await;
 
         let cabal_key = CabalKey::new([0x88; 32]);
         let cabal_id = crate::hash_cabal_id(cabal_key.as_bytes());
         // LogSync joins gossip on the *derived* overlay topic — tag peers with it
         // (not the raw cabal id), or the catch-up overlay never forms.
-        let overlay = transport::sync_overlay_topic(cabal_id);
+        let overlay = murm_sync::sync_overlay_topic(cabal_id);
 
         // Bootstrap the transports before constructing Murm. The overlay only
         // forms once both peers subscribe, so tagging now does not leak alice's

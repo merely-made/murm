@@ -14,7 +14,7 @@ p2panda = []
 reticulum = ["transport/reticulum"]
 
 [dependencies]
-murm-sync.workspace = true
+murm-sync = { workspace = true, features = ["sync-lane"] }
 transport = { workspace = true, features = ["sync-lane"] }
 identity.workspace = true
 stickleback.workspace = true
