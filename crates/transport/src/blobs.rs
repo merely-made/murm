@@ -40,12 +40,15 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use iroh_blobs::store::GcConfig;
 use iroh_blobs::store::fs::{FsStore, options::Options as FsOptions};
 use iroh_blobs::store::mem::{MemStore, Options as MemOptions};
 use iroh_blobs::{Hash, api::Store};
 use n0_future::StreamExt;
 use thiserror::Error;
+
+mod holds;
+
+use holds::Holds;
 
 const BLOB_LEASE_PREFIX: &[u8] = b"mere/blob-lease/v1\0";
 
@@ -387,6 +390,8 @@ enum Backing {
 /// stable BLAKE3 hashes.
 pub struct BlobStore {
     store: Backing,
+    /// Hashes kept from collection while their stable tag lands.
+    holds: Holds,
 }
 
 impl BlobStore {
@@ -395,6 +400,7 @@ impl BlobStore {
     pub fn new() -> Self {
         Self {
             store: Backing::Memory(MemStore::new()),
+            holds: Holds::default(),
         }
     }
 
@@ -405,13 +411,12 @@ impl BlobStore {
     /// release physical bytes use this constructor, store through
     /// [`put_bytes_named`](Self::put_bytes_named), and later delete that tag.
     pub fn new_collecting(interval: Duration) -> Self {
+        let holds = Holds::default();
         Self {
             store: Backing::Memory(MemStore::new_with_opts(MemOptions {
-                gc_config: Some(GcConfig {
-                    interval,
-                    add_protected: None,
-                }),
+                gc_config: Some(holds.gc_config(interval)),
             })),
+            holds,
         }
     }
 
@@ -431,6 +436,7 @@ impl BlobStore {
         })?;
         Ok(Self {
             store: Backing::File(store),
+            holds: Holds::default(),
         })
     }
 
@@ -444,10 +450,8 @@ impl BlobStore {
         std::fs::create_dir_all(root)
             .map_err(|e| BlobError::Backend(format!("create blob root: {e}")))?;
         let mut options = FsOptions::new(root);
-        options.gc = Some(GcConfig {
-            interval,
-            add_protected: None,
-        });
+        let holds = Holds::default();
+        options.gc = Some(holds.gc_config(interval));
         let store = FsStore::load_with_opts(root.join("blobs.db"), options)
             .await
             .map_err(|e| {
@@ -458,6 +462,7 @@ impl BlobStore {
             })?;
         Ok(Self {
             store: Backing::File(store),
+            holds,
         })
     }
 
@@ -517,6 +522,8 @@ impl BlobStore {
     pub async fn put_bytes(&self, bytes: impl Into<Bytes>) -> Result<BlobHash, BlobError> {
         let bytes: Bytes = bytes.into();
         let byte_count = bytes.len();
+        // add_bytes drops its temp tag once the stable one lands; hold across.
+        let _held = self.holds.hold(Hash::new(&bytes));
         let tag = self
             .store()
             .blobs()
@@ -542,6 +549,7 @@ impl BlobStore {
     ) -> Result<BlobHash, BlobError> {
         let bytes: Bytes = bytes.into();
         let byte_count = bytes.len();
+        let _held = self.holds.hold(Hash::new(&bytes));
         let hash = self
             .store()
             .blobs()
@@ -781,7 +789,10 @@ impl BlobStore {
         hash: BlobHash,
         tag: impl AsRef<[u8]>,
     ) -> Result<(), BlobError> {
-        let _held = self
+        // The temp tag guards the transfer; the hold guards the moment the
+        // stable tag lands and the temp tag drops (see `holds`).
+        let _held = self.holds.hold(hash.0);
+        let _temp = self
             .store()
             .tags()
             .temp_tag(hash.0)
@@ -1114,19 +1125,22 @@ mod tests {
         assert_eq!(got, payload);
     }
 
-    /// A collecting store must not take a named fetch before its tag lands.
-    /// Bob collects every millisecond while pulling megabyte blobs from Alice,
-    /// so passes fall inside every transfer; each blob must arrive tagged and
-    /// whole. A fetch nobody serves leaves no tag behind.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_collecting_store_keeps_a_named_fetch_until_its_tag_lands() {
+    /// Bob collects every millisecond while pulling megabyte blobs from
+    /// Alice, so passes fall inside every transfer and every tag write. Each
+    /// blob must arrive tagged and whole; a fetch nobody serves leaves no tag.
+    /// `hold` false switches the collection hold off, for the control.
+    async fn fetch_while_collecting(seeds: (u8, u8), hold: bool) -> Result<(), String> {
         use crate::IrohTransport;
         use identity::{IdentityProvider, InMemoryProvider};
 
-        let alice_provider = InMemoryProvider::from_seed([11; 32]);
-        let bob_provider = InMemoryProvider::from_seed([21; 32]);
+        let alice_provider = InMemoryProvider::from_seed([seeds.0; 32]);
+        let bob_provider = InMemoryProvider::from_seed([seeds.1; 32]);
         let alice_blobs = BlobStore::new();
         let bob_blobs = BlobStore::new_collecting(Duration::from_millis(1));
+        bob_blobs
+            .holds
+            .off
+            .store(!hold, std::sync::atomic::Ordering::SeqCst);
         let alice_transport = IrohTransport::builder(alice_provider.master_keypair())
             .blobs(&alice_blobs)
             .loopback()
@@ -1149,35 +1163,65 @@ mod tests {
             .unwrap();
         let alice_id = crate::PeerID::from_public_key(alice_provider.master_public_key());
 
-        for round in 0u8..8 {
-            let payload: Vec<u8> = (0..1usize << 20).map(|i| (i as u8) ^ round).collect();
-            let hash = alice_blobs.put_bytes(payload.clone()).await.unwrap();
-            let tag = [b"fetch-race/".as_slice(), &[round]].concat();
-            bob_blobs
-                .fetch_from_named(&bob_transport, alice_id, hash, &tag)
-                .await
-                .unwrap_or_else(|error| panic!("round {round}: {error:?}"));
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            assert_eq!(bob_blobs.get_bytes(hash).await.unwrap().to_vec(), payload);
+        let result = async {
+            for round in 0u8..8 {
+                let payload: Vec<u8> = (0..1usize << 20).map(|i| (i as u8) ^ round).collect();
+                let hash = alice_blobs.put_bytes(payload.clone()).await.unwrap();
+                let tag = [b"fetch-race/".as_slice(), &[round]].concat();
+                bob_blobs
+                    .fetch_from_named(&bob_transport, alice_id, hash, &tag)
+                    .await
+                    .map_err(|error| format!("round {round}: fetch {error:?}"))?;
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let got = bob_blobs
+                    .get_bytes(hash)
+                    .await
+                    .map_err(|error| format!("round {round}: collected {error:?}"))?;
+                assert_eq!(got.to_vec(), payload);
+            }
+            let missing = BlobHash::from_bytes([0xee; 32]);
+            assert!(
+                bob_blobs
+                    .fetch_from_named(&bob_transport, alice_id, missing, b"fetch-race/missing")
+                    .await
+                    .is_err()
+            );
+            assert!(
+                bob_blobs
+                    .store()
+                    .tags()
+                    .get(b"fetch-race/missing")
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "a failed fetch leaves no tag"
+            );
+            Ok(())
         }
+        .await;
+        let _ = alice_transport.close().await;
+        let _ = bob_transport.close().await;
+        result
+    }
 
-        let missing = BlobHash::from_bytes([0xee; 32]);
-        assert!(
-            bob_blobs
-                .fetch_from_named(&bob_transport, alice_id, missing, b"fetch-race/missing")
-                .await
-                .is_err()
-        );
-        assert!(
-            bob_blobs
-                .store()
-                .tags()
-                .get(b"fetch-race/missing")
-                .await
-                .unwrap()
-                .is_none(),
-            "a failed fetch leaves no tag"
-        );
+    /// A collecting store must not take a named fetch before its tag lands.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_collecting_store_keeps_a_named_fetch_until_its_tag_lands() {
+        fetch_while_collecting((11, 21), true).await.unwrap();
+    }
+
+    /// The control: without the hold, the collector takes a freshly tagged
+    /// fetch within 200 scenarios. Ignored in the suite; run by name.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "control for the collection hold: up to 200 scenarios"]
+    async fn without_the_hold_a_collecting_store_loses_a_named_fetch() {
+        for run in 0..200u8 {
+            if let Err(error) = fetch_while_collecting((11, 21), false).await {
+                println!("control tripped on scenario {run}: {error}");
+                return;
+            }
+        }
+        panic!("200 scenarios without the hold never lost a fetch: this run proves nothing");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

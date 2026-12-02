@@ -23,8 +23,9 @@ pub type CarrierError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 /// Signs this node's address records (D2: the overlay never holds a key).
 ///
-/// The carrier builds it over the key its endpoint already holds.
-pub type Signer = Arc<dyn Fn(&[u8]) -> Signature + Send + Sync + 'static>;
+/// The carrier builds it over the key its endpoint already holds. `None` when
+/// it cannot sign, e.g. once the carrier is gone; the record is then not made.
+pub type Signer = Arc<dyn Fn(&[u8]) -> Option<Signature> + Send + Sync + 'static>;
 
 /// An iroh endpoint someone else bound, as the overlay needs it.
 ///

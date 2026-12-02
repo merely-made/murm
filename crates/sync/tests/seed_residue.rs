@@ -14,7 +14,9 @@
 //! gossip), tags a topic, subscribes, drops the overlay, then closes the
 //! carrier. Neither the overlay nor the host holds a key of its own
 //! (decision 2), so a block, freed or live, whose size is in every overlay
-//! run and in no baseline run fails. Each shape runs five times. mDNS is not
+//! run and in no baseline run fails. Each shape runs twenty times, each run
+//! after its own positive control, and every hit prints the step it was
+//! seen in and the step its block was allocated in. mDNS is not
 //! mounted: it opens a socket on every interface, which the single-host
 //! tests do not (long-runs D1).
 //!
@@ -31,7 +33,28 @@ use murm_sync::IrohOverlay;
 use residue::*;
 use transport::{IrohTransport, Transport};
 
-const RUNS: usize = 5;
+const RUNS: usize = 20;
+
+const STEPS: [&str; 10] = [
+    "start",
+    "bind",
+    "ask",
+    "mount",
+    "add_peer",
+    "set_topics",
+    "subscribe",
+    "publish",
+    "drop overlay",
+    "close",
+];
+
+fn step(phase: usize) -> &'static str {
+    match phase {
+        99 => "disarm",
+        UNTRACKED => "before arming",
+        p => STEPS.get(p).copied().unwrap_or("?"),
+    }
+}
 
 /// One armed run: the sizes of blocks freed uncleared, and of blocks still
 /// live at disarm, that held the seed.
@@ -46,7 +69,11 @@ where
 {
     (0..RUNS)
         .map(|_| {
+            positive_control(&canary_bytes(0));
+            clear_canaries();
+            plant(0, "carrier seed", &canary_bytes::<32>(0), true);
             let future = work();
+            phase(0);
             arm();
             rt.block_on(async { tokio::spawn(future).await.unwrap() });
             // Let the runtime's workers finish what the close handed them.
@@ -62,6 +89,15 @@ where
                 sizes.sort_unstable();
                 sizes
             };
+            for h in &hits {
+                println!(
+                    "  {name}: {} {}-byte block, seen in {}, allocated in {}",
+                    if h.live { "live" } else { "freed" },
+                    h.size,
+                    step(h.phase),
+                    step(h.born)
+                );
+            }
             let (freed, live) = (sizes(false), sizes(true));
             println!(
                 "seed residue {name}: live {live:?}, freed uncleared {} {freed:?}",
@@ -91,16 +127,22 @@ async fn ask(carrier: &IrohTransport) {
 
 /// The baseline: the carrier alone.
 async fn carrier_alone(seed: &'static [u8; 32]) {
+    phase(1);
     let carrier = bind(seed).await;
+    phase(2);
     ask(&carrier).await;
+    phase(9);
     carrier.close().await.unwrap();
     drop(carrier);
 }
 
 /// The overlay mounted on the carrier, used, and dropped before the close.
 async fn overlay_mounted(seed: &'static [u8; 32]) {
+    phase(1);
     let carrier = Arc::new(bind(seed).await);
+    phase(2);
     ask(&carrier).await;
+    phase(3);
     let overlay = IrohOverlay::builder()
         .discovery()
         .gossip()
@@ -109,16 +151,22 @@ async fn overlay_mounted(seed: &'static [u8; 32]) {
         .unwrap();
     let topic = [0x51; 32];
     let me = overlay.local_peer_id();
+    phase(4);
     overlay
         .add_peer(overlay.endpoint_addr().await.unwrap())
         .await
         .unwrap();
+    phase(5);
     overlay.set_topics(me, &[topic]).await.unwrap();
+    phase(6);
     let handle = overlay.subscribe(topic).await.unwrap();
+    phase(7);
     handle.publish(b"residue".to_vec()).await.unwrap();
     overlay.peers_for_topic(topic).await.unwrap();
+    phase(8);
     drop(handle);
     drop(overlay);
+    phase(9);
     carrier.close().await.unwrap();
     drop(carrier);
 }

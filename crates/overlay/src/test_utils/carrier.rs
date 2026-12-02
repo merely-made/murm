@@ -133,7 +133,7 @@ impl TestCarrier {
     /// A signer over `signing_key`, as a host builds one over its own copy.
     pub fn signer(signing_key: &SigningKey) -> Signer {
         let signing_key = signing_key.clone();
-        Arc::new(move |bytes| signing_key.sign(bytes))
+        Arc::new(move |bytes| Some(signing_key.sign(bytes)))
     }
 
     /// The wire ALPNs registered now.

@@ -303,6 +303,22 @@ impl IrohTransport {
     }
 }
 
+impl IrohTransport {
+    /// Open this carrier's stream for Mere protocol `alpn` on a connection
+    /// dialled some other way, e.g. by an overlay that resolved the address.
+    pub async fn open_stream(
+        &self,
+        conn: Connection,
+        alpn: Alpn,
+    ) -> Result<IrohStream, TransportError> {
+        let (send, recv) = conn
+            .open_bi()
+            .await
+            .map_err(|e| TransportError::Backend(format!("open_bi: {e}")))?;
+        Ok(IrohStream::new(send, recv, conn, self.peer_id, alpn))
+    }
+}
+
 impl Transport for IrohTransport {
     type Stream = IrohStream;
 
@@ -312,11 +328,7 @@ impl Transport for IrohTransport {
 
     async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<IrohStream, TransportError> {
         let conn = self.connect_raw(peer, alpn.as_bytes()).await?;
-        let (send, recv) = conn
-            .open_bi()
-            .await
-            .map_err(|e| TransportError::Backend(format!("open_bi: {e}")))?;
-        Ok(IrohStream::new(send, recv, conn, self.peer_id, alpn))
+        self.open_stream(conn, alpn).await
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<IrohStream>, TransportError> {

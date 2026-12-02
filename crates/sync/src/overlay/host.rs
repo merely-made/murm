@@ -260,8 +260,18 @@ impl Transport for IrohOverlay {
         self.carrier.local_peer_id()
     }
 
+    /// Resolves as the overlay's own dials do: the address book, then an
+    /// address `peer` was recently seen connecting from; then dials the
+    /// salted ALPN through the carrier.
     async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<IrohStream, TransportError> {
-        self.carrier.connect(peer, alpn).await
+        let node = murm_overlay::NodeId::from_bytes(&peer.to_bytes())
+            .map_err(|e| backend("peer key", e))?;
+        let conn = self
+            .handle
+            .connect(node, alpn.as_bytes())
+            .await
+            .map_err(|e| backend("connect", e))?;
+        self.carrier.open_stream(conn, alpn).await
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<IrohStream>, TransportError> {
@@ -273,6 +283,12 @@ impl Transport for IrohOverlay {
         peer: PeerID,
         alpn: Alpn,
     ) -> Result<OutboundSession<IrohStream>, TransportError> {
-        self.carrier.connect_session(peer, alpn).await
+        let stream = self.connect(peer, alpn.clone()).await?;
+        Ok(OutboundSession::new(
+            stream,
+            alpn,
+            Some(self.local_peer_id()),
+            None,
+        ))
     }
 }

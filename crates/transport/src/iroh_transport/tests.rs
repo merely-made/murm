@@ -405,8 +405,15 @@ async fn a_bounded_route_refuses_past_capacity() {
         }
     })
     .await;
-    let mut second = alice.connect(bob_id, alpn.clone()).await.unwrap();
-    let _ = second.write_all(b"2").await;
+    // The refusal can arrive before the stream opens or after: either is it.
+    let second = match alice.connect(bob_id, alpn.clone()).await {
+        Ok(mut second) => {
+            let _ = second.write_all(b"2").await;
+            Some(second)
+        },
+        Err(TransportError::Backend(error)) if error.contains("service queue full") => None,
+        Err(error) => panic!("second connect: {error:?}"),
+    };
     within("refused", Duration::from_secs(5), async {
         while handle.stats().refused != 1 {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -416,6 +423,7 @@ async fn a_bounded_route_refuses_past_capacity() {
     let (mut session, _arrived) = bob.accept_observed(alpn.clone()).await.unwrap();
     assert_eq!(session.peer, Some(alice_id));
     assert_eq!(session.stream.read_u8().await.unwrap(), b'1');
+    drop(second);
     bob.stop_accepting(&alpn);
     assert!(matches!(
         bob.accept(alpn).await,

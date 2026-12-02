@@ -35,10 +35,14 @@ pub struct IrohCarrier(pub Arc<IrohTransport>);
 impl IrohCarrier {
     /// Signs the overlay's address records with the key the transport's
     /// endpoint already holds (decision 2). Once the transport is gone it
-    /// returns an all-zero signature, which no peer accepts.
+    /// signs nothing, and no record is made.
     pub fn signer(&self) -> Signer {
         let signer = self.0.address_signer();
-        Arc::new(move |bytes| Signature::from_bytes(&signer.sign(bytes).unwrap_or([0; 64])))
+        Arc::new(move |bytes| {
+            signer
+                .sign(bytes)
+                .map(|bytes| Signature::from_bytes(&bytes))
+        })
     }
 }
 

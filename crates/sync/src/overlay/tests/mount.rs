@@ -167,3 +167,106 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
 
 /// iroh-gossip's ALPN, which the overlay salts and mounts.
 const GOSSIP_ALPN: &[u8] = b"/iroh-gossip/1";
+
+/// Alice mounted with `capacity` observed addresses; Bob, a bare carrier she
+/// has no address for, dials her once on a Mere ALPN. Then Alice dials Bob
+/// back by id on that ALPN and they exchange a byte.
+async fn dial_back(seeds: (u8, u8), capacity: usize) -> Result<(), String> {
+    let alpn = Alpn::new("mere/test/dial-back/v1");
+    let (builder, _) = carrier_builder([seeds.0; 32]);
+    let carrier = builder.loopback().alpns(vec![alpn.clone()]).bind();
+    let carrier = Arc::new(
+        within("bind alice", Duration::from_secs(10), carrier)
+            .await
+            .unwrap(),
+    );
+    let alice = IrohOverlay::builder()
+        .observed_address_capacity(capacity)
+        .mount(carrier)
+        .await
+        .unwrap();
+    let (builder, bob_id) = carrier_builder([seeds.1; 32]);
+    let bob = builder
+        .loopback()
+        .alpns(vec![alpn.clone()])
+        .bind()
+        .await
+        .unwrap();
+    bob.add_peer(alice.endpoint_addr().await.unwrap())
+        .await
+        .unwrap();
+
+    let mut inbound = bob
+        .connect(alice.local_peer_id(), alpn.clone())
+        .await
+        .unwrap();
+    inbound.write_all(b"i").await.unwrap();
+    inbound.flush().await.unwrap();
+    let mut accepted = alice.accept(alpn.clone()).await.unwrap();
+    assert_eq!(accepted.peer, Some(bob_id), "authenticated inbound");
+    assert_eq!(accepted.stream.read_u8().await.unwrap(), b'i');
+
+    let serve = async {
+        let mut back = bob.accept(alpn.clone()).await.map_err(|e| e.to_string())?;
+        back.stream.read_u8().await.map_err(|e| e.to_string())
+    };
+    let dial = async {
+        // The observed address reaches the cache through the outcome feed.
+        let mut last = String::new();
+        for _ in 0..25 {
+            match alice.connect(bob_id, alpn.clone()).await {
+                Ok(mut stream) => {
+                    stream.write_all(b"b").await.map_err(|e| e.to_string())?;
+                    stream.flush().await.map_err(|e| e.to_string())?;
+                    return Ok(stream);
+                },
+                Err(error) => last = error.to_string(),
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Err(last)
+    };
+    let outcome = tokio::select! {
+        dialled = dial => dialled.map(|_| ()),
+        served = serve => served.map(|byte| assert_eq!(byte, b'b')),
+    };
+    drop((inbound, accepted));
+    close_quietly(&alice, "alice").await;
+    let _ = bob.close().await;
+    outcome
+}
+
+/// A peer known only from an authenticated inbound connection is dialled
+/// back on a Mere ALPN, as the old endpoint actor resolved: the address book,
+/// then observed addresses. The control turns the observed addresses off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_seen_only_inbound_is_dialled_back() {
+    dial_back(
+        (62, 63),
+        murm_overlay::iroh_endpoint::DEFAULT_OBSERVED_ADDRESS_CAPACITY,
+    )
+    .await
+    .expect("dial back through the observed address");
+    let refused = dial_back((64, 65), 0).await;
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| e.contains("does not have any iroh address info")),
+        "the control: with no observed addresses there is nothing to dial: {refused:?}"
+    );
+}
+
+/// The overlay's signer signs with the carrier's key, and signs nothing once
+/// the carrier is gone (decision 2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_signer_fails_once_the_carrier_is_gone() {
+    let (builder, _) = carrier_builder([66; 32]);
+    let carrier = Arc::new(builder.loopback().bind().await.unwrap());
+    let signer = crate::overlay::IrohCarrier(Arc::clone(&carrier)).signer();
+    let signature = signer(b"record").expect("signs while the carrier is up");
+    let key = p2panda_core::VerifyingKey::from_bytes(&carrier.local_peer_id().to_bytes()).unwrap();
+    assert!(key.verify(b"record", &signature), "the carrier's own key");
+    carrier.close().await.unwrap();
+    drop(carrier);
+    assert!(signer(b"record").is_none(), "no carrier, no signature");
+}

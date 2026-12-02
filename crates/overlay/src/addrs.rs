@@ -460,19 +460,19 @@ impl UnsignedTransportInfo {
         self,
         signing_key: &SigningKey,
     ) -> Result<AuthenticatedTransportInfo, NodeInfoError> {
-        self.sign_with(|bytes| signing_key.sign(bytes))
+        self.sign_with(|bytes| Some(signing_key.sign(bytes)))
     }
 
     /// Authenticate transport info through a signing closure, for a host that keeps the key.
     pub fn sign_with(
         self,
-        signer: impl Fn(&[u8]) -> Signature,
+        signer: impl Fn(&[u8]) -> Option<Signature>,
     ) -> Result<AuthenticatedTransportInfo, NodeInfoError> {
         Ok(AuthenticatedTransportInfo {
             timestamp: self.timestamp,
             signature: {
                 let bytes = self.to_bytes()?;
-                signer(&bytes)
+                signer(&bytes).ok_or(NodeInfoError::SignerUnavailable)?
             },
             addresses: self.addresses,
         })
@@ -707,6 +707,9 @@ pub enum NodeInfoError {
 
     #[error("node id of given transport info does not match")]
     NodeIdMismatch,
+
+    #[error("the signer could not sign, e.g. its carrier is gone")]
+    SignerUnavailable,
 
     #[error(transparent)]
     Encode(#[from] p2panda_core::cbor::EncodeError),
