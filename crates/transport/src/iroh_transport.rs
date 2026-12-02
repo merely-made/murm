@@ -41,7 +41,8 @@ mod protocols;
 mod signer;
 
 pub use builder::{
-    DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT, DEFAULT_OUTCOME_CAPACITY, IrohTransportBuilder,
+    DEFAULT_BIND_WIPE, DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT, DEFAULT_OUTCOME_CAPACITY,
+    IrohTransportBuilder,
 };
 pub use network::{DEFAULT_NETWORK_ID, NetworkId};
 pub use outcome::{ConnectionDirection, ConnectionOutcome};

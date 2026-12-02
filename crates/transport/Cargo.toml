@@ -104,6 +104,14 @@ path = "tests/seed_residue.rs"
 harness = false
 required-features = ["iroh"]
 
+# Seed copies a bind leaves on runtime thread stacks, per bind setting.
+# Builds its own runtimes, so it runs outside libtest.
+[[test]]
+name = "bind_stack"
+path = "tests/bind_stack.rs"
+harness = false
+required-features = ["iroh"]
+
 [[test]]
 name = "unassociated_key"
 required-features = ["iroh"]

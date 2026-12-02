@@ -34,6 +34,9 @@ pub const DEFAULT_KEEP_ALIVE: Duration = Duration::from_secs(5);
 pub const DEFAULT_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Outcome records buffered for a subscriber that falls behind.
 pub const DEFAULT_OUTCOME_CAPACITY: usize = 256;
+/// Stack zeroed after a bind when [`IrohTransportBuilder::wipe_after_bind`]
+/// is on: above the deepest seed copy measured below the bind (48 KiB).
+pub const DEFAULT_BIND_WIPE: usize = 128 * 1024;
 
 /// One deferred change to iroh's endpoint builder: a hook or an address
 /// lookup the caller supplied.
@@ -52,6 +55,8 @@ pub struct IrohTransportBuilder<'a> {
     max_idle_timeout: Duration,
     outcome_capacity: usize,
     steps: Vec<EndpointStep>,
+    bind_thread: bool,
+    bind_wipe: usize,
 }
 
 impl<'a> IrohTransportBuilder<'a> {
@@ -67,6 +72,8 @@ impl<'a> IrohTransportBuilder<'a> {
             max_idle_timeout: DEFAULT_MAX_IDLE_TIMEOUT,
             outcome_capacity: DEFAULT_OUTCOME_CAPACITY,
             steps: Vec::new(),
+            bind_thread: false,
+            bind_wipe: 0,
         }
     }
 
@@ -122,6 +129,8 @@ impl<'a> IrohTransportBuilder<'a> {
             max_idle_timeout: self.max_idle_timeout,
             outcome_capacity: self.outcome_capacity,
             steps: self.steps,
+            bind_thread: self.bind_thread,
+            bind_wipe: self.bind_wipe,
         }
     }
 
@@ -186,9 +195,50 @@ impl<'a> IrohTransportBuilder<'a> {
         self
     }
 
+    /// Poll iroh's endpoint bind on a thread of its own that exits after,
+    /// so the key copies it leaves on its stack go with that stack. iroh's
+    /// own tasks still run on the caller's runtime. Off unless set.
+    pub fn bind_on_own_thread(mut self, on: bool) -> Self {
+        self.bind_thread = on;
+        self
+    }
+
+    /// Zero this many bytes of stack below the bind once it returns, on the
+    /// thread that resumes it; 0 (the default) does not wipe. See
+    /// [`DEFAULT_BIND_WIPE`].
+    pub fn wipe_after_bind(mut self, bytes: usize) -> Self {
+        self.bind_wipe = bytes;
+        self
+    }
+
     /// Bind the endpoint. Consumes the builder.
     pub async fn bind(self) -> Result<IrohTransport, TransportError> {
         bind(self).await
+    }
+}
+
+fn bind_error(e: iroh::endpoint::BindError) -> TransportError {
+    TransportError::Backend(format!("endpoint: {e}"))
+}
+
+/// Zero about `bytes` of stack below the caller, a page at a time.
+#[inline(never)]
+fn wipe_stack(bytes: usize) {
+    const PAGE: usize = 4096;
+    #[inline(never)]
+    fn page(left: usize) {
+        let mut buf = [0u8; PAGE];
+        for b in &mut buf {
+            // SAFETY: `b` is a valid, aligned byte of a local array.
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::hint::black_box(&mut buf);
+        if left > PAGE {
+            page(left - PAGE);
+        }
+    }
+    if bytes > 0 {
+        page(bytes);
     }
 }
 
@@ -214,6 +264,88 @@ pub(super) fn portmapper(bind: BindIps) -> PortmapperConfig {
     }
 }
 
+/// What the key-handling half of a bind needs; all owned, so it can move to
+/// the bind thread.
+struct KeyedBind {
+    signing_seed: HeldSeed,
+    relay_urls: Vec<iroh::RelayUrl>,
+    lookup: MemoryLookup,
+    open: OpenConnections,
+    transport_config: QuicTransportConfig,
+    bind: BindIps,
+    steps: Vec<EndpointStep>,
+}
+
+/// iroh's endpoint bind, boxed where it is made: the same allocation the
+/// carrier residue test's baseline builds.
+type Binding = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<iroh::Endpoint, iroh::endpoint::BindError>> + Send>,
+>;
+
+impl KeyedBind {
+    /// The peer id and the endpoint bind, still to be polled. Every use of
+    /// the seed is here; it is cleared before this returns.
+    fn start(self) -> Result<(PeerID, Binding), TransportError> {
+        let Self {
+            signing_seed,
+            relay_urls,
+            lookup,
+            open,
+            transport_config,
+            bind,
+            steps,
+        } = self;
+        let peer_id = PeerID::from_bytes(
+            iroh::SecretKey::from_bytes(&signing_seed)
+                .public()
+                .as_bytes(),
+        )
+        .map_err(|error| TransportError::Backend(format!("transport key: {error}")))?;
+        let invalid = |e: iroh::endpoint::InvalidSocketAddr| {
+            TransportError::Backend(format!("bind address: {e}"))
+        };
+        // iroh's builder carries the secret key by value: built in a
+        // statement with no await and boxed, so it lives in its own
+        // allocation, and the held seed is cleared once iroh has the key
+        // (ruling 51).
+        let mut endpoint = iroh::Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(relay_urls.into_iter().collect()))
+            .address_lookup(lookup)
+            .secret_key(iroh::SecretKey::from_bytes(&signing_seed))
+            .transport_config(transport_config)
+            .hooks(open)
+            .portmapper_config(portmapper(bind))
+            .bind_addr(SocketAddrV4::new(bind.v4, 0))
+            .map_err(invalid)?
+            .bind_addr(SocketAddrV6::new(bind.v6, 0, 0, 0))
+            .map_err(invalid)?;
+        for step in steps {
+            endpoint = step(endpoint);
+        }
+        drop(signing_seed);
+        let binding: Binding = Box::pin(endpoint.bind());
+        Ok((peer_id, binding))
+    }
+
+    /// The key handling and the endpoint bind, polled on a fresh thread
+    /// through the current runtime's handle; the thread exits with its stack.
+    async fn on_own_thread(self) -> Result<(PeerID, iroh::Endpoint), TransportError> {
+        let handle = tokio::runtime::Handle::current();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("iroh-bind".into())
+            .spawn(move || {
+                let bound = self.start().and_then(|(peer_id, binding)| {
+                    Ok((peer_id, handle.block_on(binding).map_err(bind_error)?))
+                });
+                let _ = tx.send(bound);
+            })
+            .map_err(|e| TransportError::Backend(format!("bind thread: {e}")))?;
+        rx.await
+            .map_err(|_| TransportError::Backend("bind thread ended without a result".into()))?
+    }
+}
+
 async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, TransportError> {
     let IrohTransportBuilder {
         signing_seed,
@@ -226,43 +358,28 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         max_idle_timeout,
         outcome_capacity,
         steps,
+        bind_thread,
+        bind_wipe,
     } = builder;
-    let peer_id = PeerID::from_bytes(
-        iroh::SecretKey::from_bytes(&signing_seed)
-            .public()
-            .as_bytes(),
-    )
-    .map_err(|error| TransportError::Backend(format!("transport key: {error}")))?;
-    let transport_config = quic_config(keep_alive, max_idle_timeout)?;
     let lookup = MemoryLookup::new();
     let open = OpenConnections::default();
-    let invalid = |e: iroh::endpoint::InvalidSocketAddr| {
-        TransportError::Backend(format!("bind address: {e}"))
+    let keyed = KeyedBind {
+        signing_seed,
+        relay_urls,
+        lookup: lookup.clone(),
+        open: open.clone(),
+        transport_config: quic_config(keep_alive, max_idle_timeout)?,
+        bind,
+        steps,
     };
-    // iroh's builder carries the secret key by value: built in a statement
-    // with no await and boxed, so it lives in its own allocation, and the
-    // held seed is cleared once iroh has the key (ruling 51).
-    let binding = {
-        let mut endpoint = iroh::Endpoint::builder(presets::Minimal)
-            .relay_mode(iroh::RelayMode::Custom(relay_urls.into_iter().collect()))
-            .address_lookup(lookup.clone())
-            .secret_key(iroh::SecretKey::from_bytes(&signing_seed))
-            .transport_config(transport_config)
-            .hooks(open.clone())
-            .portmapper_config(portmapper(bind))
-            .bind_addr(SocketAddrV4::new(bind.v4, 0))
-            .map_err(invalid)?
-            .bind_addr(SocketAddrV6::new(bind.v6, 0, 0, 0))
-            .map_err(invalid)?;
-        for step in steps {
-            endpoint = step(endpoint);
-        }
-        Box::pin(endpoint.bind())
+    let (peer_id, endpoint) = match bind_thread {
+        true => keyed.on_own_thread().await?,
+        false => {
+            let (peer_id, binding) = keyed.start()?;
+            (peer_id, binding.await.map_err(bind_error)?)
+        },
     };
-    drop(signing_seed);
-    let endpoint = binding
-        .await
-        .map_err(|e| TransportError::Backend(format!("endpoint: {e}")))?;
+    wipe_stack(bind_wipe);
 
     let protocols = Protocols::default();
     let queues = AcceptQueues::default();
