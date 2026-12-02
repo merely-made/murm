@@ -47,7 +47,7 @@ use p2panda_sync::protocols::{TopicLogSync, TopicLogSyncEvent, TopicLogSyncMessa
 use p2panda_sync::traits::Protocol;
 use stickleback::{OperationPolicy, OperationProcessor};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 use tokio_util::codec::Framed;
 
 use crate::stream_codec::{CborCodec, Fault, FaultKind};
@@ -58,7 +58,8 @@ pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
 pub const MAX_SESSION_BYTES: u64 = 1 << 32;
 /// Hard ceiling for one session's deadline.
 pub const MAX_DEADLINE: Duration = Duration::from_secs(3600);
-/// Events the drain may fall behind by before it loses operations.
+/// Events the protocol may run ahead of `accept` by. Past it the session waits
+/// for `accept`, within its deadline; nothing is dropped.
 const EVENT_BACKLOG: usize = 4096;
 
 /// Resource bounds for one session.
@@ -128,9 +129,6 @@ pub struct StreamSyncOutcome {
     pub accepted: u64,
     /// Operations `accept` declined: forged, out of policy, stale or repeated.
     pub declined: u64,
-    /// Events the drain missed because `accept` fell too far behind. Nonzero
-    /// means operations were dropped and the pair should sync again.
-    pub lagged: u64,
 }
 
 /// Why a session failed.
@@ -218,7 +216,7 @@ where
             fault.clone(),
         );
         let (mut sink, mut messages) = Framed::new(stream, codec).split();
-        let (event_tx, mut events) = broadcast::channel(EVENT_BACKLOG);
+        let (event_tx, mut events) = mpsc::channel(EVENT_BACKLOG);
         let protocol =
             TopicLogSync::<Topic, S, L, E>::new(self.topic, self.store.clone(), None, event_tx);
 
@@ -226,21 +224,17 @@ where
         let accept = &mut self.accept;
         let drain = async {
             let mut outcome = StreamSyncOutcome::default();
-            loop {
-                match events.recv().await {
-                    Ok(TopicLogSyncEvent::OperationReceived { operation, .. }) => {
-                        outcome.received += 1;
-                        if accept(*operation).await {
-                            outcome.accepted += 1;
-                        } else {
-                            outcome.declined += 1;
-                        }
-                    },
-                    Ok(_) => {},
-                    Err(broadcast::error::RecvError::Lagged(missed)) => outcome.lagged += missed,
-                    Err(broadcast::error::RecvError::Closed) => break outcome,
+            while let Some(event) = events.recv().await {
+                if let TopicLogSyncEvent::OperationReceived { operation, .. } = event {
+                    outcome.received += 1;
+                    if accept(*operation).await {
+                        outcome.accepted += 1;
+                    } else {
+                        outcome.declined += 1;
+                    }
                 }
             }
+            outcome
         };
 
         let (result, outcome) =

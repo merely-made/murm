@@ -19,9 +19,9 @@ getrandom = "0.4"
 identity.workspace = true
 stickleback.workspace = true
 muniment = { workspace = true, features = ["json"] }
-p2panda-core = { package = "p2mere-core", version = ">=0.12.2" }
-p2panda-store = { package = "p2mere-store", version = ">=0.12.2", default-features = false }
-p2panda-sync = { package = "p2mere-sync", version = ">=0.12.2" }
+p2panda-core = { package = "p2mere-core", version = ">=0.13.0" }
+p2panda-store = { package = "p2mere-store", version = ">=0.13.0", default-features = false }
+p2panda-sync = { package = "p2mere-sync", version = ">=0.13.0" }
 # The overlay (address book, mDNS, discovery, gossip, log sync), mounted here
 # on the iroh carrier `transport` binds (murm_under_p2mere A3).
 murm-overlay.workspace = true
