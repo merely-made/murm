@@ -327,9 +327,27 @@ Links: area transport · summary unreleased iroh and irpc fixes arrive by releas
 
 ### murm_under_p2mere D23 — segmentation offload on Windows
 
-Question: iroh #4708 is open with no fix in any version: on Windows with segmentation offload on (iroh's default), replies on an accepted connection are silently lost when the two endpoints also hold a connection the other way. The reporter's loopback repro on iroh 1.5.0 lost 246 of 300 rounds with offload on and 0 of 300 with it off; Linux lost none. Murm's overlay connects both ways by design and never set the flag. What should `IrohTransport` do? **Ruled 2026-12-02: a setting, off on Windows.** `IrohTransportBuilder` gains a segmentation offload setting, default off on Windows and on elsewhere, with a both-ways loopback test through `IrohTransport` that records the loss with it on and off. Numbers that disagree with the reporter's come back as a question. iroh's default everywhere, measuring first, and ledger only were the options not taken. New; lands on the flip branch.
+Question: iroh #4708 is open with no fix in any version: on Windows with segmentation offload on (iroh's default), replies on an accepted connection are silently lost when the two endpoints also hold a connection the other way. The reporter's loopback repro on iroh 1.5.0 lost 246 of 300 rounds with offload on and 0 of 300 with it off; Linux lost none. Murm's overlay connects both ways by design and never set the flag. What should `IrohTransport` do? **Ruled 2026-12-02: a setting, off on Windows.** `IrohTransportBuilder` gains a segmentation offload setting, default off on Windows and on elsewhere, with a both-ways loopback test through `IrohTransport` that records the loss with it on and off. Numbers that disagree with the reporter's come back as a question. iroh's default everywhere, measuring first, and ledger only were the options not taken. New; lands on the flip branch. **Outcome 2026-12-02: not reproduced here; the default stands.** On this Windows 11 laptop (build 26320) `tests/both_ways.rs` lost 0 of 300 replies in every mode, release build, through `IrohTransport` and through the issue's own bare-iroh setup; the reporter's 246 of 300 was on build 26200. Whether Windows did segmented sends in those runs could not be told: noq's I/O count is always 0. Put back as a question, **ruled again 2026-12-02: off on Windows, as ruled.** iroh's default everywhere, and dropping the setting, were the options not taken.
 
 Links: area transport · governs A3 · summary segmentation offload is a carrier setting, off by default on Windows
+
+### murm_under_p2mere D24 — the fork's net crate in the 0.8.2 intake
+
+Question: D21's rewrite moves session handling out of `p2panda-sync` into upstream's net crate and deletes `p2panda_sync::manager`. The fork's own `p2panda-net` cannot compile against the new `p2panda-sync` unless it takes the rewrite too. D12 says the fork drops its net crate; isocosm, knot-editor and graphshell's mere-resident still name `p2mere-net`. What happens to the fork's net crate in this intake? **Ruled 2026-12-02: drop it now.** The fork merges upstream through `5c49a742` and removes `p2panda-net` and the umbrella crate that needs it (no family repo names the umbrella). The rewrite is ported once, into `murm-overlay`. The three repos keep resolving `p2mere-net` 0.12.2 from crates.io until their callers move. Keeping it and porting twice was the option not taken. Applies D12; refines A1's order (the fork drops net before those three callers move).
+
+Links: area transport · governs A1 · A4 · summary the fork drops its net crate and umbrella in the 0.8.2 intake; the rewrite is ported only into murm-overlay
+
+### murm_under_p2mere D25 — the fork release number
+
+Question: All p2mere crates share one version (0.12.2); the last upstream intake was 0.12.0. Nine repos name `p2mere-core` at 0.12.x (distillery, eidetic, gemot, graphshell, isocosm, knot-editor, mere, retinue, turnstone). Which number carries this intake? **Ruled 2026-12-02: 0.13.0.** `p2mere-sync` loses a public module, so the minor moves. Published `p2mere-net` 0.12.2 keeps building against sync 0.12.2. Each of the nine repos has two copies of `p2mere-core` in a build that also takes Murm until its requirement moves to 0.13. Publishing to crates.io waits for a separate go-ahead. 0.12.3 was the option not taken. New.
+
+Links: area transport · governs A4 · summary the fork's 0.8.2 intake is p2mere 0.13.0; nine repos move their p2mere requirement when they next take Murm
+
+### murm_under_p2mere D26 — fork sync patches against upstream's rewrite
+
+Question: Upstream's rewrite deletes `poller.rs`, where the fork's shutdown drain lives, rewrites the topic manager, where rejoin restore lives, and adds its own graceful close (`289a77ed`). The fork has a test for each guarantee: store released on shutdown, idle shutdown returns promptly, live sessions drained with their final event, a late manager syncs over an active overlay. Where upstream's code and a fork patch cover the same ground, which wins? **Ruled 2026-12-02: upstream's, if the fork's test passes.** The rewrite is ported, the fork's guarantee tests run on it unpatched, and a fork patch is re-ported only where its test fails. Each dropped patch is named with the test that replaced the need for it. Re-porting every patch, and stopping at each overlap, were the options not taken. Refines D21.
+
+Links: area transport · governs A1 · summary on the sync rewrite a fork patch is re-ported only where its guarantee test fails unpatched
 
 ## Findings
 
@@ -359,6 +377,10 @@ Verified against source during the audit.
 - 2026-12-02 (A3): iroh-blobs #291 is open and unfixed in 0.105.0 and on upstream main: one failed collection run ends collection until restart (`store/gc.rs:277`, a `break` after the error log). Murm adds no watchdog.
 - 2026-12-02 (A3): iroh's `Endpoint::bind` leaves 43 to 44 copies of the seed on the binding worker's dead stack and one on another worker, measured by `tests/bind_stack.rs` (Windows). See D18's outcome.
 - 2026-12-02: p2panda upstream main is `5c49a742` (0.8.2), 25 commits past the fork's base `6d2379a4`; iroh main is 18 commits past `v1.5.0`.
+- 2026-12-02 (D20): upstream's `receive_message_without_subscribers` test fails in `murm-overlay` without `ba97a823`'s fix and passes with it.
+- 2026-12-02 (D21 assessment): upstream's five sync commits touch 26 files under `p2panda-net/src/sync` and `p2panda-sync` (+1,082, -1,777): `p2panda-sync/src/manager/` is deleted (1,065 lines), `p2panda-net/src/sync/sessions.rs` is new (243), `poller.rs` is deleted, the topic manager is rewritten (496 lines changed). The fork's changes on the same paths since the base are 8 files, +667, -84, of which 429 are tests. No sync message format changes; the protocol constructors do (`TopicHandshakeAcceptor<T>` loses its event parameter, event channels move from broadcast to tokio mpsc).
+- 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
+- 2026-12-02 (D21 assessment): `p2mere-sync` is named by Murm, gemot (`gemot`, `mien`) and isocosm, the last for one type (`TopicLogSyncEvent`). `p2mere-net` is named by isocosm, knot-editor and graphshell's mere-resident. Consumers require `0.12.1` (caret); Murm requires `>=0.12.2`. No family manifest names the umbrella `p2mere` crate.
 
 ## Progress
 
@@ -369,6 +391,8 @@ Verified against source during the audit.
 2026-12-02: A1 assessed; D13 to D17 ruled. A1, A3 and A4 start in worktree murm-overlay-flip (branch overlay-flip).
 
 2026-12-02: on the branch, not yet on main: `murm-overlay` (`c42d41a`), the flip and the deletion of `P2pandaTransport` (`19efb5f`), dial-back and the fallible signer (`4d35bcc`), the bind-stack settings (`165dfd1`), iroh-blobs 0.105 (`8d8830e`). D18's outcome recorded; D19 re-ruled; D20 to D23 ruled. Still to do before it lands: D20's gossip port, D21's sync rewrite, D23's setting and test, then the full verification again.
+
+2026-12-02: on the branch: D20's gossip port (`daa55a4`), D23's setting and test (`f2cdf42`). D24 to D26 ruled. Still to do before it lands: the fork's 0.8.2 intake as p2mere 0.13.0 (D20's three small fixes, D21, D24, D25), the rewrite ported into `murm-overlay` (D21, D26), then the full verification again.
 
 ## Risks, and what this leaves alone
 
