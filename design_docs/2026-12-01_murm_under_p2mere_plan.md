@@ -367,6 +367,24 @@ Question: `StreamSync` fed `accept` through a 4,096-slot broadcast channel. Past
 
 Links: area transport · governs A3 · B4 · summary StreamSync applies backpressure and StreamSyncOutcome loses its lagged field
 
+### murm_under_p2mere D30 — the D29 test in debug builds
+
+Question: D29's test sends 5,096 operations past a stalled `accept`. In a plain debug build it ends in `StreamSync`'s 60 s deadline: decoding checks an Ed25519 signature several times per operation, about 25 ms each. With only `curve25519-dalek` optimised in dev builds it passes 3/3 in about 3.5 s, and with the old lossy channel put back it fails 3/3. How is it committed? **Ruled 2026-12-02: optimise dalek in dev.** The full-size test goes in, with `[profile.dev.package.curve25519-dalek] opt-level = 3` in Murm's root manifest beside the emissary-core entry. A smaller backlog under `cfg(test)`, and an ignored full-size test, were the options not taken. Applies D29.
+
+Links: area transport · governs A3 · B4 · summary Murm's dev profile optimises curve25519-dalek so the D29 backlog test runs at full size
+
+### murm_under_p2mere D31 — an overlay withdraws only its own protocols
+
+Question: `dropping_the_overlay_leaves_the_carrier_up` failed 12/30 on the sync rewrite port and 10/30 on the build before it: it dials straight after the drop, and the mount goes 4 to 26 ms later with its last clone. Withdrawal was by protocol name, so a `handle()` or `sync_parts()` clone that outlives its overlay removed the gossip of the next overlay on the same carrier (3/3). Six of the eight consumer repos call `sync_parts()`; whether any remounts this way was not checked. What changes? **Ruled 2026-12-02: withdraw only its own.** `Carrier::accept` returns a `RegistrationId` and `Carrier::stop_accepting` takes it; `IrohTransport::accept_protocol_exact` returns the id and `stop_registration` withdraws only that one. The held-clone case becomes a test, and the intermittent test waits up to 10 s for the refusal. Unmounting as soon as `IrohOverlay` drops, and fixing only the test, were the options not taken. New.
+
+Links: area transport · governs A2 · A3 · summary a mount's late drop leaves a newer overlay's protocols on the same carrier alone
+
+### murm_under_p2mere D32 — log sync tests and parallel sessions
+
+Question: `e2e_log_sync` hung (1/150 runs on the rewrite and on the build before it, 17/150 with D30's faster signing) waiting for Alice's live message on Bob's session 0. Gossip starts further sessions between the same two peers, the live message arrives on whichever delivers first, and the others drop the duplicate. `e2e_three_party_sync` failed the same way when another session's event came first. How is it fixed? **Ruled 2026-12-03: match by peer, in any session.** Both tests wait, up to 10 s, until each expected event (by operation hash where there is one) has arrived from one of its expected peers, in any session and order; 150/150 each on the D30 build. One live session per pair of peers, and a test-only switch stopping gossip-started sessions, were the options not taken. New.
+
+Links: area transport · governs A3 · summary overlay tests expect events from a peer in any session, since peers can hold several sessions at once
+
 ## Findings
 
 Verified against source during the audit.
@@ -396,6 +414,9 @@ Verified against source during the audit.
 - 2026-12-02 (A3): iroh's `Endpoint::bind` leaves 43 to 44 copies of the seed on the binding worker's dead stack and one on another worker, measured by `tests/bind_stack.rs` (Windows). See D18's outcome.
 - 2026-12-02 (A3): `tests/bind_stack.rs` first planted its control value on a worker stack. Later polls overwrote it under load (one failed run in a workspace test), and the planting zeroed 16 KiB of that worker's dead stack, removing copies the test counts. The control now goes on a blocking thread; D18's outcome carries the numbers from after that change.
 - 2026-12-02: p2panda upstream main is `5c49a742` (0.8.2), 25 commits past the fork's base `6d2379a4`; iroh main is 18 commits past `v1.5.0`.
+- 2026-12-02 (D26 outcome, the porting lane's runs; "unpatched" is upstream's rewrite without the fork patch): `157b3998` and `3800c259` re-ported (`shutdown_releases_topic_manager_store_immediately` 0/3 unpatched, `shutdown_waits_until_topic_managers_release_the_store` 2/3); `436da84f` covered by the same join; `85f88345` re-ported (`late_manager_syncs_over_an_active_gossip_overlay` 0/3). Dropped: `3bb36461` (`idle_shutdown_returns_promptly` 3/3) and `987f7e2a` (`shutdown_drains_live_sessions_and_forwards_their_final_event` 3/3, replaced by `drain_children_and_wait`); each test was shown able to fail. Kept: `c880761e` (`Builder::protocol_id`; no test in `murm-overlay` or `murm-sync` detects its loss) and `b6899c09` (the `sink` feature, untested).
+- 2026-12-02: upstream's sync manager sends `Close` to itself and awaits the reply inside its own supervision handler when a topic manager fails. The actor handles one message at a time, so it hangs. Found by reading, no test covers it; `murm-overlay` drops the topic state directly instead.
+- 2026-12-02: the rewritten sync speaks to the old one. `interop.py` with a probe from `da2b93c` against the pre-Murm probe: every pairing converged with 6 operations, and the two different-network pairs stayed apart (the lane's run).
 - 2026-12-02 (D20): upstream's `receive_message_without_subscribers` test fails in `murm-overlay` without `ba97a823`'s fix and passes with it.
 - 2026-12-02 (D21 assessment): upstream's five sync commits touch 26 files under `p2panda-net/src/sync` and `p2panda-sync` (+1,082, -1,777): `p2panda-sync/src/manager/` is deleted (1,065 lines), `p2panda-net/src/sync/sessions.rs` is new (243), `poller.rs` is deleted, the topic manager is rewritten (496 lines changed). The fork's changes on the same paths since the base are 8 files, +667, -84, of which 429 are tests. No sync message format changes; the protocol constructors do (`TopicHandshakeAcceptor<T>` loses its event parameter, event channels move from broadcast to tokio mpsc).
 - 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
@@ -414,6 +435,8 @@ Verified against source during the audit.
 2026-12-02: on the branch: D20's gossip port (`daa55a4`), D23's setting and test (`f2cdf42`). D24 to D26 ruled. Still to do before it lands: the fork's 0.8.2 intake as p2mere 0.13.0 (D20's three small fixes, D21, D24, D25), the rewrite ported into `murm-overlay` (D21, D26), then the full verification again.
 
 2026-12-02: the fork intake is on p2mere branch `intake-0.8.2` (not pushed, not published); the rewrite port into `murm-overlay` is under way, uncommitted. D27 and D28 ruled. The landing now waits for: the port and `murm-sync`, eidetic branch `p2mere-0.13`, and worktrees of distillery, gemot, graphshell, isocosm, knot-editor, mere, retinue and turnstone compiling against all three.
+
+2026-12-02: the port is on the branch (`f6628cb`, `ed0a5c5`, `da2b93c`), verified by the full workspace suites. D30, D31 and D32 ruled and on the branch (`e9d1ba0`, `1811ca0`, `ba9aef6`), with the READMEs updated. The fork's `intake-0.8.2`, eidetic's `p2mere-0.13` and `overlay-flip` are pushed as branches; nothing is published. Still to do before it lands: the eight consumer worktrees (D28), a merge of eidetic's moved main into `p2mere-0.13`, and the publish go-ahead.
 
 ## Risks, and what this leaves alone
 
