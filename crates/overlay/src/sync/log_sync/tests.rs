@@ -303,16 +303,23 @@ async fn e2e_log_sync() {
     let mut bob = TestNode::spawn([11; 32], None).await;
     let mut alice = TestNode::spawn([10; 32], Some(bob.node_info())).await;
 
-    alice
+    let alice_first = alice
         .client
         .create_operation(b"Hello from Alice", log_id)
-        .await;
+        .await
+        .0
+        .hash();
     alice
         .client
         .associate(&topic, &HashMap::from([(alice.client_id(), vec![log_id])]))
         .await;
 
-    bob.client.create_operation(b"Hello from Bob", log_id).await;
+    let bob_first = bob
+        .client
+        .create_operation(b"Hello from Bob", log_id)
+        .await
+        .0
+        .hash();
     bob.client
         .associate(&topic, &HashMap::from([(bob.client_id(), vec![log_id])]))
         .await;
@@ -325,122 +332,34 @@ async fn e2e_log_sync() {
 
     alice_handle.initiate_session(bob.node_id());
 
-    // NOTE: It's possible that Alice and Bob automatically start a second sync session at some
-    // point during this test. For that reason we include the expected session id in all test
-    // assertions.
+    // Alice and Bob may start further sessions with each other through gossip, so each
+    // peer's events are matched by the other peer, in any session and order.
+    let (alice_id, bob_id) = (alice.node_id(), bob.node_id());
+    expect_all(&mut alice_subscription, &[
+        ("SyncStarted", &[bob_id], &|event| matches!(event, Event::SyncStarted { .. })),
+        ("Bob's operation", &[bob_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == bob_first)
+        }),
+        ("SyncFinished", &[bob_id], &|event| matches!(event, Event::SyncFinished { .. })),
+        ("LiveModeStarted", &[bob_id], &|event| matches!(event, Event::LiveModeStarted)),
+    ])
+    .await;
+    expect_all(&mut bob_subscription, &[
+        ("SyncStarted", &[alice_id], &|event| matches!(event, Event::SyncStarted { .. })),
+        ("Alice's operation", &[alice_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == alice_first)
+        }),
+        ("SyncFinished", &[alice_id], &|event| matches!(event, Event::SyncFinished { .. })),
+        ("LiveModeStarted", &[alice_id], &|event| matches!(event, Event::LiveModeStarted)),
+    ])
+    .await;
 
-    // Assert Alice receives the expected events.
-    while let Some(event) = alice_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SyncStarted { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = alice_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::OperationReceived { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = alice_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SyncFinished { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = alice_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::LiveModeStarted { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    // Assert Bob receives the expected events.
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SyncStarted { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::OperationReceived { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SyncFinished { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::LiveModeStarted { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    // Alice publishes a live message; require its exact signed operation id.
+    // Alice publishes a live message; Bob receives it on whichever session carries it first.
     let (header, _, body) = alice
         .client
         .create_operation(b"live message from Alice", log_id)
         .await;
-
+    let live_hash = header.hash();
     alice_handle
         .publish(Operation {
             hash: header.hash(),
@@ -448,50 +367,20 @@ async fn e2e_log_sync() {
             body: Some(body),
         })
         .unwrap();
-
-    // Bob receives Alice's live message.
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::OperationReceived { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
+    expect_all(&mut bob_subscription, &[("live message", &[alice_id], &|event| {
+        matches!(event, Event::OperationReceived { operation, .. } if operation.hash == live_hash)
+    })])
+    .await;
 
     // Close Alice's stream to enforce stopping live session with Bob.
     alice_handle.close().await.unwrap();
 
     // Both peers observe a clean session close.
-    while let Some(event) = bob_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SessionFinished { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
-
-    while let Some(event) = alice_subscription.next().await {
-        if matches!(
-            event,
-            Ok(FromSync {
-                session_id: 0,
-                event: Event::SessionFinished { .. },
-                ..
-            })
-        ) {
-            break;
-        };
-    }
+    let finished: &dyn Fn(&Event<()>) -> bool = &|event| matches!(event, Event::SessionFinished { .. });
+    expect_all(&mut bob_subscription, &[("SessionFinished", &[alice_id], finished)])
+.await;
+    expect_all(&mut alice_subscription, &[("SessionFinished", &[bob_id], finished)])
+.await;
 }
 
 #[tokio::test]
@@ -646,16 +535,23 @@ async fn e2e_three_party_sync() {
     let mut alice = TestNode::spawn([31; 32], Some(bob.node_info())).await;
     let mut carol = TestNode::spawn([32; 32], Some(alice.node_info())).await;
 
-    alice
+    let alice_first = alice
         .client
         .create_operation(b"Hello from Alice", log_id)
-        .await;
+        .await
+        .0
+        .hash();
     alice
         .client
         .associate(&topic, &HashMap::from([(alice.client_id(), vec![log_id])]))
         .await;
 
-    bob.client.create_operation(b"Hello from Bob", log_id).await;
+    let bob_first = bob
+        .client
+        .create_operation(b"Hello from Bob", log_id)
+        .await
+        .0
+        .hash();
     bob.client
         .associate(&topic, &HashMap::from([(bob.client_id(), vec![log_id])]))
         .await;
@@ -677,81 +573,34 @@ async fn e2e_three_party_sync() {
 
     alice_handle.initiate_session(bob.node_id());
 
-    // Assert Alice receives the expected events.
-    let event = alice_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            session_id: 0,
-            event: Event::SyncStarted { .. },
-            ..
-        })
-    );
-    let event = alice_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::OperationReceived { .. },
-            ..
-        })
-    );
-    let event = alice_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::SyncFinished { .. },
-            ..
-        })
-    );
-    let event = alice_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::LiveModeStarted,
-            ..
-        })
-    );
-
-    // Assert Bob receives the expected events.
-    let event = bob_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            session_id: 0,
-            event: Event::SyncStarted { .. },
-            ..
-        })
-    );
-    let event = bob_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::OperationReceived { .. },
-            ..
-        })
-    );
-    let event = bob_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::SyncFinished { .. },
-            ..
-        })
-    );
-    let event = bob_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::LiveModeStarted,
-            ..
-        })
-    );
+    // Each pair of peers may hold several sessions, so events are matched by peer, in any
+    // session and order, rather than by session 0 arriving first.
+    let (alice_id, bob_id) = (alice.node_id(), bob.node_id());
+    expect_all(&mut alice_subscription, &[
+        ("SyncStarted", &[bob_id], &|event| matches!(event, Event::SyncStarted { .. })),
+        ("Bob's operation", &[bob_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == bob_first)
+        }),
+        ("SyncFinished", &[bob_id], &|event| matches!(event, Event::SyncFinished { .. })),
+        ("LiveModeStarted", &[bob_id], &|event| matches!(event, Event::LiveModeStarted)),
+    ])
+    .await;
+    expect_all(&mut bob_subscription, &[
+        ("SyncStarted", &[alice_id], &|event| matches!(event, Event::SyncStarted { .. })),
+        ("Alice's operation", &[alice_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == alice_first)
+        }),
+        ("SyncFinished", &[alice_id], &|event| matches!(event, Event::SyncFinished { .. })),
+        ("LiveModeStarted", &[alice_id], &|event| matches!(event, Event::LiveModeStarted)),
+    ])
+    .await;
 
     // Alice publishes a live mode message.
     let (header, _, body) = alice
         .client
         .create_operation(b"live message from Alice", log_id)
         .await;
+    let live_hash = header.hash();
     alice_handle
         .publish(Operation {
             hash: header.hash(),
@@ -761,62 +610,61 @@ async fn e2e_three_party_sync() {
         .unwrap();
 
     // Bob receives Alice's live message.
-    let event = bob_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::OperationReceived { .. },
-            ..
-        })
-    );
+    expect_all(&mut bob_subscription, &[("live message", &[alice_id], &|event| {
+        matches!(event, Event::OperationReceived { operation, .. } if operation.hash == live_hash)
+    })])
+    .await;
 
-    // Carol creates her stream and initiates sync with Alice.
+    // Carol creates her stream and initiates sync with Alice. Every operation reaches her;
+    // gossip may also connect her to Bob, who then can deliver some of them first.
     let carol_handle = carol.log_sync.stream(topic, true).await.unwrap();
     let mut carol_subscription = carol_handle.subscribe().await.unwrap();
 
-    carol_handle.initiate_session(alice.node_id());
+    carol_handle.initiate_session(alice_id);
 
-    let event = carol_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            session_id: 0,
-            event: Event::SyncStarted { .. },
-            ..
-        })
-    );
-    let event = carol_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::OperationReceived { .. },
-            ..
-        })
-    );
-    let event = carol_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::OperationReceived { .. },
-            ..
-        })
-    );
-    let event = carol_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::SyncFinished { .. },
-            ..
-        })
-    );
-    let event = carol_subscription.next().await.unwrap();
-    std::assert_matches!(
-        event,
-        Ok(FromSync {
-            event: Event::LiveModeStarted,
-            ..
-        })
-    );
+    expect_all(&mut carol_subscription, &[
+        ("SyncStarted", &[alice_id], &|event| matches!(event, Event::SyncStarted { .. })),
+        ("Alice's operation", &[alice_id, bob_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == alice_first)
+        }),
+        ("Alice's live message", &[alice_id, bob_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == live_hash)
+        }),
+        ("Bob's operation", &[alice_id, bob_id], &|event| {
+            matches!(event, Event::OperationReceived { operation, .. } if operation.hash == bob_first)
+        }),
+        ("SyncFinished", &[alice_id], &|event| matches!(event, Event::SyncFinished { .. })),
+        ("LiveModeStarted", &[alice_id], &|event| matches!(event, Event::LiveModeStarted)),
+    ])
+    .await;
+}
+
+/// What to wait for, the peers it may come from, and how to recognise it.
+type Wanted<'a> = (&'a str, &'a [VerifyingKey], &'a dyn Fn(&Event<()>) -> bool);
+
+/// Waits up to ten seconds until each of `wanted` has matched an event from one of its peers, in
+/// any session and order. Two peers can hold several sessions at once, and an operation arrives
+/// on whichever carries it first.
+async fn expect_all(
+    subscription: &mut crate::sync::SyncSubscription<Event<()>>,
+    wanted: &[Wanted<'_>],
+) {
+    let mut missing: Vec<&Wanted<'_>> = wanted.iter().collect();
+    let _ = tokio::time::timeout(Duration::from_secs(10), async {
+        while !missing.is_empty() {
+            let Some(event) = subscription.next().await else {
+                return;
+            };
+            if let Ok(event) = event {
+                missing.retain(|(_, from, matches)| {
+                    !(from.contains(&event.remote) && matches(&event.event))
+                });
+            }
+        }
+    })
+    .await;
+    let missing: Vec<&str> = missing.iter().map(|(what, _, _)| *what).collect();
+    assert!(missing.is_empty(), "never arrived: {missing:?}");
 }
 
 #[tokio::test]
