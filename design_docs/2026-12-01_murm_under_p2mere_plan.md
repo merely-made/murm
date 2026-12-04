@@ -385,6 +385,12 @@ Question: `e2e_log_sync` hung (1/150 runs on the rewrite and on the build before
 
 Links: area transport · governs A3 · summary overlay tests expect events from a peer in any session, since peers can hold several sessions at once
 
+### murm_under_p2mere D33 — Inker and the flip
+
+Question: Inker is not one of D28's eight, but one test (`crates/fleece/tests/eidetic_peer_transfer.rs`) binds two `P2pandaTransport` peers and checks `TransportKind::P2panda`, so it stops compiling when Murm's main flips. Its library code does not use the type. Dramatis, woodshed and cleromancy use only Eidetic crates the fork does not reach. **Ruled 2026-12-04: add Inker as a ninth.** It gets a `p2mere-0.13` worktree, the test moves to `IrohTransport`, and it lands in the same window. Leaving the test to break and fixing it after the landing was the option not taken. Refines D28.
+
+Links: area transport · refines murm_under_p2mere D28 · governs A4 · summary Inker's one test moves with the eight and lands in the same window
+
 ## Findings
 
 Verified against source during the audit.
@@ -416,7 +422,7 @@ Verified against source during the audit.
 - 2026-12-02: p2panda upstream main is `5c49a742` (0.8.2), 25 commits past the fork's base `6d2379a4`; iroh main is 18 commits past `v1.5.0`.
 - 2026-12-02 (D26 outcome, the porting lane's runs; "unpatched" is upstream's rewrite without the fork patch): `157b3998` and `3800c259` re-ported (`shutdown_releases_topic_manager_store_immediately` 0/3 unpatched, `shutdown_waits_until_topic_managers_release_the_store` 2/3); `436da84f` covered by the same join; `85f88345` re-ported (`late_manager_syncs_over_an_active_gossip_overlay` 0/3). Dropped: `3bb36461` (`idle_shutdown_returns_promptly` 3/3) and `987f7e2a` (`shutdown_drains_live_sessions_and_forwards_their_final_event` 3/3, replaced by `drain_children_and_wait`); each test was shown able to fail. Kept: `c880761e` (`Builder::protocol_id`; no test in `murm-overlay` or `murm-sync` detects its loss) and `b6899c09` (the `sink` feature, untested).
 - 2026-12-02: upstream's sync manager sends `Close` to itself and awaits the reply inside its own supervision handler when a topic manager fails. The actor handles one message at a time, so it hangs. Found by reading, no test covers it; `murm-overlay` drops the topic state directly instead.
-- 2026-12-02: the rewritten sync speaks to the old one. `interop.py` with a probe from `da2b93c` against the pre-Murm probe: every pairing converged with 6 operations, and the two different-network pairs stayed apart (the lane's run).
+- 2026-12-02: the rewritten sync speaks to the old one. `interop.py` with a probe from `da2b93c` against the pre-Murm probe: every pairing converged with 6 operations, and the two different-network pairs stayed apart (the lane's run). Rerun 2026-12-03 from `e061600` against the same pre-Murm probe: the same result. The script's known-peer comparison with the old pair is noise: which side reports `connected` swaps between runs of the old pair against itself, while `reachable` (listener false, dialer true) is the same in every run of all three.
 - 2026-12-02 (D20): upstream's `receive_message_without_subscribers` test fails in `murm-overlay` without `ba97a823`'s fix and passes with it.
 - 2026-12-02 (D21 assessment): upstream's five sync commits touch 26 files under `p2panda-net/src/sync` and `p2panda-sync` (+1,082, -1,777): `p2panda-sync/src/manager/` is deleted (1,065 lines), `p2panda-net/src/sync/sessions.rs` is new (243), `poller.rs` is deleted, the topic manager is rewritten (496 lines changed). The fork's changes on the same paths since the base are 8 files, +667, -84, of which 429 are tests. No sync message format changes; the protocol constructors do (`TopicHandshakeAcceptor<T>` loses its event parameter, event channels move from broadcast to tokio mpsc).
 - 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
@@ -437,6 +443,8 @@ Verified against source during the audit.
 2026-12-02: the fork intake is on p2mere branch `intake-0.8.2` (not pushed, not published); the rewrite port into `murm-overlay` is under way, uncommitted. D27 and D28 ruled. The landing now waits for: the port and `murm-sync`, eidetic branch `p2mere-0.13`, and worktrees of distillery, gemot, graphshell, isocosm, knot-editor, mere, retinue and turnstone compiling against all three.
 
 2026-12-02: the port is on the branch (`f6628cb`, `ed0a5c5`, `da2b93c`), verified by the full workspace suites. D30, D31 and D32 ruled and on the branch (`e9d1ba0`, `1811ca0`, `ba9aef6`), with the READMEs updated. The fork's `intake-0.8.2`, eidetic's `p2mere-0.13` and `overlay-flip` are pushed as branches; nothing is published. Still to do before it lands: the eight consumer worktrees (D28), a merge of eidetic's moved main into `p2mere-0.13`, and the publish go-ahead.
+
+2026-12-04: D33 ruled. D28's patch table: each consumer worktree's `.cargo/config.toml` (skip-worktree, or untracked in graphshell) points crates.io's `p2mere-*` and every family git source at the prepared worktrees and moves build output to `C:	\cargo-targets\<repo>-p2mere013`, so hooks pass on local commits before anything is published. Committed locally, not pushed, each passing `cargo check --workspace --all-targets` against the table: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72` (gemot's 3 failing tests, two Reticulum TCP and one I2P, fail the same way on unpatched main `934e6dd`). Eidetic's main is merged into `p2mere-0.13` (`d4aa87c`). Still to do: graphshell, knot-editor, isocosm, turnstone and inker; then the publish and the landing.
 
 ## Risks, and what this leaves alone
 
