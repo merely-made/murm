@@ -391,6 +391,12 @@ Question: Inker is not one of D28's eight, but one test (`crates/fleece/tests/ei
 
 Links: area transport · refines murm_under_p2mere D28 · governs A4 · summary Inker's one test moves with the eight and lands in the same window
 
+### murm_under_p2mere D34 — Turnstone's peer probes and murm-sync
+
+Question: Turnstone's `g5_peer` and `h6_transfer_peer` bins took the overlay's mDNS through `P2pandaTransport`; on `IrohTransport` it comes from `murm-sync`, which their required features (`native`; `native`, `web`) do not pull in. `h7_sync_peer` already gets it through its own feature (`personal-sync`). **Ruled 2026-12-04: a probe feature.** `peer-probes = ["native", "dep:murm-sync"]` is the bins' required feature (H6 adds `web`), so `native` builds stay as they were. Adding `murm-sync` to `native`, dropping mDNS from the probes, and an mDNS lookup on the carrier were the options not taken. New.
+
+Links: area transport · governs A4 · summary Turnstone's G5 and H6 probes reach murm-sync through their own feature
+
 ## Findings
 
 Verified against source during the audit.
@@ -445,6 +451,8 @@ Verified against source during the audit.
 2026-12-02: the port is on the branch (`f6628cb`, `ed0a5c5`, `da2b93c`), verified by the full workspace suites. D30, D31 and D32 ruled and on the branch (`e9d1ba0`, `1811ca0`, `ba9aef6`), with the READMEs updated. The fork's `intake-0.8.2`, eidetic's `p2mere-0.13` and `overlay-flip` are pushed as branches; nothing is published. Still to do before it lands: the eight consumer worktrees (D28), a merge of eidetic's moved main into `p2mere-0.13`, and the publish go-ahead.
 
 2026-12-04: D33 ruled. D28's patch table: each consumer worktree's `.cargo/config.toml` (skip-worktree, or untracked in graphshell) points crates.io's `p2mere-*` and every family git source at the prepared worktrees and moves build output to `C:	\cargo-targets\<repo>-p2mere013`, so hooks pass on local commits before anything is published. Committed locally, not pushed, each passing `cargo check --workspace --all-targets` against the table: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72` (gemot's 3 failing tests, two Reticulum TCP and one I2P, fail the same way on unpatched main `934e6dd`). Eidetic's main is merged into `p2mere-0.13` (`d4aa87c`). Still to do: graphshell, knot-editor, isocosm, turnstone and inker; then the publish and the landing.
+
+2026-12-04: D34 ruled. All nine consumers are committed locally on `p2mere-0.13`, not pushed: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72`, graphshell `dfd65ceb` and `9f9b8b61`, inker `a4c9c8e`, knot-editor `aebd025`, isocosm `ad600aa0`, turnstone `dd2a59d2`. Each passes `cargo check --all-targets` against the patch table in its root workspace and in every nested workspace that reaches Murm, Eidetic or the fork (the root check alone missed graphshell's `host/`), plus the feature sets the changed code sits behind. Test failures seen on the branches fail the same way on unpatched main. Knot's relation intake test follows graphshell's `replay_as`, a fresh-resolve break on Knot main as well. Still to do: the publish and the landing.
 
 ## Risks, and what this leaves alone
 
