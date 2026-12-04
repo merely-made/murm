@@ -6,6 +6,7 @@
 //! endpoint shape. It is also the smallest example of what a host implements.
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use crate::address_book::AddressBook;
 use crate::address_book::report::ConnectionOutcome;
 use crate::iroh_endpoint::{
     Carrier, CarrierError, CarrierHandle, ConnectionDirection, ConnectionReport, EndpointError,
-    Signer,
+    RegistrationId, Signer,
 };
 use crate::utils::{from_signing_key, to_verifying_key};
 use crate::{DEFAULT_NETWORK_ID, NetworkId};
@@ -60,12 +61,13 @@ impl Default for IrohConfig {
     }
 }
 
-type Protocols = Arc<RwLock<BTreeMap<Vec<u8>, Arc<dyn DynProtocolHandler>>>>;
+type Protocols = Arc<RwLock<BTreeMap<Vec<u8>, (RegistrationId, Arc<dyn DynProtocolHandler>)>>>;
 
 pub struct TestCarrier {
     endpoint: iroh::Endpoint,
     network_id: NetworkId,
     protocols: Protocols,
+    registrations: AtomicU64,
     reports: broadcast::Sender<ConnectionReport>,
     accept_loop: JoinHandle<()>,
 }
@@ -125,6 +127,7 @@ impl TestCarrier {
             endpoint,
             network_id,
             protocols,
+            registrations: AtomicU64::new(0),
             reports,
             accept_loop,
         })
@@ -167,15 +170,22 @@ impl Carrier for TestCarrier {
         self.network_id
     }
 
-    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>) {
+    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>) -> RegistrationId {
+        let registration = RegistrationId(self.registrations.fetch_add(1, Ordering::Relaxed));
         let mut protocols = self.protocols.write().expect("protocol table lock");
-        protocols.insert(wire_alpn, Arc::from(handler));
+        protocols.insert(wire_alpn, (registration, Arc::from(handler)));
         self.endpoint.set_alpns(protocols.keys().cloned().collect());
+        registration
     }
 
-    fn stop_accepting(&self, wire_alpn: &[u8]) {
+    fn stop_accepting(&self, wire_alpn: &[u8], registration: RegistrationId) {
         let mut protocols = self.protocols.write().expect("protocol table lock");
-        protocols.remove(wire_alpn);
+        if protocols
+            .get(wire_alpn)
+            .is_some_and(|(current, _)| *current == registration)
+        {
+            protocols.remove(wire_alpn);
+        }
         self.endpoint.set_alpns(protocols.keys().cloned().collect());
     }
 
@@ -245,7 +255,7 @@ async fn accept_one(
         .read()
         .expect("protocol table lock")
         .get(&alpn)
-        .cloned()
+        .map(|(_, handler)| Arc::clone(handler))
     else {
         return;
     };

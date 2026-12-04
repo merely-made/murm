@@ -254,10 +254,11 @@ impl IrohTransport {
         );
     }
 
-    /// Mount a stock iroh protocol under its exact ALPN.
-    pub fn accept_protocol_exact(&self, alpn: &[u8], handler: impl ProtocolHandler) {
+    /// Mount a stock iroh protocol under its exact ALPN. Returns the
+    /// registration's id, for [`stop_registration`](Self::stop_registration).
+    pub fn accept_protocol_exact(&self, alpn: &[u8], handler: impl ProtocolHandler) -> u64 {
         self.protocols
-            .insert(&self.endpoint, alpn.to_vec(), Arc::new(handler));
+            .insert(&self.endpoint, alpn.to_vec(), Arc::new(handler))
     }
 
     /// Withdraw a protocol mounted with
@@ -272,6 +273,13 @@ impl IrohTransport {
     /// whether one was.
     pub fn stop_protocol_exact(&self, alpn: &[u8]) -> bool {
         self.protocols.remove(&self.endpoint, alpn)
+    }
+
+    /// [`stop_protocol_exact`](Self::stop_protocol_exact), only while the
+    /// handler mounted as `registration` is still the one mounted.
+    pub fn stop_registration(&self, alpn: &[u8], registration: u64) -> bool {
+        self.protocols
+            .remove_registration(&self.endpoint, alpn, registration)
     }
 
     /// Register a bounded opt-in protocol. Capacity is reserved before

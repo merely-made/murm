@@ -27,6 +27,10 @@ pub type CarrierError = Box<dyn std::error::Error + Send + Sync + 'static>;
 /// it cannot sign, e.g. once the carrier is gone; the record is then not made.
 pub type Signer = Arc<dyn Fn(&[u8]) -> Option<Signature> + Send + Sync + 'static>;
 
+/// Names one [`Carrier::accept`] call, so only the overlay that made it can undo it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegistrationId(pub u64);
+
 /// An iroh endpoint someone else bound, as the overlay needs it.
 ///
 /// Implement this to run p2panda's address book, discovery, gossip, mDNS and log sync on an
@@ -41,12 +45,13 @@ pub trait Carrier: Send + Sync + 'static {
     fn network_id(&self) -> NetworkId;
 
     /// Hand incoming connections negotiating exactly `wire_alpn` to `handler`, replacing any
-    /// earlier handler for it.
-    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>);
+    /// earlier handler for it. The id is unique among this carrier's registrations.
+    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>) -> RegistrationId;
 
-    /// Stop handing connections for `wire_alpn` to the handler [`Carrier::accept`] gave. The
-    /// overlay calls it for each of its protocols when it goes.
-    fn stop_accepting(&self, wire_alpn: &[u8]);
+    /// Stop handing connections for `wire_alpn` to the handler registered as `registration`. Does
+    /// nothing once a later [`Carrier::accept`] replaced it: another overlay may be mounted by then.
+    /// The overlay calls it for each of its protocols when it goes.
+    fn stop_accepting(&self, wire_alpn: &[u8], registration: RegistrationId);
 
     /// Dial `addr` under exactly `wire_alpn`, with `config` in place of the carrier's QUIC
     /// settings when given. Report the result on [`Carrier::outcomes`].

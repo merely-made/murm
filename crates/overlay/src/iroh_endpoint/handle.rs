@@ -14,7 +14,9 @@ use tracing::warn;
 
 use crate::address_book::{AddressBook, AddressBookError};
 use crate::iroh_endpoint::discovery::{AddressBookDiscovery, AddressBookSlot};
-use crate::iroh_endpoint::{Carrier, CarrierError, ConnectionDirection, ConnectionReport, Signer};
+use crate::iroh_endpoint::{
+    Carrier, CarrierError, ConnectionDirection, ConnectionReport, RegistrationId, Signer,
+};
 use crate::utils::{connectivity_status, to_verifying_key};
 use crate::{NetworkId, NodeId, hash_protocol_id_with_network_id};
 
@@ -29,7 +31,8 @@ pub const DEFAULT_OBSERVED_ADDRESS_TTL: Duration = Duration::from_secs(30 * 60);
 /// Creating it adds this node's address book to the carrier's endpoint as an address lookup and
 /// starts feeding the address book from the carrier's connection reports. Address book, mDNS,
 /// discovery, gossip and log sync all take a clone. Dropping the last clone detaches the lookup,
-/// stops the feed and withdraws the overlay's protocols; the carrier and its endpoint stay up.
+/// stops the feed and withdraws the overlay's protocols; the carrier and its endpoint stay up. A
+/// protocol another overlay has since registered on the carrier is left alone.
 #[derive(Clone)]
 pub struct CarrierHandle {
     inner: Arc<Inner>,
@@ -43,7 +46,7 @@ struct Inner {
     lookup: AddressBookSlot,
     observed: Arc<Mutex<ObservedAddresses>>,
     /// Wire ALPNs this overlay registered, withdrawn when it goes.
-    registered: Mutex<Vec<Vec<u8>>>,
+    registered: Mutex<HashMap<Vec<u8>, RegistrationId>>,
     feed: JoinHandle<()>,
 }
 
@@ -86,14 +89,16 @@ impl CarrierHandle {
     /// Register a protocol handler for an ALPN, salted with the network id.
     pub fn accept<P: ProtocolHandler>(&self, protocol_id: impl AsRef<[u8]>, protocol_handler: P) {
         let wire_alpn = hash_protocol_id_with_network_id(protocol_id, self.inner.network_id);
-        if let Ok(mut registered) = self.inner.registered.lock()
-            && !registered.contains(&wire_alpn)
-        {
-            registered.push(wire_alpn.clone());
-        }
-        self.inner
+        // Held across the registration, so two calls for one ALPN keep the later id.
+        let mut registered = match self.inner.registered.lock() {
+            Ok(registered) => registered,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let registration = self
+            .inner
             .carrier
-            .accept(wire_alpn, Box::new(protocol_handler));
+            .accept(wire_alpn.clone(), Box::new(protocol_handler));
+        registered.insert(wire_alpn, registration);
     }
 
     /// Dial a node under an ALPN salted with the network id.
@@ -164,8 +169,8 @@ impl Drop for Inner {
             slot.take();
         }
         if let Ok(registered) = self.registered.get_mut() {
-            for wire_alpn in registered.drain(..) {
-                self.carrier.stop_accepting(&wire_alpn);
+            for (wire_alpn, registration) in registered.drain() {
+                self.carrier.stop_accepting(&wire_alpn, registration);
             }
         }
     }
@@ -234,7 +239,7 @@ impl CarrierHandleBuilder {
                 address_book: self.address_book,
                 lookup,
                 observed,
-                registered: Mutex::new(Vec::new()),
+                registered: Mutex::new(HashMap::new()),
                 feed,
             }),
         })

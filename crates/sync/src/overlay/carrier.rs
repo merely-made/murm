@@ -19,7 +19,7 @@ use iroh::endpoint::{Accepting, Connection, QuicTransportConfig};
 use iroh::protocol::{AcceptError, DynProtocolHandler, ProtocolHandler};
 use murm_overlay::address_book::report::ConnectionOutcome as Outcome;
 use murm_overlay::iroh_endpoint::{
-    Carrier, CarrierError, ConnectionDirection, ConnectionReport, Signer,
+    Carrier, CarrierError, ConnectionDirection, ConnectionReport, RegistrationId, Signer,
 };
 use murm_overlay::{NetworkId, NodeId};
 use p2panda_core::Signature;
@@ -55,12 +55,12 @@ impl Carrier for IrohCarrier {
         self.0.network_id()
     }
 
-    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>) {
-        self.0.accept_protocol_exact(&wire_alpn, Mounted(handler));
+    fn accept(&self, wire_alpn: Vec<u8>, handler: Box<dyn DynProtocolHandler>) -> RegistrationId {
+        RegistrationId(self.0.accept_protocol_exact(&wire_alpn, Mounted(handler)))
     }
 
-    fn stop_accepting(&self, wire_alpn: &[u8]) {
-        self.0.stop_protocol_exact(wire_alpn);
+    fn stop_accepting(&self, wire_alpn: &[u8], registration: RegistrationId) {
+        self.0.stop_registration(wire_alpn, registration.0);
     }
 
     fn connect(

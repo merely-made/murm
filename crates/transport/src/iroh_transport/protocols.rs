@@ -8,6 +8,7 @@
 //! endpoint, in place of p2panda-net's endpoint actor.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use iroh::endpoint::Incoming;
@@ -16,26 +17,29 @@ use tokio::task::JoinHandle;
 
 use super::outcome::Outcomes;
 
-type Table = BTreeMap<Vec<u8>, Arc<dyn DynProtocolHandler>>;
+type Table = BTreeMap<Vec<u8>, (u64, Arc<dyn DynProtocolHandler>)>;
 
 /// Handlers by the exact ALPN negotiated on the wire.
 #[derive(Clone, Default)]
 pub(crate) struct Protocols {
     table: Arc<RwLock<Table>>,
+    registrations: Arc<AtomicU64>,
 }
 
 impl Protocols {
     /// Register `handler` for `wire_alpn`, replacing any earlier one, and
-    /// tell iroh to offer it.
+    /// tell iroh to offer it. Returns the registration's id, unique here.
     pub(crate) fn insert(
         &self,
         endpoint: &iroh::Endpoint,
         wire_alpn: Vec<u8>,
         handler: Arc<dyn DynProtocolHandler>,
-    ) {
+    ) -> u64 {
+        let registration = self.registrations.fetch_add(1, Ordering::Relaxed);
         let mut table = self.table.write().unwrap();
-        table.insert(wire_alpn, handler);
+        table.insert(wire_alpn, (registration, handler));
         endpoint.set_alpns(table.keys().cloned().collect());
+        registration
     }
 
     /// Withdraw the handler for `wire_alpn`, and stop offering it. Returns
@@ -47,8 +51,28 @@ impl Protocols {
         removed
     }
 
+    /// [`remove`](Self::remove), only while `registration` is still the one
+    /// registered.
+    pub(crate) fn remove_registration(
+        &self,
+        endpoint: &iroh::Endpoint,
+        wire_alpn: &[u8],
+        registration: u64,
+    ) -> bool {
+        let mut table = self.table.write().unwrap();
+        let current = table
+            .get(wire_alpn)
+            .is_some_and(|(id, _)| *id == registration);
+        if current {
+            table.remove(wire_alpn);
+            endpoint.set_alpns(table.keys().cloned().collect());
+        }
+        current
+    }
+
     fn get(&self, wire_alpn: &[u8]) -> Option<Arc<dyn DynProtocolHandler>> {
-        self.table.read().unwrap().get(wire_alpn).cloned()
+        let table = self.table.read().unwrap();
+        table.get(wire_alpn).map(|(_, handler)| Arc::clone(handler))
     }
 }
 

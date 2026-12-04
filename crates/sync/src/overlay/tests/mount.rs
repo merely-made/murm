@@ -124,8 +124,12 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
         "the endpoint is still open"
     );
 
-    let refused = within("gossip dial", Duration::from_secs(10), dial_gossip()).await;
-    assert!(refused.is_err(), "a dropped overlay's gossip mount refuses");
+    // The overlay's actors hold clones of the mount until they stop, shortly
+    // after the drop.
+    within("gossip refusal", Duration::from_secs(10), async {
+        while dial_gossip().await.is_ok() {}
+    })
+    .await;
 
     // The carrier's own protocol still accepts and carries bytes both ways.
     let listener = Arc::clone(&carrier);
@@ -163,6 +167,35 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
     drop(bob_handle);
     carrier.close().await.unwrap();
     close_quietly(&bob, "bob").await;
+}
+
+/// A clone of the first overlay's mount outlives it, into a second overlay on
+/// the same carrier. Dropping the clone leaves the second one's gossip mounted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_clone_leaves_the_next_overlays_protocols() {
+    let (builder, _) = carrier_builder([72; 32]);
+    let carrier = Arc::new(builder.loopback().bind().await.expect("bind alice"));
+    let bob = gossiping([73; 32]).await;
+    let mount = || IrohOverlay::builder().gossip().mount(Arc::clone(&carrier));
+    let first = mount().await.expect("first mount");
+    let held = first.handle().clone();
+    drop(first);
+    // Long enough for the first overlay's actors to stop: `held` is then the
+    // last clone, and dropping it is the withdrawal.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let second = mount().await.expect("second mount");
+    bob.add_peer(second.endpoint_addr().await.unwrap())
+        .await
+        .unwrap();
+    let gossip_wire = salted_alpn(GOSSIP_ALPN, &carrier.network_id());
+    let dial = || {
+        bob.carrier()
+            .connect_exact(second.local_peer_id(), &gossip_wire)
+    };
+    dial().await.expect("the second mount accepts");
+    drop(held);
+    dial().await.expect("the second mount still accepts");
 }
 
 /// iroh-gossip's ALPN, which the overlay salts and mounts.
