@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: notochord's `CarrierKind::P2panda` rename in Dramatis, and the consolidation and layers plan amendments. Part B is next.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is next.
 
 2026-12-01 · Mark
 

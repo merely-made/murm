@@ -24,9 +24,7 @@ use crate::{AcceptedSession, Alpn, OutboundSession, PeerID, TransportKind};
 fn carrier_of(transport: TransportKind) -> CarrierKind {
     match transport {
         TransportKind::Memory => CarrierKind::Memory,
-        // notochord's variant keeps its name until its own repo renames it
-        // (murm_under_p2mere D10).
-        TransportKind::Iroh => CarrierKind::P2panda,
+        TransportKind::Iroh => CarrierKind::Iroh,
         TransportKind::Reticulum => CarrierKind::Reticulum,
         // notochord has no Noise-specific vocabulary, and inventing one here
         // would claim knowledge that crate does not have.
@@ -147,7 +145,7 @@ mod tests {
     #[test]
     fn iroh_facts_carry_the_authenticated_initiator() {
         let facts = accepted(Some(peer(4)), IngressContext::iroh()).session_facts();
-        assert_eq!(facts.transport, CarrierKind::P2panda);
+        assert_eq!(facts.transport, CarrierKind::Iroh);
         assert_eq!(facts.authenticated_initiator, Some(peer(4).to_bytes()));
         assert_eq!(facts.ingress.shared_link, None);
         assert_eq!(facts.protocol, b"mere/murm/v1".to_vec());
