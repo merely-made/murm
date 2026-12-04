@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-02):** in progress. A2 landed on main (`8e3b3db`); A1 and A3 are next and land together. Since D14 the moved modules land in their own crate, `murm-overlay`.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: notochord's `CarrierKind::P2panda` rename in Dramatis, and the consolidation and layers plan amendments. Part B is next.
 
 2026-12-01 · Mark
 
@@ -433,6 +433,7 @@ Verified against source during the audit.
 - 2026-12-02 (D21 assessment): upstream's five sync commits touch 26 files under `p2panda-net/src/sync` and `p2panda-sync` (+1,082, -1,777): `p2panda-sync/src/manager/` is deleted (1,065 lines), `p2panda-net/src/sync/sessions.rs` is new (243), `poller.rs` is deleted, the topic manager is rewritten (496 lines changed). The fork's changes on the same paths since the base are 8 files, +667, -84, of which 429 are tests. No sync message format changes; the protocol constructors do (`TopicHandshakeAcceptor<T>` loses its event parameter, event channels move from broadcast to tokio mpsc).
 - 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
 - 2026-12-02 (D21 assessment): `p2mere-sync` is named by Murm, gemot (`gemot`, `mien`) and isocosm, the last for one type (`TopicLogSyncEvent`). `p2mere-net` is named by isocosm, knot-editor and graphshell's mere-resident. Consumers require `0.12.1` (caret); Murm requires `>=0.12.2`. No family manifest names the umbrella `p2mere` crate.
+- 2026-12-04 (D28): a root `cargo check --workspace` misses nested workspaces; graphshell's every old-API caller sat in `host/`, which its root excludes. Gates for a family-wide move check every nested workspace that reaches the moved crates.
 
 ## Progress
 
@@ -453,6 +454,8 @@ Verified against source during the audit.
 2026-12-04: D33 ruled. D28's patch table: each consumer worktree's `.cargo/config.toml` (skip-worktree, or untracked in graphshell) points crates.io's `p2mere-*` and every family git source at the prepared worktrees and moves build output to `C:	\cargo-targets\<repo>-p2mere013`, so hooks pass on local commits before anything is published. Committed locally, not pushed, each passing `cargo check --workspace --all-targets` against the table: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72` (gemot's 3 failing tests, two Reticulum TCP and one I2P, fail the same way on unpatched main `934e6dd`). Eidetic's main is merged into `p2mere-0.13` (`d4aa87c`). Still to do: graphshell, knot-editor, isocosm, turnstone and inker; then the publish and the landing.
 
 2026-12-04: D34 ruled. All nine consumers are committed locally on `p2mere-0.13`, not pushed: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72`, graphshell `dfd65ceb` and `9f9b8b61`, inker `a4c9c8e`, knot-editor `aebd025`, isocosm `ad600aa0`, turnstone `dd2a59d2`. Each passes `cargo check --all-targets` against the patch table in its root workspace and in every nested workspace that reaches Murm, Eidetic or the fork (the root check alone missed graphshell's `host/`), plus the feature sets the changed code sits behind. Test failures seen on the branches fail the same way on unpatched main. Knot's relation intake test follows graphshell's `replay_as`, a fresh-resolve break on Knot main as well. Still to do: the publish and the landing.
+
+2026-12-04: landed. p2mere 0.13.0 published to crates.io and tagged `v0.13.0` (`a37cdce7`, which merges p2mere main's `2f106873`: its spaces half is taken, its umbrella half leaves with the umbrella; UPSTREAM.md records both). Pushed to main after merging each repo's newer main: Eidetic `4ef9ff6`, Murm `6e3069f`, mere `f5d9aeac6`, retinue `64744c140a4`, distillery `8282f38`, gemot `169ce72`, inker `a4c9c8e`, graphshell `8f23fd3c`, knot-editor `fec8d94`, isocosm `ad600aa0`, turnstone `eb847df5`. Two of those merges conflicted with tests main had rewritten (graphshell's carrier tests, Knot's sync host); main's version was taken and the port reapplied. With the patch tables gone, every landed root and nested workspace passes `cargo check --all-targets` on a fresh resolve, with two breaks that predate this plan and are not its to fix: ssh-key 0.7.0-rc.13 breaks the `mark-ik/ssh-agent-lib` fork (graphshell's `host/`, knot-editor and turnstone pass with ssh-key held at rc.12 in the untracked lock), and retinue's whole-workspace check unifies two `embassy-time-driver` tick rates (its gate package set passes).
 
 ## Risks, and what this leaves alone
 
