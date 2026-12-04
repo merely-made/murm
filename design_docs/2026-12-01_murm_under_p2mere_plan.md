@@ -295,6 +295,108 @@ Question: The plan kept `P2pandaTransport` in `mere-transport` until A4 while A3
 
 Links: area transport · governs A3 · A4 · summary P2pandaTransport is deleted in the same landing as the edge flip; consumers move after
 
+### murm_under_p2mere D18 — seed copies iroh's bind leaves on worker stacks
+
+Question: The overlay half of the seed residue test showed extra freed blocks holding the seed (280, 376 and 1,824 bytes) that the carrier alone never shows: 1 in 120 idle runs, then 0 in 1,100; under load, 2 of 8 processes. The source is iroh's own `Endpoint::bind`, which leaves 11 to 43 copies of the seed in the worker thread's dead stack; code that boxes a message afterwards (ractor, when a gossip handle drops) copies stale stack bytes into the heap. The old carrier bound iroh the same way, and the old test hid it inside its baseline. What do we do about the stack copies? **Ruled 2026-12-02: measure both fixes this round.** The lane tries driving bind on a short-lived thread and wiping a configurable depth of stack after bind, counts copies left on worker stacks, and keeps whichever reaches zero, as a setting. If neither does, the flip lands with the finding recorded and the fix becomes its own step. Landing first, and ruling it outside the tracker's claim, were the options not taken. New; governs the A3 landing. **Outcome 2026-12-02: neither reaches zero.** Over three runs of 20 binds each, the count of binds leaving no seed copy on any worker stack was 6, 1 and 1 with bind on its own thread, 0, 0 and 0 with the wipe, 1, 3 and 0 with both, and 0 with neither; a copy stays on a second worker, written by tasks iroh spawns during bind. A first measurement gave 14, 8 and 9: the instrument planted its control on a worker and zeroed 16 KiB of that worker's dead stack doing so (corrected in `b1fdcfa` on the branch, see Findings). Both settings exist on `IrohTransportBuilder` (`bind_on_own_thread`, `wipe_after_bind`) and default off; the fix is its own step.
+
+Links: area transport · governs A3 · summary measure thread-bind and stack-wipe against iroh's bind-time seed copies; keep the one that reaches zero
+
+### murm_under_p2mere D19 — blobs lost to the collector
+
+Question: iroh-blobs 0.103.1's collector deletes tagged blobs written while a pass runs. It lists stable tags before temp tags (`store/gc.rs:51`, `:58`), so a tag set and temp-tag drop between the two listings leaves the blob unmarked, and its memory store protects nothing written during a pass. A test with 4,000 filler tags, a 1 ms interval and 2,000 small puts loses a tagged blob in every run, on the memory store and the disk store alike. The flip did not cause it, but made the existing fetch test fail 8 runs in 40 where the old carrier failed 1. How do we close it? **Ruled 2026-12-02: bump to 0.105 and drop our guards.** iroh-blobs 0.105.0 lists temp tags first and fills the protected set in both stores; `mere-transport` requires `0.105` and `bao-tree 0.17`, the hold set is removed, and `blobs/gc_race.rs` is the regression test with no guard of ours. Two earlier rulings the same day are superseded: "our own collector" could not be built (iroh-blobs has no public delete), and "park tags; memory stores go to disk" rested on the claim that disk stores were safe, which the test disproved. Keeping 0.103.1 with parked temp tags, and ledgering it, were the options not taken. New; outside this plan's subject, recorded here because it lands with A3.
+
+Links: area transport · governs A3 · summary iroh-blobs 0.105 is the floor; the blob store adds no collection guard of its own
+
+### murm_under_p2mere D20 — four small upstream p2panda fixes
+
+Question: p2panda upstream has 25 commits since the fork's base (`6d2379a4`); none changes a wire or stored format or bumps iroh. Four are small: the gossip manager dies for good when a message arrives for a topic with no subscriber yet (`ba97a823`, 4 source lines, in code now in `murm-overlay`); SQLite rollback when the runtime shuts down mid-transaction (`acbf33a9`, 28 lines); key ordering on bytes (`5c49a742`, 1 line); `hpke-rs` 0.8.1 (`601525a2`). Which do we take? **Ruled 2026-12-02: all four.** The gossip fix is ported by hand with its test into `murm-overlay` on the flip branch; the other three merge into p2mere `main` and are noted in `UPSTREAM.md`. Gossip only, and none, were the options not taken. Applies D12's port-by-hand rule.
+
+Links: area transport · governs A1 · summary the four small upstream p2panda fixes are taken; the gossip one by hand into murm-overlay
+
+### murm_under_p2mere D21 — upstream's sync session rewrite
+
+Question: p2panda upstream rewrote its sync sessions (`6f94e9ad`, about 1,100 source lines) and fixed four bugs on top: leaked sessions (`065a51f5`), operations dropped when a channel fills (`c1a7282d`), one closed handle failing all others (`501b20b5`), resubscribe replaying old data (`289a77ed`). It removes `p2panda_sync::manager`, which `murm-overlay`'s sync code depends on, so the fork cannot merge upstream `p2panda-sync` again unless `murm-overlay` takes the rewrite too. It overlaps the fork's shutdown-drain, rejoin-restore and per-instance sync id patches. B4 deletes this code. What do we do with it? **Ruled 2026-12-02: take it in this landing.** The rewrite is ported into `murm-overlay` on the flip branch, upstream `p2panda-sync` merges into the fork, the three fork guarantees are re-proven on the new sessions, and the flip's verification is redone on top. Leaving it for B4 to delete, and taking it as its own step after the flip, were the options not taken. Refines A1 and the A3 landing; B4 still deletes the sync manager.
+
+Links: area transport · governs A1 · A3 · B4 · summary upstream's sync session rewrite and its four fixes land with the flip; the fork's sync guarantees are re-proven on it
+
+### murm_under_p2mere D22 — unreleased iroh fixes
+
+Question: Every iroh-family crate resolves to its newest release (iroh 1.5.0, iroh-blobs 0.105.0, iroh-gossip 0.103.0, irpc 1.0.0). Three fixes are merged upstream and unreleased: iroh #4729 (socket maps keyed with a random hasher), iroh #4645 (connections keep failing after the kernel refuses one segmented send), irpc #180 (a length prefix alone commits 16 MiB per stream; Murm exposes no remote irpc channel). Taking them needs a `[patch.crates-io]` in Murm and in each of the five consumer repos. How do we take them? **Ruled 2026-12-02: wait for the releases.** No manifest changes; fresh resolves pick them up. They go in the upstream ledger with the release to re-check. Patching iroh, or iroh and irpc, to git main were the options not taken. iroh-blobs' unreleased collector rewrite (#349) is not taken either. New.
+
+Links: area transport · summary unreleased iroh and irpc fixes arrive by release, not by patch
+
+### murm_under_p2mere D23 — segmentation offload on Windows
+
+Question: iroh #4708 is open with no fix in any version: on Windows with segmentation offload on (iroh's default), replies on an accepted connection are silently lost when the two endpoints also hold a connection the other way. The reporter's loopback repro on iroh 1.5.0 lost 246 of 300 rounds with offload on and 0 of 300 with it off; Linux lost none. Murm's overlay connects both ways by design and never set the flag. What should `IrohTransport` do? **Ruled 2026-12-02: a setting, off on Windows.** `IrohTransportBuilder` gains a segmentation offload setting, default off on Windows and on elsewhere, with a both-ways loopback test through `IrohTransport` that records the loss with it on and off. Numbers that disagree with the reporter's come back as a question. iroh's default everywhere, measuring first, and ledger only were the options not taken. New; lands on the flip branch. **Outcome 2026-12-02: not reproduced here; the default stands.** On this Windows 11 laptop (build 26320) `tests/both_ways.rs` lost 0 of 300 replies in every mode, release build, through `IrohTransport` and through the issue's own bare-iroh setup; the reporter's 246 of 300 was on build 26200. Whether Windows did segmented sends in those runs could not be told: noq's I/O count is always 0. Put back as a question, **ruled again 2026-12-02: off on Windows, as ruled.** iroh's default everywhere, and dropping the setting, were the options not taken.
+
+Links: area transport · governs A3 · summary segmentation offload is a carrier setting, off by default on Windows
+
+### murm_under_p2mere D24 — the fork's net crate in the 0.8.2 intake
+
+Question: D21's rewrite moves session handling out of `p2panda-sync` into upstream's net crate and deletes `p2panda_sync::manager`. The fork's own `p2panda-net` cannot compile against the new `p2panda-sync` unless it takes the rewrite too. D12 says the fork drops its net crate; isocosm, knot-editor and graphshell's mere-resident still name `p2mere-net`. What happens to the fork's net crate in this intake? **Ruled 2026-12-02: drop it now.** The fork merges upstream through `5c49a742` and removes `p2panda-net` and the umbrella crate that needs it (no family repo names the umbrella). The rewrite is ported once, into `murm-overlay`. The three repos keep resolving `p2mere-net` 0.12.2 from crates.io until their callers move. Keeping it and porting twice was the option not taken. Applies D12; refines A1's order (the fork drops net before those three callers move).
+
+Links: area transport · governs A1 · A4 · summary the fork drops its net crate and umbrella in the 0.8.2 intake; the rewrite is ported only into murm-overlay
+
+### murm_under_p2mere D25 — the fork release number
+
+Question: All p2mere crates share one version (0.12.2); the last upstream intake was 0.12.0. Nine repos name `p2mere-core` at 0.12.x (distillery, eidetic, gemot, graphshell, isocosm, knot-editor, mere, retinue, turnstone). Which number carries this intake? **Ruled 2026-12-02: 0.13.0.** `p2mere-sync` loses a public module, so the minor moves. Published `p2mere-net` 0.12.2 keeps building against sync 0.12.2. Each of the nine repos has two copies of `p2mere-core` in a build that also takes Murm until its requirement moves to 0.13. Publishing to crates.io waits for a separate go-ahead. 0.12.3 was the option not taken. New.
+
+Links: area transport · governs A4 · summary the fork's 0.8.2 intake is p2mere 0.13.0; nine repos move their p2mere requirement when they next take Murm
+
+### murm_under_p2mere D26 — fork sync patches against upstream's rewrite
+
+Question: Upstream's rewrite deletes `poller.rs`, where the fork's shutdown drain lives, rewrites the topic manager, where rejoin restore lives, and adds its own graceful close (`289a77ed`). The fork has a test for each guarantee: store released on shutdown, idle shutdown returns promptly, live sessions drained with their final event, a late manager syncs over an active overlay. Where upstream's code and a fork patch cover the same ground, which wins? **Ruled 2026-12-02: upstream's, if the fork's test passes.** The rewrite is ported, the fork's guarantee tests run on it unpatched, and a fork patch is re-ported only where its test fails. Each dropped patch is named with the test that replaced the need for it. Re-porting every patch, and stopping at each overlap, were the options not taken. Refines D21.
+
+Links: area transport · governs A1 · summary on the sync rewrite a fork patch is re-ported only where its guarantee test fails unpatched
+
+### murm_under_p2mere D27 — stickleback holds the fork at 0.12
+
+Question: eidetic's `stickleback` requires p2mere `"0.12.1"`, which excludes 0.13.0, so Murm's graph carries two copies of core, store and encryption and `murm-sync` fails on mismatched types. Against 0.13.0, with only its four bounds changed, `stickleback` passes 104 unit and 5 integration tests (eidetic `3c38baf`, all features). How does it move? **Ruled 2026-12-02: an eidetic worktree, landing together.** One commit sets the four bounds to `>=0.13.0`; Murm's branch builds against it through a local, uncommitted patch; eidetic main moves in the same step as the p2mere publish and the Murm landing, after the publish go-ahead. Loosening eidetic main first, and renumbering the fork 0.12.3 (reversing D25), were the options not taken. New; refines D25.
+
+Links: area transport · governs A3 · A4 · summary stickleback's fork bounds move to 0.13 in an eidetic worktree that lands with the p2mere publish and Murm
+
+### murm_under_p2mere D28 — when the eight fork consumers move
+
+Question: D25 said a repo would carry two copies of `p2mere-core` until a one-line edit per crate. That understated it: once eidetic main moves to 0.13.0, a repo that passes fork types through `stickleback` can stop compiling on a fresh resolve until its own bounds move. Files using both: gemot 33, graphshell 11, distillery 10, knot-editor 8, mere 2; isocosm, turnstone and retinue 0. D17 let turnstone, gemot, graphshell, isocosm and knot-editor break at the flip and move after; distillery, mere and retinue were not in it. How do the eight move? **Ruled 2026-12-02: prepare all eight first.** Each repo gets a worktree with its bounds and callers moved and compiling before anything is published; then eidetic, p2mere, Murm and the eight land in one window. Break then fix forward, and preparing only the three new ones, were the options not taken. Supersedes D17's "consumer repos move straight after"; D17's deletion of `P2pandaTransport` at the flip stands.
+
+Links: area transport · replaces part of murm_under_p2mere D17 · governs A3 · A4 · summary all eight fork consumers are moved and compiling in worktrees before the publish; everything lands in one window
+
+### murm_under_p2mere D29 — StreamSync when accept is slow
+
+Question: `StreamSync` fed `accept` through a 4,096-slot broadcast channel. Past that the oldest operations were dropped, the session still ended `Ok`, and `StreamSyncOutcome::lagged` counted the loss. Upstream's rewritten protocol takes a bounded mpsc sender and waits for room, so a slow `accept` slows the session and its peer, nothing is dropped and `lagged` could only be 0. `accept` already ran inside the session deadline (60 s by default); a session that used to finish with losses can now end in `Deadline`. `lagged` is read in Turnstone (`reticulum_graph.rs:168`, `:398`) and asserted 0 in one gemot test. From reading, not measured. What should `StreamSync` do? **Ruled 2026-12-02: wait, remove `lagged`.** The field goes, with a Murm test that a slow `accept` past 4,096 operations loses none; Turnstone's two branches and gemot's assertion go in their D28 worktrees. Keeping the field at 0, and forwarding into the old broadcast to keep dropping, were the options not taken. Refines D21.
+
+Links: area transport · governs A3 · B4 · summary StreamSync applies backpressure and StreamSyncOutcome loses its lagged field
+
+### murm_under_p2mere D30 — the D29 test in debug builds
+
+Question: D29's test sends 5,096 operations past a stalled `accept`. In a plain debug build it ends in `StreamSync`'s 60 s deadline: decoding checks an Ed25519 signature several times per operation, about 25 ms each. With only `curve25519-dalek` optimised in dev builds it passes 3/3 in about 3.5 s, and with the old lossy channel put back it fails 3/3. How is it committed? **Ruled 2026-12-02: optimise dalek in dev.** The full-size test goes in, with `[profile.dev.package.curve25519-dalek] opt-level = 3` in Murm's root manifest beside the emissary-core entry. A smaller backlog under `cfg(test)`, and an ignored full-size test, were the options not taken. Applies D29.
+
+Links: area transport · governs A3 · B4 · summary Murm's dev profile optimises curve25519-dalek so the D29 backlog test runs at full size
+
+### murm_under_p2mere D31 — an overlay withdraws only its own protocols
+
+Question: `dropping_the_overlay_leaves_the_carrier_up` failed 12/30 on the sync rewrite port and 10/30 on the build before it: it dials straight after the drop, and the mount goes 4 to 26 ms later with its last clone. Withdrawal was by protocol name, so a `handle()` or `sync_parts()` clone that outlives its overlay removed the gossip of the next overlay on the same carrier (3/3). Six of the eight consumer repos call `sync_parts()`; whether any remounts this way was not checked. What changes? **Ruled 2026-12-02: withdraw only its own.** `Carrier::accept` returns a `RegistrationId` and `Carrier::stop_accepting` takes it; `IrohTransport::accept_protocol_exact` returns the id and `stop_registration` withdraws only that one. The held-clone case becomes a test, and the intermittent test waits up to 10 s for the refusal. Unmounting as soon as `IrohOverlay` drops, and fixing only the test, were the options not taken. New.
+
+Links: area transport · governs A2 · A3 · summary a mount's late drop leaves a newer overlay's protocols on the same carrier alone
+
+### murm_under_p2mere D32 — log sync tests and parallel sessions
+
+Question: `e2e_log_sync` hung (1/150 runs on the rewrite and on the build before it, 17/150 with D30's faster signing) waiting for Alice's live message on Bob's session 0. Gossip starts further sessions between the same two peers, the live message arrives on whichever delivers first, and the others drop the duplicate. `e2e_three_party_sync` failed the same way when another session's event came first. How is it fixed? **Ruled 2026-12-03: match by peer, in any session.** Both tests wait, up to 10 s, until each expected event (by operation hash where there is one) has arrived from one of its expected peers, in any session and order; 150/150 each on the D30 build. One live session per pair of peers, and a test-only switch stopping gossip-started sessions, were the options not taken. New.
+
+Links: area transport · governs A3 · summary overlay tests expect events from a peer in any session, since peers can hold several sessions at once
+
+### murm_under_p2mere D33 — Inker and the flip
+
+Question: Inker is not one of D28's eight, but one test (`crates/fleece/tests/eidetic_peer_transfer.rs`) binds two `P2pandaTransport` peers and checks `TransportKind::P2panda`, so it stops compiling when Murm's main flips. Its library code does not use the type. Dramatis, woodshed and cleromancy use only Eidetic crates the fork does not reach. **Ruled 2026-12-04: add Inker as a ninth.** It gets a `p2mere-0.13` worktree, the test moves to `IrohTransport`, and it lands in the same window. Leaving the test to break and fixing it after the landing was the option not taken. Refines D28.
+
+Links: area transport · refines murm_under_p2mere D28 · governs A4 · summary Inker's one test moves with the eight and lands in the same window
+
+### murm_under_p2mere D34 — Turnstone's peer probes and murm-sync
+
+Question: Turnstone's `g5_peer` and `h6_transfer_peer` bins took the overlay's mDNS through `P2pandaTransport`; on `IrohTransport` it comes from `murm-sync`, which their required features (`native`; `native`, `web`) do not pull in. `h7_sync_peer` already gets it through its own feature (`personal-sync`). **Ruled 2026-12-04: a probe feature.** `peer-probes = ["native", "dep:murm-sync"]` is the bins' required feature (H6 adds `web`), so `native` builds stay as they were. Adding `murm-sync` to `native`, dropping mDNS from the probes, and an mDNS lookup on the carrier were the options not taken. New.
+
+Links: area transport · governs A4 · summary Turnstone's G5 and H6 probes reach murm-sync through their own feature
+
 ## Findings
 
 Verified against source during the audit.
@@ -315,6 +417,22 @@ Verified against source during the audit.
 - 2026-12-02 (A1 assessment): at 0.12.2 the moving set is about 12,260 lines with tests: address book 1,623, discovery 1,574, gossip 2,753, mDNS 723, sync manager 3,668, shared helpers 1,568 (`addrs`, `codec`, `utils`, `watchers`), and two endpoint pieces 355 (`user_data.rs`, `discovery.rs`). 0.12.2 differs from 0.12.1 only in the endpoint module and `test_utils.rs`.
 - 2026-12-02 (A1 assessment): the moved code asks little of the endpoint: `node_id`, `network_id`, the raw `iroh::Endpoint` (one use), `accept` (three sites: discovery, gossip, sync), `connect` and `connect_with_config` (one each), the salt function (gossip), and connection outcomes, which the endpoint actors report to the address book today.
 - 2026-12-02 (A1 assessment): the fork's umbrella crate depends on net with default features (`p2panda/Cargo.toml`), so it loses that module when the fork drops net. Distillery's one hit for the name is a string in a JSON receipt, not a use.
+- 2026-12-02 (A3): the old endpoint actor dialled a peer by id from the address book and then from addresses observed on authenticated inbound connections (`p2mere-net` 0.12.2 `iroh_endpoint/actors/endpoint.rs:267`). The overlay host keeps that order for Mere ALPN dials.
+- 2026-12-02 (A3): `murm-overlay`'s seam is one trait, `Carrier`: hand over the endpoint, report the network id, mount a protocol, withdraw it, dial an address, stream connection outcomes. Withdrawing is needed because the carrier, not the overlay, now owns the protocol table.
+- 2026-12-02 (A3): notochord's `CarrierKind::P2panda` is in Dramatis; `TransportKind::Iroh` maps to it until that repo renames it (D10).
+- 2026-12-02 (A3): iroh-blobs 0.103.1 `store/gc.rs` lists stable tags (`:51`) before temp tags (`:58`); its memory store never inserts into `protected`, and its disk store inserts on blob entry writes (`fs/meta.rs:382`, `:443`), not on tag set. 0.105.0 lists temp tags first (`gc.rs:72`, `:79`) and its memory store fills `protected` (`mem.rs:186`, `:486`). `Blobs::delete` is `pub(crate)` and `store::gc` is private in both.
+- 2026-12-02 (A3): on 0.105.0 with no guard of ours, `blobs/gc_race.rs` passed 40 of 40 runs (memory and disk, named and unnamed puts), the 1 MiB named fetch 200 of 200 alone, and the transport lib suite 30 of 30. On 0.103.1 every `gc_race` run lost a tagged blob.
+- 2026-12-02 (A3): iroh-blobs #291 is open and unfixed in 0.105.0 and on upstream main: one failed collection run ends collection until restart (`store/gc.rs:277`, a `break` after the error log). Murm adds no watchdog.
+- 2026-12-02 (A3): iroh's `Endpoint::bind` leaves 43 to 44 copies of the seed on the binding worker's dead stack and one on another worker, measured by `tests/bind_stack.rs` (Windows). See D18's outcome.
+- 2026-12-02 (A3): `tests/bind_stack.rs` first planted its control value on a worker stack. Later polls overwrote it under load (one failed run in a workspace test), and the planting zeroed 16 KiB of that worker's dead stack, removing copies the test counts. The control now goes on a blocking thread; D18's outcome carries the numbers from after that change.
+- 2026-12-02: p2panda upstream main is `5c49a742` (0.8.2), 25 commits past the fork's base `6d2379a4`; iroh main is 18 commits past `v1.5.0`.
+- 2026-12-02 (D26 outcome, the porting lane's runs; "unpatched" is upstream's rewrite without the fork patch): `157b3998` and `3800c259` re-ported (`shutdown_releases_topic_manager_store_immediately` 0/3 unpatched, `shutdown_waits_until_topic_managers_release_the_store` 2/3); `436da84f` covered by the same join; `85f88345` re-ported (`late_manager_syncs_over_an_active_gossip_overlay` 0/3). Dropped: `3bb36461` (`idle_shutdown_returns_promptly` 3/3) and `987f7e2a` (`shutdown_drains_live_sessions_and_forwards_their_final_event` 3/3, replaced by `drain_children_and_wait`); each test was shown able to fail. Kept: `c880761e` (`Builder::protocol_id`; no test in `murm-overlay` or `murm-sync` detects its loss) and `b6899c09` (the `sink` feature, untested).
+- 2026-12-02: upstream's sync manager sends `Close` to itself and awaits the reply inside its own supervision handler when a topic manager fails. The actor handles one message at a time, so it hangs. Found by reading, no test covers it; `murm-overlay` drops the topic state directly instead.
+- 2026-12-02: the rewritten sync speaks to the old one. `interop.py` with a probe from `da2b93c` against the pre-Murm probe: every pairing converged with 6 operations, and the two different-network pairs stayed apart (the lane's run). Rerun 2026-12-03 from `e061600` against the same pre-Murm probe: the same result. The script's known-peer comparison with the old pair is noise: which side reports `connected` swaps between runs of the old pair against itself, while `reachable` (listener false, dialer true) is the same in every run of all three.
+- 2026-12-02 (D20): upstream's `receive_message_without_subscribers` test fails in `murm-overlay` without `ba97a823`'s fix and passes with it.
+- 2026-12-02 (D21 assessment): upstream's five sync commits touch 26 files under `p2panda-net/src/sync` and `p2panda-sync` (+1,082, -1,777): `p2panda-sync/src/manager/` is deleted (1,065 lines), `p2panda-net/src/sync/sessions.rs` is new (243), `poller.rs` is deleted, the topic manager is rewritten (496 lines changed). The fork's changes on the same paths since the base are 8 files, +667, -84, of which 429 are tests. No sync message format changes; the protocol constructors do (`TopicHandshakeAcceptor<T>` loses its event parameter, event channels move from broadcast to tokio mpsc).
+- 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
+- 2026-12-02 (D21 assessment): `p2mere-sync` is named by Murm, gemot (`gemot`, `mien`) and isocosm, the last for one type (`TopicLogSyncEvent`). `p2mere-net` is named by isocosm, knot-editor and graphshell's mere-resident. Consumers require `0.12.1` (caret); Murm requires `>=0.12.2`. No family manifest names the umbrella `p2mere` crate.
 
 ## Progress
 
@@ -323,6 +441,18 @@ Verified against source during the audit.
 2026-12-02: A2 landed (`8e3b3db`, merging `05f632d`, `d925675`, `8a0e20f`). `IrohTransport` in `crates/transport/src/iroh_transport/`, shared pieces in `iroh_carrier/`. All four A2 done-conditions pass: stream and blob interop with `P2pandaTransport` both ways, the carrier subset of the transport tests ported, a bare carrier dials a ticketed peer, seed residue adds nothing beyond its baseline. Left as overlay-only for A3: the mDNS, gossip, topic and killed-peer tests. Not yet run on the new carrier: the authorized and scoped blob fetch tests.
 
 2026-12-02: A1 assessed; D13 to D17 ruled. A1, A3 and A4 start in worktree murm-overlay-flip (branch overlay-flip).
+
+2026-12-02: on the branch, not yet on main: `murm-overlay` (`c42d41a`), the flip and the deletion of `P2pandaTransport` (`19efb5f`), dial-back and the fallible signer (`4d35bcc`), the bind-stack settings (`165dfd1`), iroh-blobs 0.105 (`8d8830e`). D18's outcome recorded; D19 re-ruled; D20 to D23 ruled. Still to do before it lands: D20's gossip port, D21's sync rewrite, D23's setting and test, then the full verification again.
+
+2026-12-02: on the branch: D20's gossip port (`daa55a4`), D23's setting and test (`f2cdf42`). D24 to D26 ruled. Still to do before it lands: the fork's 0.8.2 intake as p2mere 0.13.0 (D20's three small fixes, D21, D24, D25), the rewrite ported into `murm-overlay` (D21, D26), then the full verification again.
+
+2026-12-02: the fork intake is on p2mere branch `intake-0.8.2` (not pushed, not published); the rewrite port into `murm-overlay` is under way, uncommitted. D27 and D28 ruled. The landing now waits for: the port and `murm-sync`, eidetic branch `p2mere-0.13`, and worktrees of distillery, gemot, graphshell, isocosm, knot-editor, mere, retinue and turnstone compiling against all three.
+
+2026-12-02: the port is on the branch (`f6628cb`, `ed0a5c5`, `da2b93c`), verified by the full workspace suites. D30, D31 and D32 ruled and on the branch (`e9d1ba0`, `1811ca0`, `ba9aef6`), with the READMEs updated. The fork's `intake-0.8.2`, eidetic's `p2mere-0.13` and `overlay-flip` are pushed as branches; nothing is published. Still to do before it lands: the eight consumer worktrees (D28), a merge of eidetic's moved main into `p2mere-0.13`, and the publish go-ahead.
+
+2026-12-04: D33 ruled. D28's patch table: each consumer worktree's `.cargo/config.toml` (skip-worktree, or untracked in graphshell) points crates.io's `p2mere-*` and every family git source at the prepared worktrees and moves build output to `C:	\cargo-targets\<repo>-p2mere013`, so hooks pass on local commits before anything is published. Committed locally, not pushed, each passing `cargo check --workspace --all-targets` against the table: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72` (gemot's 3 failing tests, two Reticulum TCP and one I2P, fail the same way on unpatched main `934e6dd`). Eidetic's main is merged into `p2mere-0.13` (`d4aa87c`). Still to do: graphshell, knot-editor, isocosm, turnstone and inker; then the publish and the landing.
+
+2026-12-04: D34 ruled. All nine consumers are committed locally on `p2mere-0.13`, not pushed: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72`, graphshell `dfd65ceb` and `9f9b8b61`, inker `a4c9c8e`, knot-editor `aebd025`, isocosm `ad600aa0`, turnstone `dd2a59d2`. Each passes `cargo check --all-targets` against the patch table in its root workspace and in every nested workspace that reaches Murm, Eidetic or the fork (the root check alone missed graphshell's `host/`), plus the feature sets the changed code sits behind. Test failures seen on the branches fail the same way on unpatched main. Knot's relation intake test follows graphshell's `replay_as`, a fresh-resolve break on Knot main as well. Still to do: the publish and the landing.
 
 ## Risks, and what this leaves alone
 
