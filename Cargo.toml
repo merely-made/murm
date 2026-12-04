@@ -41,6 +41,11 @@ mere-proofs = { git = "https://github.com/merely-made/eidetic.git", branch = "ma
 [profile.dev.package.emissary-core]
 debug-assertions = false
 
+# Each synced operation's signature is checked several times. Unoptimised, a few
+# thousand operations outlast StreamSync's 60 s deadline (murm_under_p2mere D30).
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
 [workspace.lints.clippy]
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"

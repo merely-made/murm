@@ -115,6 +115,41 @@ async fn peers_with_different_halves_converge() {
     assert_eq!(right.store.operation_count().await.unwrap(), 5);
 }
 
+/// `accept` stalls on its first operation while the remote sends more than the
+/// 4096-event backlog holds; the session waits for it instead of dropping.
+#[tokio::test]
+async fn a_slow_accept_past_the_backlog_loses_nothing() {
+    const SENT: u32 = 4096 + 1000;
+    let topic = Topic::random();
+    let ada = SigningKey::generate();
+    let full = peer(&topic, &[&ada]);
+    let empty = peer(&topic, &[&ada]);
+    author(&full.store, &topic, &ada, SENT).await;
+
+    let mut seen = 0u32;
+    let accept = |operation: Operation<()>| {
+        assert_eq!(operation.header.seq_num, seen, "operations arrive in order");
+        seen += 1;
+        async move {
+            if operation.header.seq_num == 0 {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            operation.header.seq_num % 2 == 0
+        }
+    };
+    let (a, b) = duplex(64 * 1024);
+    let limits = StreamSyncLimits::default();
+    let slow =
+        StreamSync::<_, u64, (), _>::new(topic.clone(), empty.store.clone(), limits, accept);
+    let (sender, receiver) =
+        tokio::join!(session(&topic, &full, limits).run(a), slow.run(b));
+    sender.unwrap();
+    let receiver = receiver.unwrap();
+    assert_eq!(receiver.received, u64::from(SENT));
+    assert_eq!(receiver.accepted + receiver.declined, receiver.received);
+    assert_eq!(receiver.accepted, u64::from(SENT / 2));
+}
+
 /// One wire frame as a remote would write it: length prefix, then CBOR.
 fn frame(message: &TopicLogSyncMessage<u64>) -> Vec<u8> {
     let body = encode_cbor(message).unwrap();
