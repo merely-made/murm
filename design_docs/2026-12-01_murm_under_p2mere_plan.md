@@ -397,6 +397,12 @@ Question: Turnstone's `g5_peer` and `h6_transfer_peer` bins took the overlay's m
 
 Links: area transport · governs A4 · summary Turnstone's G5 and H6 probes reach murm-sync through their own feature
 
+### murm_under_p2mere D35 — Moot's OCapN co-op adapter
+
+Question: mere-moot's `ocapn-coop` feature (graphshell `host/ports/moot/src/ocapn_coop.rs`, 526 lines, with an isolated harness at `host/testing/moot-ocapn-coop` whose tests had not compiled since 2026-11-12) let remote peers view and change one collection through the host's live OCapN object, with the host signing accepted changes as their author and the submitter kept only in a local receipt. Under p2mere each member with a Write grant signs their own operation and log sync carries it, so the adapter was a second write and live-update path that drops submitter provenance from the durable history. Nothing turned the feature on. **Ruled 2026-12-04: delete the adapter.** The adapter, its feature, its three optional dependencies, the harness and their doc references go; git keeps them. `murm-ocapn` stays, for invoking live objects that are not replicated logs (devices, instruments, tasks). Moving the harness tests into mere-moot behind the feature, and keeping the adapter with the submitter as durable author, were the options not taken. New.
+
+Links: area transport · summary Moot collections change only through members' own signed operations; OCapN is for live objects
+
 ## Findings
 
 Verified against source during the audit.
@@ -456,6 +462,8 @@ Verified against source during the audit.
 2026-12-04: D34 ruled. All nine consumers are committed locally on `p2mere-0.13`, not pushed: mere `f5d9aeac6`, retinue `67a0ed83366`, distillery `4c4b324`, gemot `169ce72`, graphshell `dfd65ceb` and `9f9b8b61`, inker `a4c9c8e`, knot-editor `aebd025`, isocosm `ad600aa0`, turnstone `dd2a59d2`. Each passes `cargo check --all-targets` against the patch table in its root workspace and in every nested workspace that reaches Murm, Eidetic or the fork (the root check alone missed graphshell's `host/`), plus the feature sets the changed code sits behind. Test failures seen on the branches fail the same way on unpatched main. Knot's relation intake test follows graphshell's `replay_as`, a fresh-resolve break on Knot main as well. Still to do: the publish and the landing.
 
 2026-12-04: landed. p2mere 0.13.0 published to crates.io and tagged `v0.13.0` (`a37cdce7`, which merges p2mere main's `2f106873`: its spaces half is taken, its umbrella half leaves with the umbrella; UPSTREAM.md records both). Pushed to main after merging each repo's newer main: Eidetic `4ef9ff6`, Murm `6e3069f`, mere `f5d9aeac6`, retinue `64744c140a4`, distillery `8282f38`, gemot `169ce72`, inker `a4c9c8e`, graphshell `8f23fd3c`, knot-editor `fec8d94`, isocosm `ad600aa0`, turnstone `eb847df5`. Two of those merges conflicted with tests main had rewritten (graphshell's carrier tests, Knot's sync host); main's version was taken and the port reapplied. With the patch tables gone, every landed root and nested workspace passes `cargo check --all-targets` on a fresh resolve, with two breaks that predate this plan and are not its to fix: ssh-key 0.7.0-rc.13 breaks the `mark-ik/ssh-agent-lib` fork (graphshell's `host/`, knot-editor and turnstone pass with ssh-key held at rc.12 in the untracked lock), and retinue's whole-workspace check unifies two `embassy-time-driver` tick rates (its gate package set passes).
+
+2026-12-04: CarrierKind renamed through: notochord's `CarrierKind::P2panda` is `Iroh` in Dramatis `f44e126`, Murm `b91f6cd`, graphshell `232d64a7` and Turnstone `c3e5e9e6`, with no alias. D35 ruled and carried out in graphshell `536c47ce`. The upstream ledger in mere gained items 17 to 24 from this plan's findings (`831d75361`, `71d308b82`). A fresh resolve now meets wgpu 31.0.0: wgpu-cue's `>=30.0.2` bound takes it while Cambium stays on 30, so graphshell's `host/` fails house convergence unless wgpu is held at 30.0.2 in the untracked lock. That is outside this plan.
 
 ## Risks, and what this leaves alone
 
