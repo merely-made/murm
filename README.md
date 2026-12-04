@@ -9,6 +9,7 @@ APIs and licences are unchanged.
 | Package | Source | What it is |
 | --- | --- | --- |
 | `mere-transport` | [crates/transport](crates/transport) | Peer carriers and endpoint admission: iroh QUIC by default, with opt-in WebRTC, I2P and Reticulum. |
+| `murm-overlay` | [crates/overlay](crates/overlay) | p2panda's address book, discovery, gossip, mDNS and log sync, mounted on an endpoint the host binds. MIT OR Apache-2.0. |
 | `murm-sync` | [crates/sync](crates/sync) | Shared peer sync sessions over injected endpoints and domain-validated operation stores. |
 | `murm-webrtc` | [crates/webrtc-carrier](crates/webrtc-carrier) | Wasm-clean WebRTC carrier core with optional browser and native adapters. |
 | `murm-i2p` | [crates/murm-i2p](crates/murm-i2p) | An embedded emissary I2P router for Murm hosts, handing out its SAMv3 bridge. |
@@ -23,7 +24,8 @@ APIs and licences are unchanged.
 ## Where it sits
 
 Murm takes the replication layer from crates.io (`p2mere-*`) and Stickleback
-from Eidetic. Its Reticulum and I2P carriers take `retinue` and `truchman`
+from Eidetic, and owns the iroh endpoint: p2panda's overlay runs on it from
+`murm-overlay`. Its Reticulum and I2P carriers take `retinue` and `truchman`
 from [merely-made/retinue](https://github.com/merely-made/retinue). Retinue's
 [repository layers plan](https://github.com/merely-made/retinue/blob/main/design_docs/2026-11-25_repository_layers_plan.md)
 records the split and what is still open.

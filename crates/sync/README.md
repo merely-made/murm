@@ -21,10 +21,11 @@ consolidation plan, T7.
 
 ## Catch-up over any stream
 
-`StreamSync` runs p2panda-sync's `TopicLogSync` (catch-up only) over any
-`AsyncRead + AsyncWrite`, for carriers that are not p2panda-net: it frames with
-its own bounds (frame ceiling, read budget, one deadline) and hands each
-received operation to the caller's `accept`, usually `processor_accept` over a
+`StreamSync` runs p2mere-sync's `TopicLogSync` (catch-up only) over any
+`AsyncRead + AsyncWrite`, for carriers other than the iroh overlay: it frames
+with its own bounds (frame ceiling, read budget, one deadline) and hands each
+received operation to the caller's `accept` in order, waiting while `accept` is
+busy rather than dropping operations, usually `processor_accept` over a
 stickleback `OperationProcessor`. The caller secures and admits the stream
 first; `murm_sync::sync_lane::SyncLane` (feature `sync-lane`)
 does that through the shared setup gate for native iroh security, Noise over a
