@@ -55,6 +55,7 @@ pub struct IrohTransportBuilder<'a> {
     blobs: BlobServing<'a>,
     relay_urls: Vec<iroh::RelayUrl>,
     pub(super) bind: BindIps,
+    pub(super) bind_port: Option<u16>,
     pub(super) network_id: NetworkId,
     keep_alive: Duration,
     max_idle_timeout: Duration,
@@ -73,6 +74,7 @@ impl<'a> IrohTransportBuilder<'a> {
             blobs: BlobServing::None,
             relay_urls: Vec::new(),
             bind: BindIps::WILDCARD,
+            bind_port: None,
             network_id: DEFAULT_NETWORK_ID,
             keep_alive: DEFAULT_KEEP_ALIVE,
             max_idle_timeout: DEFAULT_MAX_IDLE_TIMEOUT,
@@ -131,6 +133,7 @@ impl<'a> IrohTransportBuilder<'a> {
             blobs,
             relay_urls: self.relay_urls,
             bind: self.bind,
+            bind_port: self.bind_port,
             network_id: self.network_id,
             keep_alive: self.keep_alive,
             max_idle_timeout: self.max_idle_timeout,
@@ -152,6 +155,15 @@ impl<'a> IrohTransportBuilder<'a> {
     /// The addresses the endpoint binds; [`BindIps::WILDCARD`] unless set.
     pub fn bind_ips(mut self, bind: BindIps) -> Self {
         self.bind = bind;
+        self
+    }
+
+    /// A fixed UDP port for both the IPv4 and the IPv6 socket, so the
+    /// listen address survives a restart. `None` (the default) and `Some(0)`
+    /// let the system choose. A port already in use fails the bind with a
+    /// [`TransportError::Backend`] naming it; there is no fallback.
+    pub fn bind_port(mut self, port: Option<u16>) -> Self {
+        self.bind_port = port;
         self
     }
 
@@ -233,8 +245,13 @@ impl<'a> IrohTransportBuilder<'a> {
     }
 }
 
-fn bind_error(e: iroh::endpoint::BindError) -> TransportError {
-    TransportError::Backend(format!("endpoint: {e}"))
+fn bind_error(e: iroh::endpoint::BindError, port: Option<u16>) -> TransportError {
+    match port.filter(|p| *p != 0) {
+        Some(port) => TransportError::Backend(format!(
+            "bind port {port} unavailable (already in use?): endpoint: {e}"
+        )),
+        None => TransportError::Backend(format!("endpoint: {e}")),
+    }
 }
 
 /// Zero about `bytes` of stack below the caller, a page at a time.
@@ -291,6 +308,7 @@ struct KeyedBind {
     open: OpenConnections,
     transport_config: QuicTransportConfig,
     bind: BindIps,
+    port: Option<u16>,
     steps: Vec<EndpointStep>,
 }
 
@@ -311,6 +329,7 @@ impl KeyedBind {
             open,
             transport_config,
             bind,
+            port,
             steps,
         } = self;
         let peer_id = PeerID::from_bytes(
@@ -333,9 +352,9 @@ impl KeyedBind {
             .transport_config(transport_config)
             .hooks(open)
             .portmapper_config(portmapper(bind))
-            .bind_addr(SocketAddrV4::new(bind.v4, 0))
+            .bind_addr(SocketAddrV4::new(bind.v4, port.unwrap_or(0)))
             .map_err(invalid)?
-            .bind_addr(SocketAddrV6::new(bind.v6, 0, 0, 0))
+            .bind_addr(SocketAddrV6::new(bind.v6, port.unwrap_or(0), 0, 0))
             .map_err(invalid)?;
         for step in steps {
             endpoint = step(endpoint);
@@ -348,13 +367,17 @@ impl KeyedBind {
     /// The key handling and the endpoint bind, polled on a fresh thread
     /// through the current runtime's handle; the thread exits with its stack.
     async fn on_own_thread(self) -> Result<(PeerID, iroh::Endpoint), TransportError> {
+        let port = self.port;
         let handle = tokio::runtime::Handle::current();
         let (tx, rx) = tokio::sync::oneshot::channel();
         std::thread::Builder::new()
             .name("iroh-bind".into())
             .spawn(move || {
                 let bound = self.start().and_then(|(peer_id, binding)| {
-                    Ok((peer_id, handle.block_on(binding).map_err(bind_error)?))
+                    Ok((
+                        peer_id,
+                        handle.block_on(binding).map_err(|e| bind_error(e, port))?,
+                    ))
                 });
                 let _ = tx.send(bound);
             })
@@ -371,6 +394,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         blobs,
         relay_urls,
         bind,
+        bind_port,
         network_id,
         keep_alive,
         max_idle_timeout,
@@ -389,13 +413,17 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         open: open.clone(),
         transport_config: quic_config(keep_alive, max_idle_timeout, segmentation_offload)?,
         bind,
+        port: bind_port,
         steps,
     };
     let (peer_id, endpoint) = match bind_thread {
         true => keyed.on_own_thread().await?,
         false => {
             let (peer_id, binding) = keyed.start()?;
-            (peer_id, binding.await.map_err(bind_error)?)
+            (
+                peer_id,
+                binding.await.map_err(|e| bind_error(e, bind_port))?,
+            )
         },
     };
     wipe_stack(bind_wipe);

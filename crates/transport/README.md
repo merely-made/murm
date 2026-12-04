@@ -143,7 +143,7 @@ capabilities, plaintext buffers or protocol/identity dumps.
 | Item | Role |
 | --- | --- |
 | `IrohTransport::builder_for(&DerivedKeypair)` | Production builder over a scoped Personae-derived key. `builder(&Ed25519Keypair)` requires `test-identity` outside this crate's tests; `builder_from_seed_ref(&[u8; 32])` accepts borrowed external seed material. |
-| `IrohTransportBuilder` | `alpns`, `blobs`, `scoped_blobs`, `relay_url`, `bind_ips`, `network_id`, `hooks`, `address_lookup`, then `bind()`. |
+| `IrohTransportBuilder` | `alpns`, `blobs`, `scoped_blobs`, `relay_url`, `bind_ips`, `bind_port`, `network_id`, `hooks`, `address_lookup`, then `bind()`. |
 | `endpoint_addr`, `ticket`, `add_peer`, `add_peer_ticket`, `peer_ticket`, `peer_paths` | Explicit bootstrap: serialize this node's `EndpointAddr` to a pasteable ticket and dial back from one. |
 | `endpoint`, `address_signer`, `connect_addr`, `accept_protocol_exact`, `stop_protocol_exact`, `outcomes` | What an overlay mounted on the carrier asks of it. Gossip, discovery, topics and `KnownPeer` live in `murm-sync`'s `IrohOverlay`. |
 | `BlobStore::new()` / `BlobStore::open(root)` | In-memory (`iroh_blobs` `MemStore`) or on-disk (`FsStore`) behind the same API; `is_persistent()` reports which. |
