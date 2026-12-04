@@ -132,14 +132,7 @@ pub use crate::invite::{
     REDEMPTION_PROOF_DOMAIN, challenge_signature_bytes, redemption_signing_bytes,
 };
 
-/// Release identity, re-exported from Luggage, which owns it.
-///
-/// Re-exported rather than merely used so a consumer holding an
-/// [`InviteV1`] can name the type its
-/// [`release`](InviteV1::release) accessor returns without adding a
-/// dependency on Luggage. The definition lives in `luggage::release`; this is
-/// the same type, not a copy.
-pub use luggage::ReleaseRefV1;
+pub use crate::invite::ReleaseRefV1;
 
 /// Crate version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

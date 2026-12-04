@@ -24,13 +24,11 @@ notochord = { package = "notochord", version = ">=0.1.1", git = "https://github.
 muniment = { package = "muniment", version = ">=0.2", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 stickleback = { package = "stickleback", version = "0.4", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 proofs = { package = "mere-proofs", version = "0.1.0", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
-luggage = { package = "luggage", version = "0.1.0", default-features = false, git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 
 # Root patches keep one supplier source and type identity across the graph.
 [patch.crates-io]
 # Promoted sources shared with immutable older Mere suppliers.
 # Canonical promoted families; keep registry and Git consumers type-identical.
-luggage = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 stickleback = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 mere-proofs = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }

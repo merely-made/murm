@@ -65,22 +65,6 @@ path = "src/lib.rs"
 blake3.workspace = true
 thiserror = "2"
 
-# Release identity has one definition in this workspace, and it is Luggage's.
-# `default-features = false` takes the release-identity core only — no feed
-# configuration, no network, no filesystem, nothing that fails to build for
-# `wasm32-unknown-unknown`. The updater pipeline lives behind Luggage's
-# `native` feature and is deliberately not enabled here: this crate names a
-# release, it never fetches or installs one.
-#
-# The alternative was a second `ReleaseRefV1` maintained by hand on this side.
-# Two definitions of an identity that crosses a trust boundary drift silently
-# and are wrong exactly when it matters.
-#
-# The workspace declaration already carries `default-features = false` — Cargo
-# forbids a member turning workspace defaults off, so that posture is set
-# there and inherited plainly here.
-luggage.workspace = true
-
 # No `subtle`: constant-time identifier comparison here is a 20-line fold over
 # two byte slices, and the workspace does not otherwise carry that crate.
 
