@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 landed 2026-12-07; B2 is next.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 landed 2026-12-07, with decision 36; B2 is next.
 
 2026-12-01 · Mark
 
@@ -403,6 +403,12 @@ Question: mere-moot's `ocapn-coop` feature (graphshell `host/ports/moot/src/ocap
 
 Links: area transport · summary Moot collections change only through members' own signed operations; OCapN is for live objects
 
+### murm_under_p2mere D36 — the setup deadline on slow carriers
+
+Question: B1 derives `StreamSyncLimits` from carrier facts, but the lane's setup deadline (`SetupLimits::timeout`, 10 seconds by default, covering establishment, security and admission) stayed owner input. Over the lossy oracle at 20% loss and up to 40 ms delay each way, the Noise handshake missed it in 3 of 3 runs. Should the rate class set it too? **Ruled 2026-12-07: derive it too.** The lane raises its `SetupLimits` timeout to a floor per rate class (constrained 60 seconds, narrowband 300, the gate's ceiling), and `StreamSyncOverrides::setup_timeout` replaces the result. The handshake's byte and frame budgets do not move. A dial's deadline starts before the carrier opens a stream, so `Transport` gains a provided `carrier_context()`, what a carrier knows before dialing (the default knows nothing); a dial reads it to size setup, and refuses an unreliable carrier without dialing. Leaving the deadline for a radio lane's owner to raise by hand was the option not taken. Refines B1.
+
+Links: area transport · governs B1 · summary the rate class sets a floor under the setup deadline; Transport::carrier_context sizes a dial before it opens a stream
+
 ## Findings
 
 Verified against source during the audit.
@@ -440,7 +446,7 @@ Verified against source during the audit.
 - 2026-12-02 (D21 assessment): outside `murm-overlay`, `murm-sync` names `p2panda_sync` protocols, `FromSync` and `traits::Protocol` in `joined_space.rs`, `stream_sync.rs` and `synced_space.rs`; the deleted `manager` types and `traits::Manager` are named only inside `murm-overlay` (`sync/actors/manager.rs`, `topic_manager.rs`, `log_sync/builder.rs`, `test_utils.rs`).
 - 2026-12-02 (D21 assessment): `p2mere-sync` is named by Murm, gemot (`gemot`, `mien`) and isocosm, the last for one type (`TopicLogSyncEvent`). `p2mere-net` is named by isocosm, knot-editor and graphshell's mere-resident. Consumers require `0.12.1` (caret); Murm requires `>=0.12.2`. No family manifest names the umbrella `p2mere` crate.
 - 2026-12-04 (D28): a root `cargo check --workspace` misses nested workspaces; graphshell's every old-API caller sat in `host/`, which its root excludes. Gates for a family-wide move check every nested workspace that reaches the moved crates.
-- 2026-12-07 (B1): the lane's setup deadline is not derived. Over the lossy oracle with reliable Reticulum links, catch-up converges at 10% loss and up to 30 ms delay each way (20 of 20 runs), but at 20% and 40 ms the Noise handshake misses `SetupLimits`' 10-second deadline (`Setup(Deadline { stage: Security })`, 3 of 3). Decision 5's facts set only `StreamSyncLimits`; a radio lane today needs its owner to raise `SetupLimits` by hand.
+- 2026-12-07 (B1): the lane's setup deadline is not derived. Over the lossy oracle with reliable Reticulum links, catch-up converges at 10% loss and up to 30 ms delay each way (20 of 20 runs), but at 20% and 40 ms the Noise handshake misses `SetupLimits`' 10-second deadline (`Setup(Deadline { stage: Security })`, 3 of 3). Decision 5's facts set only `StreamSyncLimits`. Decision 36 rules that the rate class sets a floor under the setup deadline; with it, the same 20% run converges in 20 of 20.
 - 2026-12-07 (B1): Noise over iroh through `SyncLane` can lose its last frames. `serve_noise` returns when the session does and drops the connection, so the dialer's final send fails with `ConnectionLost(ApplicationClosed)` (1 of 5 runs). `serve_native` waits for the dialer to close first, and every iroh lane test uses it. B4 runs `JoinedSpace` over `StreamSync` and should hold the same wait whichever profile it uses on iroh.
 
 ## Progress
@@ -468,6 +474,8 @@ Verified against source during the audit.
 2026-12-04: CarrierKind renamed through: notochord's `CarrierKind::P2panda` is `Iroh` in Dramatis `f44e126`, Murm `b91f6cd`, graphshell `232d64a7` and Turnstone `c3e5e9e6`, with no alias. D35 ruled and carried out in graphshell `536c47ce`. The upstream ledger in mere gained items 17 to 24 from this plan's findings (`831d75361`, `71d308b82`). A fresh resolve now meets wgpu 31.0.0: wgpu-cue's `>=30.0.2` bound takes it while Cambium stays on 30, so graphshell's `host/` fails house convergence unless wgpu is held at 30.0.2 in the untracked lock. That is outside this plan.
 
 2026-12-07: B1 landed. `IngressContext` carries `reliable`, `frame_ceiling`, `rate` (`RateClass`) and `metered`, each absent unless the carrier knows it; `OutboundSession` carries the same context (`TransportKind::Unreported` for the default adapter). iroh, memory, Noise over TCP and in-process streams report reliable; I2P reliable and constrained; Reticulum reliable on its reliable-link lane, narrowband once a packet interface is attached, and unreliable for best-effort links over one. `StreamSyncLimits::for_carrier` derives the bounds, `SyncLane::with_overrides` replaces any of them, and `StreamSession::run` now takes the lane's bounds. Both done-conditions pass in `murm-sync`'s `carrier_facts` test (feature `reticulum`): one catch-up over iroh (native profile), Reticulum on TCP and the lossy oracle at 10% loss, 20 of 20 runs, with no limits passed by hand; a best-effort link over a packet bearer is refused at both ends with `StreamSyncError::Unreliable`. The workspace suites pass with all features. `transport`'s `a_restart_on_the_same_port_keeps_the_address` fails about one run in three when the rebind finds the port still held; it predates B1. Knot-editor's link-carrier fixture gains the context field.
+
+2026-12-07: D36 ruled and carried out. The lane's setup deadline follows the rate class (constrained 60 s, narrowband 300 s) with `StreamSyncOverrides::setup_timeout` as the owner's override, and `Transport::carrier_context()` lets a dial size setup, and refuse an unreliable carrier, before it opens a stream. The lossy leg of `carrier_facts` now runs at 20% loss and up to 40 ms delay each way: 20 of 20 runs, about 13 seconds each.
 
 ## Risks, and what this leaves alone
 

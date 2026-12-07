@@ -39,7 +39,11 @@ and budgets and longer deadlines, and a metered carrier quarters the budget.
 `SyncLane::with_overrides` takes the owner's `StreamSyncOverrides`, which
 replace any derived value. A carrier that says its stream may drop or reorder
 bytes is refused with `StreamSyncError::Unreliable`; overrides never lift
-that. Sessions receive their bounds from the lane, so `StreamSession::run`
+that. The setup deadline follows the same facts: the lane raises its
+`SetupLimits` timeout to the rate class's floor (constrained 60 s,
+narrowband 300 s), and `StreamSyncOverrides::setup_timeout` replaces it. A
+dial sizes setup from `Transport::carrier_context()`, before any stream
+exists, and refuses an unreliable carrier without dialing. Sessions receive their bounds from the lane, so `StreamSession::run`
 takes them as an argument.
 
 ## Catalogue advertisement carrier

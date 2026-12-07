@@ -13,6 +13,12 @@
 //! longer runs with iroh-shaped defaults. The owner can replace any derived
 //! value through [`StreamSyncOverrides`].
 //!
+//! The setup deadline (security and admission, before the session starts)
+//! follows the rate class too: [`setup_timeout_for`] raises the owner's
+//! [`SetupLimits`](transport::security::SetupLimits) timeout to the class
+//! floor. Only the deadline moves; the handshake's byte and frame budgets are
+//! fixed by the protocol, not by the carrier.
+//!
 //! A stream whose carrier says it may drop or reorder bytes is refused with
 //! [`StreamSyncError::Unreliable`]. Nothing upgrades it silently: catch-up sync
 //! needs every byte in order, and a hole in the stream would surface later as
@@ -45,6 +51,24 @@ fn class_bounds(rate: Option<RateClass>) -> (u32, u64, Duration) {
             )
         },
     }
+}
+
+/// The least setup deadline for a rate class. Constrained gives an I2P
+/// tunnel round trip room for three handshake steps several times over;
+/// narrowband takes the gate's ceiling, since one radio round trip with
+/// retransmission can take tens of seconds.
+fn setup_floor(rate: Option<RateClass>) -> Duration {
+    match rate {
+        Some(RateClass::Narrowband) => Duration::from_secs(300),
+        Some(RateClass::Constrained) => Duration::from_secs(60),
+        Some(RateClass::Broadband) | None => Duration::ZERO,
+    }
+}
+
+/// The setup deadline for a session on `context`: the owner's `base`, raised
+/// to the rate class's floor. Unknown and broadband keep `base`.
+pub fn setup_timeout_for(context: &IngressContext, base: Duration) -> Duration {
+    base.max(setup_floor(context.rate))
 }
 
 /// A metered carrier gets a quarter of the class budget.
@@ -94,7 +118,9 @@ impl StreamSyncLimits {
 /// An owner's replacements for limits derived from carrier facts.
 ///
 /// Each value left `None` keeps the derived one. Overrides change bounds, not
-/// refusal: an unreliable stream is refused whatever is set here.
+/// refusal: an unreliable stream is refused whatever is set here. The first
+/// three replace [`StreamSyncLimits`]; `setup_timeout` replaces the derived
+/// setup deadline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamSyncOverrides {
     /// Largest accepted frame body.
@@ -103,6 +129,8 @@ pub struct StreamSyncOverrides {
     pub max_session_bytes: Option<u64>,
     /// One deadline for the whole session.
     pub deadline: Option<Duration>,
+    /// One deadline for setup: establishment, security and admission.
+    pub setup_timeout: Option<Duration>,
 }
 
 impl StreamSyncOverrides {
@@ -112,6 +140,7 @@ impl StreamSyncOverrides {
             max_frame_bytes: Some(limits.max_frame_bytes()),
             max_session_bytes: Some(limits.max_session_bytes()),
             deadline: Some(limits.deadline()),
+            setup_timeout: None,
         }
     }
 
@@ -122,6 +151,13 @@ impl StreamSyncOverrides {
     /// [`StreamSyncError::Limits`] when the overridden bounds are out of range.
     pub fn resolve(&self, context: &IngressContext) -> Result<StreamSyncLimits, StreamSyncError> {
         StreamSyncLimits::for_carrier(context)?.with_overrides(*self)
+    }
+
+    /// The setup deadline for `context`: this override if set, otherwise
+    /// `base` raised to the rate class's floor.
+    pub fn setup_timeout(&self, context: &IngressContext, base: Duration) -> Duration {
+        self.setup_timeout
+            .unwrap_or_else(|| setup_timeout_for(context, base))
     }
 }
 
@@ -197,6 +233,28 @@ mod tests {
     }
 
     #[test]
+    fn slower_classes_raise_the_setup_deadline_and_the_owner_overrides_it() {
+        let base = Duration::from_secs(10);
+        let none = StreamSyncOverrides::default();
+        assert_eq!(none.setup_timeout(&IngressContext::iroh(), base), base);
+        let i2p = IngressContext::noise().with_rate(RateClass::Constrained);
+        let radio = IngressContext::noise().with_rate(RateClass::Narrowband);
+        assert_eq!(none.setup_timeout(&i2p, base), Duration::from_secs(60));
+        assert_eq!(none.setup_timeout(&radio, base), Duration::from_secs(300));
+        let patient = Duration::from_secs(120);
+        assert_eq!(
+            none.setup_timeout(&i2p, patient),
+            patient,
+            "a longer base stands"
+        );
+        let owner = StreamSyncOverrides {
+            setup_timeout: Some(Duration::from_secs(30)),
+            ..StreamSyncOverrides::default()
+        };
+        assert_eq!(owner.setup_timeout(&radio, base), Duration::from_secs(30));
+    }
+
+    #[test]
     fn a_stream_that_may_drop_is_refused_by_name() {
         let lossy = IngressContext::reticulum(IngressInterfaceId(2), [0; 16])
             .with_reliable(false)
@@ -224,6 +282,7 @@ mod tests {
             max_frame_bytes: Some(kib(128)),
             max_session_bytes: Some(4 * 1024 * 1024),
             deadline: None,
+            setup_timeout: None,
         }
         .resolve(&radio)
         .unwrap();

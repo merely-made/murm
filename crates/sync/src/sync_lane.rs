@@ -19,7 +19,12 @@
 //! [`StreamSyncLimits`] through [`StreamSyncLimits::for_carrier`], and the
 //! owner's [`StreamSyncOverrides`] replace any derived value. A carrier that
 //! says its stream may drop or reorder bytes is refused before setup begins,
-//! with [`StreamSyncError::Unreliable`].
+//! with [`StreamSyncError::Unreliable`]. The setup deadline follows the same
+//! facts: the lane's [`SetupLimits`] timeout is raised to the rate class's
+//! floor ([`setup_timeout_for`](crate::setup_timeout_for)). A dial reads the
+//! carrier's [`Transport::carrier_context`] for this, because its deadline
+//! starts before the carrier opens a stream, and refuses an unreliable
+//! carrier without dialing.
 //!
 //! The lane admits on what the channel proved: it hands `allow` the
 //! authenticated peer and runs the session only if that returns true. The
@@ -120,8 +125,21 @@ impl SyncLane {
         self.gate.stats()
     }
 
-    fn noise_policy(&self, expected: Option<PeerID>) -> ServiceSecurityPolicy {
-        ServiceSecurityPolicy::noise(self.protocol.clone(), expected, self.limits.clone())
+    /// The setup limits for a session on `context`: the lane's, with the
+    /// deadline the carrier's rate class or the owner's override gives.
+    pub fn setup_for(&self, context: &IngressContext) -> SetupLimits {
+        SetupLimits {
+            timeout: self.overrides.setup_timeout(context, self.limits.timeout),
+            ..self.limits.clone()
+        }
+    }
+
+    fn noise_policy(
+        &self,
+        expected: Option<PeerID>,
+        context: &IngressContext,
+    ) -> ServiceSecurityPolicy {
+        ServiceSecurityPolicy::noise(self.protocol.clone(), expected, self.setup_for(context))
     }
 
     /// Serve an accepted iroh session through native iroh security.
@@ -134,8 +152,9 @@ impl SyncLane {
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
         let bounds = self.limits_for(&accepted.ingress)?;
-        let policy =
-            ServiceSecurityPolicy::native(self.protocol.clone(), None, self.limits.clone());
+        let setup = self.setup_for(&accepted.ingress);
+        let close_wait = setup.timeout;
+        let policy = ServiceSecurityPolicy::native(self.protocol.clone(), None, setup);
         let connection = accepted.stream.connection().clone();
         let secured = self.gate.reserve(&policy)?.native(accepted.into_stream())?;
         let mut stream = admit(secured, allow)?;
@@ -143,7 +162,7 @@ impl SyncLane {
         // Acknowledgement of our FIN only completes the sending half. The
         // dialer can still be applying operations and closing its own sink.
         // Keep the receive half and connection alive until the dialer releases them.
-        let close = tokio::time::timeout(self.limits.timeout, connection.closed())
+        let close = tokio::time::timeout(close_wait, connection.closed())
             .await
             .map_err(|_| StreamSyncError::Deadline)?;
         match close {
@@ -191,7 +210,7 @@ impl SyncLane {
         let bounds = self.limits_for(ingress)?;
         let secured = self
             .gate
-            .noise_responder(key, stream, &self.noise_policy(None))
+            .noise_responder(key, stream, &self.noise_policy(None, ingress))
             .await?;
         Ok(session.run(admit(secured, allow)?, bounds).await?)
     }
@@ -203,8 +222,13 @@ impl SyncLane {
         server: PeerID,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let policy =
-            ServiceSecurityPolicy::native(self.protocol.clone(), Some(server), self.limits.clone());
+        let context = carrier.carrier_context();
+        self.limits_for(&context)?;
+        let policy = ServiceSecurityPolicy::native(
+            self.protocol.clone(),
+            Some(server),
+            self.setup_for(&context),
+        );
         let guard = self.gate.reserve(&policy)?;
         let outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
@@ -245,7 +269,9 @@ impl SyncLane {
         expected: Option<PeerID>,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let guard = self.gate.reserve(&self.noise_policy(expected))?;
+        let context = carrier.carrier_context();
+        self.limits_for(&context)?;
+        let guard = self.gate.reserve(&self.noise_policy(expected, &context))?;
         let outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
             .await??;
@@ -270,7 +296,7 @@ impl SyncLane {
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let bounds = self.limits_for(context)?;
-        let guard = self.gate.reserve(&self.noise_policy(expected))?;
+        let guard = self.gate.reserve(&self.noise_policy(expected, context))?;
         let secured = guard.noise_initiator(key, stream).await?;
         Ok(session.run(admit(secured, |_| true)?, bounds).await?)
     }
@@ -284,8 +310,11 @@ impl SyncLane {
         expected: PeerID,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let bounds = self.limits_for(&IngressContext::noise())?;
-        let guard = self.gate.reserve(&self.noise_policy(Some(expected)))?;
+        let context = IngressContext::noise();
+        let bounds = self.limits_for(&context)?;
+        let guard = self
+            .gate
+            .reserve(&self.noise_policy(Some(expected), &context))?;
         let tcp = guard
             .run(TcpStream::connect(addr))
             .await?

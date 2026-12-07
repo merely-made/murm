@@ -131,6 +131,10 @@ impl MemoryTransport {
 }
 
 impl Transport for MemoryTransport {
+    fn carrier_context(&self) -> IngressContext {
+        IngressContext::memory()
+    }
+
     type Stream = DuplexStream;
 
     fn local_peer_id(&self) -> PeerID {

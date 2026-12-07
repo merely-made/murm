@@ -23,7 +23,7 @@ pub mod sync_lane;
 mod synced_space;
 
 pub use address_book::MunimentAddressBook;
-pub use carrier_limits::StreamSyncOverrides;
+pub use carrier_limits::{StreamSyncOverrides, setup_timeout_for};
 pub use group_key::GroupKeySync;
 pub use joined_space::JoinedSpace;
 pub use murm_overlay::sync::hooks::{AfterHandshakeOutcome, SyncHooks, SyncHooksList};

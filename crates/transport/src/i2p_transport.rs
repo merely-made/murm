@@ -262,6 +262,10 @@ async fn accept_loop(
 }
 
 impl Transport for I2pTransport {
+    fn carrier_context(&self) -> IngressContext {
+        i2p_context()
+    }
+
     type Stream = NoiseStream<I2pStream>;
 
     fn local_peer_id(&self) -> PeerID {

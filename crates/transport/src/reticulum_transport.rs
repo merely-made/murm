@@ -463,6 +463,10 @@ async fn run_announce_sender(
 }
 
 impl Transport for ReticulumTransport {
+    fn carrier_context(&self) -> IngressContext {
+        self.with_facts(IngressContext::bare(crate::TransportKind::Reticulum))
+    }
+
     type Stream = ReticulumStream;
 
     fn local_peer_id(&self) -> PeerID {

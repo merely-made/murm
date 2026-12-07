@@ -254,6 +254,10 @@ impl IrohOverlay {
 }
 
 impl Transport for IrohOverlay {
+    fn carrier_context(&self) -> IngressContext {
+        IngressContext::iroh()
+    }
+
     type Stream = IrohStream;
 
     fn local_peer_id(&self) -> PeerID {

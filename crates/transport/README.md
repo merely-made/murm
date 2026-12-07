@@ -75,7 +75,9 @@ reliable and constrained; Reticulum reports reliable on its reliable-link lane
 and, once a packet interface is attached, narrowband, and unreliable for
 best-effort links. Best-effort Reticulum over TCP alone reports nothing, since
 a path past the first hop may cross a bearer this end cannot see. The default
-`connect_session` reports `TransportKind::Unreported` with no facts. With the
+`connect_session` reports `TransportKind::Unreported` with no facts. `Transport::carrier_context()` gives what a carrier knows before it opens a
+stream (the same facts, without link or interface); the default reports
+nothing. With the
 `reticulum` feature the crate re-exports `retinue`, for drivers of
 `attach_packet_interface`.
 

@@ -60,6 +60,18 @@ pub trait Transport: Send + Sync {
     /// [`identity`]).
     fn local_peer_id(&self) -> PeerID;
 
+    /// What this carrier knows about the sessions it opens, before it opens
+    /// one: its kind and any carrier facts (see [`IngressContext`]).
+    ///
+    /// A lane reads this to size setup before dialing, since the deadline
+    /// starts before the carrier reports on a stream. Each session still
+    /// reports its own context, which may say more. The default knows nothing.
+    ///
+    /// [`IngressContext`]: crate::IngressContext
+    fn carrier_context(&self) -> crate::IngressContext {
+        crate::IngressContext::bare(crate::TransportKind::Unreported)
+    }
+
     /// Open a stream to a peer for a specific protocol (ALPN).
     ///
     /// Returns once the peer accepts on the matching ALPN. The returned

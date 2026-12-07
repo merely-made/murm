@@ -7,7 +7,7 @@
 //! Session bounds from carrier facts (murm_under_p2mere B1).
 //!
 //! One catch-up runs over iroh, Reticulum on TCP and Reticulum through
-//! retinue's deterministic lossy oracle (10% loss and up to 30 ms delay each
+//! retinue's deterministic lossy oracle (20% loss and up to 40 ms delay each
 //! way), with iroh on its native profile and the others on Noise. No test passes limits: each lane
 //! derives them from the facts its carrier reported. A best-effort Reticulum
 //! link over a packet bearer says it may drop bytes, and both ends refuse it
@@ -208,7 +208,7 @@ async fn one_catch_up_runs_on_every_carrier_with_derived_bounds() {
     );
     assert_eq!(bounds, StreamSyncLimits::default());
 
-    let lossy = |seed| LossModel::new(seed).drop_per_mille(100).max_delay_ms(30);
+    let lossy = |seed| LossModel::new(seed).drop_per_mille(200).max_delay_ms(40);
     let (server, client) = reticulum_packet_pair(true, lossy).await;
     let (radio, bounds) = catch_up(&server, &client).await;
     assert_eq!(radio.reliable, Some(true));
@@ -230,6 +230,21 @@ async fn a_stream_that_may_drop_is_refused_at_both_ends() {
     let (dialer_key, server_key) = (key(81), key(82));
     let (server_lane, dial_lane) = (lane(), lane());
 
+    // The dialer's carrier says so before any link: the lane refuses
+    // without dialing and without taking a setup lease.
+    assert!(client.carrier_context().may_drop());
+    let dialed = dial_lane
+        .dial_noise(
+            &client,
+            server.local_peer_id(),
+            &dialer_key,
+            id_of(&server_key),
+            left.session(),
+        )
+        .await;
+
+    // A link opened outside the lane reaches the server, whose lane refuses
+    // it on the accepted session's facts.
     let serving = async {
         let accepted = server.accept(alpn.clone()).await.expect("accept");
         assert!(accepted.ingress.may_drop());
@@ -237,18 +252,18 @@ async fn a_stream_that_may_drop_is_refused_at_both_ends() {
             .serve_noise_accepted(&server_key, accepted, |_| true, right.session())
             .await
     };
-    let dialing = dial_lane.dial_noise(
-        &client,
-        server.local_peer_id(),
-        &dialer_key,
-        id_of(&server_key),
-        left.session(),
-    );
-    let (served, dialed) = tokio::time::timeout(Duration::from_secs(60), async {
-        tokio::join!(serving, dialing)
+    let opening = client.connect_session(server.local_peer_id(), alpn.clone());
+    let (served, opened) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(serving, opening)
     })
     .await
     .expect("refusal timed out");
+    let outbound = opened.expect("raw link");
+    assert!(
+        outbound.context.may_drop(),
+        "the outbound context says it too"
+    );
+
     for (side, result) in [("server", served), ("dialer", dialed)] {
         assert!(
             matches!(
