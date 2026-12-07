@@ -60,6 +60,15 @@ impl ReticulumTransport {
         Ok(route.peer())
     }
 
+    /// Whether `peer` has announced `alpn` itself.
+    fn announced_on(&self, peer: &PeerID, alpn: &Alpn) -> bool {
+        self.peers
+            .lock()
+            .expect("peers mutex poisoned")
+            .get(peer)
+            .is_some_and(|by_alpn| by_alpn.contains_key(alpn))
+    }
+
     /// The peer's identity: from an announce on `alpn`, then from an announce
     /// on any name (the identity is the same for every destination), then
     /// from a route.
@@ -79,11 +88,15 @@ impl ReticulumTransport {
             .copied()
     }
 
-    /// Resolve a peer's identity and destination on `alpn`, then wait for a
-    /// path to it, all within [`connect_timeout`](Self::connect_timeout).
+    /// Resolve a peer's identity and destination on `alpn`, all within
+    /// [`connect_timeout`](Self::connect_timeout).
     ///
-    /// Without a path the identity still dials: retinue then broadcasts the
-    /// link request, which reaches a neighbour but no further.
+    /// A peer heard announcing `alpn` dials at once: the announce is the
+    /// destination's own word that it serves here, and a direct neighbour's
+    /// announce need not leave a path entry. A peer known only from another
+    /// name or a route first waits for a path to the destination. Without
+    /// one the identity still dials: retinue then broadcasts the link
+    /// request, which reaches a neighbour but no further.
     pub(super) async fn resolve_peer(
         &self,
         peer: &PeerID,
@@ -96,7 +109,7 @@ impl ReticulumTransport {
                 .known_identity(peer, alpn)
                 .map(|identity| (identity, name.destination_hash(&identity)));
             if let Some((_, dest)) = known {
-                if self.endpoint.has_path(dest) {
+                if self.announced_on(peer, alpn) || self.endpoint.has_path(dest) {
                     return Ok(known.expect("checked above"));
                 }
                 self.endpoint.request_path(dest);
