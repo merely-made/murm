@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36), B2 (with decision 37) and B3 (with decisions 38 to 41) landed 2026-12-07; B4 is next.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36), B2 (with decision 37) and B3 (with decisions 38 to 41) landed 2026-12-07; B4 is under way (decisions 42 to 45).
 
 2026-12-01 · Mark
 
@@ -438,6 +438,30 @@ Links: area transport · governs B3 · summary routes are unsigned rns: hints in
 Question: D6 allows announces for spaces their owner marks public. What do they look like? **Ruled 2026-12-07: an extra announce.** Holders of a public space also announce `murm/space/v1/<space id hex>`, a name they announce but do not serve; a joiner watches that name and dials the space sync protocol of whoever announced it, with no invitation. Deferring public discovery was the option not taken. Governs B3.
 
 Links: area transport · governs B3 · summary public spaces add an announce-only name a joiner watches; sessions still run on murm/sync/v1
+
+### murm_under_p2mere D42 — where a joined space finds its peers
+
+Question: B4 runs `JoinedSpace` on `StreamSync` live mode over any `Transport`. The overlay's sync manager found peers as gossip neighbours on the space's gossip topic, which exists only on iroh. Where does a joined space get its peers? **Ruled 2026-12-07: a `PeerSource` trait.** A joined space takes a source of peer up and down events: on iroh, today's gossip neighbours, so iroh consumers behave as now; off iroh, invitation routes (D39) and public-space announces (D41). Peers that dial in are added as well. Caller-fed peers only was the option not taken. Governs B4.
+
+Links: area transport · governs B4 · summary a PeerSource feeds a joined space: gossip neighbours on iroh, routes and public announces elsewhere
+
+### murm_under_p2mere D43 — how inbound sessions reach their lane
+
+Question: Lanes are scoped to a kind and a space, and several lanes share one space (Gemot's moot lanes). Today each lane has its own salted ALPN on iroh. **Ruled 2026-12-07: one host protocol.** Every lane on every carrier runs on `murm/sync/v1`; the dialer sends BLAKE3 of the lane id, not the raw space id, inside the secured session, which extends D38 from spaces to lanes. One accept loop per host dispatches to the joined lane. This changes the sync wire on iroh, so old and new builds do not sync with each other. Keeping per-lane ALPNs on iroh was the option not taken. Governs B4.
+
+Links: area transport · governs B4 · summary one murm/sync/v1 accept loop per host; the lane key is BLAKE3(lane id) inside the secured session; an iroh wire break
+
+### murm_under_p2mere D44 — relay between peers
+
+Question: The overlay's sync manager forwarded an operation received on one live session to the topic's other live sessions, deduplicated per session, so a partial mesh converged live. `StreamSync` live mode is point to point. **Ruled 2026-12-07: relay with dedup.** A joined space forwards what it accepts to its other live peers that have not seen it. Point-to-point only was the option not taken. Governs B4.
+
+Links: area transport · governs B4 · summary a joined space relays accepted operations to its other live peers, deduplicated per session
+
+### murm_under_p2mere D45 — how consumers move off the old path
+
+Question: `JoinedSpace` has callers in Murm, Gemot, Graphshell, Distillery, Isocosm, Knot-editor and Turnstone, and Isocosm's campaign sync names `LogSync` directly. **Ruled 2026-12-07: one family landing,** as Part A did: Murm's new `JoinedSpace` lands with its API change, every consumer moves and is checked on main together, and the sync manager is deleted in the same landing. Keeping both paths while consumers move one at a time was the option not taken. Governs B4.
+
+Links: area transport · governs B4 · summary the new JoinedSpace, every consumer's move and the sync manager's deletion land together
 
 ## Findings
 
