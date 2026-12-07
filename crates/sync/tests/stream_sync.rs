@@ -84,11 +84,10 @@ fn peer(topic: &Topic, authors: &[&SigningKey]) -> Peer {
     }
 }
 
-fn session(topic: &Topic, peer: &Peer, limits: StreamSyncLimits) -> impl StreamSession {
+fn session(topic: &Topic, peer: &Peer) -> impl StreamSession {
     StreamSync::<_, u64, (), _>::new(
         topic.clone(),
         peer.store.clone(),
-        limits,
         processor_accept(peer.processor.clone()),
     )
 }
@@ -105,8 +104,8 @@ async fn peers_with_different_halves_converge() {
     let (a, b) = duplex(64 * 1024);
     let limits = StreamSyncLimits::default();
     let (l, r) = tokio::join!(
-        session(&topic, &left, limits).run(a),
-        session(&topic, &right, limits).run(b),
+        session(&topic, &left).run(a, limits),
+        session(&topic, &right).run(b, limits),
     );
     let (l, r) = (l.unwrap(), r.unwrap());
     assert_eq!((l.accepted, l.declined), (2, 0));
@@ -139,10 +138,9 @@ async fn a_slow_accept_past_the_backlog_loses_nothing() {
     };
     let (a, b) = duplex(64 * 1024);
     let limits = StreamSyncLimits::default();
-    let slow =
-        StreamSync::<_, u64, (), _>::new(topic.clone(), empty.store.clone(), limits, accept);
+    let slow = StreamSync::<_, u64, (), _>::new(topic.clone(), empty.store.clone(), accept);
     let (sender, receiver) =
-        tokio::join!(session(&topic, &full, limits).run(a), slow.run(b));
+        tokio::join!(session(&topic, &full).run(a, limits), slow.run(b, limits));
     sender.unwrap();
     let receiver = receiver.unwrap();
     assert_eq!(receiver.received, u64::from(SENT));
@@ -204,7 +202,7 @@ async fn a_forged_operation_ends_the_session_after_policy_ran_on_the_rest() {
         let _ = b.read_to_end(&mut sink).await;
     };
     let (outcome, ()) = tokio::join!(
-        session(&topic, &honest, StreamSyncLimits::default()).run(a),
+        session(&topic, &honest).run(a, StreamSyncLimits::default()),
         hostile
     );
     // The protocol verifies each header as it decodes it, so the forgery ends
@@ -241,7 +239,7 @@ async fn an_out_of_policy_operation_is_declined_without_ending_the_session() {
         let _ = b.read_to_end(&mut sink).await;
     };
     let (outcome, ()) = tokio::join!(
-        session(&topic, &honest, StreamSyncLimits::default()).run(a),
+        session(&topic, &honest).run(a, StreamSyncLimits::default()),
         hostile
     );
     let outcome = outcome.unwrap();
@@ -265,7 +263,7 @@ async fn an_oversize_frame_is_refused_before_it_is_buffered() {
         let _ = b.read(&mut sink).await;
         let _ = b.read(&mut sink).await;
     };
-    let (result, ()) = tokio::join!(session(&topic, &victim, limits).run(a), attacker);
+    let (result, ()) = tokio::join!(session(&topic, &victim).run(a, limits), attacker);
     assert!(
         matches!(result, Err(StreamSyncError::FrameTooLarge)),
         "{result:?}"
@@ -295,8 +293,8 @@ async fn a_local_operation_over_the_ceiling_fails_the_session() {
     let (a, b) = duplex(64 * 1024);
     let tight = StreamSyncLimits::new(2048, 1 << 20, Duration::from_secs(5)).unwrap();
     let (sender, _) = tokio::join!(
-        session(&topic, &big, tight).run(a),
-        session(&topic, &empty, tight).run(b),
+        session(&topic, &big).run(a, tight),
+        session(&topic, &empty).run(b, tight),
     );
     assert!(
         matches!(sender, Err(StreamSyncError::FrameTooLarge)),
@@ -311,7 +309,7 @@ async fn a_silent_peer_hits_the_deadline() {
     let waiting = peer(&topic, &[]);
     let (a, _held_open) = duplex(1024);
     let limits = StreamSyncLimits::new(4096, 1 << 20, Duration::from_millis(200)).unwrap();
-    let result = session(&topic, &waiting, limits).run(a).await;
+    let result = session(&topic, &waiting).run(a, limits).await;
     assert!(
         matches!(result, Err(StreamSyncError::Deadline)),
         "{result:?}"

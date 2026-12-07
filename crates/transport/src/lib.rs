@@ -81,7 +81,9 @@ pub mod reticulum_transport;
 pub mod security;
 mod transport;
 
-pub use crate::accepted::{AcceptedSession, IngressContext, IngressInterfaceId, TransportKind};
+pub use crate::accepted::{
+    AcceptedSession, IngressContext, IngressInterfaceId, RateClass, TransportKind,
+};
 pub use crate::alpn::Alpn;
 #[cfg(feature = "iroh")]
 pub use crate::blobs::{
@@ -111,6 +113,11 @@ pub use crate::transport::Transport;
 /// no iroh dependency of its own to configure one.
 #[cfg(feature = "iroh")]
 pub use iroh::RelayUrl;
+/// The Reticulum stack itself, for drivers of
+/// [`ReticulumTransport::attach_packet_interface`]: its packet queues, sinks
+/// and the deterministic loss model in `retinue::lossy`.
+#[cfg(feature = "reticulum")]
+pub use retinue;
 /// Network stamp policy and cost for [`ReticulumTransportBuilder::network_stamps`].
 #[cfg(feature = "reticulum")]
 pub use retinue::{endpoint::NetworkStampPolicy, stamp::StampCost};

@@ -35,6 +35,8 @@ fn carrier_of(transport: TransportKind) -> CarrierKind {
         // An in-process door is no carrier notochord names: `Other`, as a
         // local door's facts have always said.
         TransportKind::InProcess => CarrierKind::Other,
+        // An adapter that named no carrier: claim none.
+        TransportKind::Unreported => CarrierKind::Other,
     }
 }
 

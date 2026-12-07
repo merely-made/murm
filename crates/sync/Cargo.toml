@@ -48,6 +48,11 @@ zeroize = "1"
 name = "sync_lane"
 required-features = ["sync-lane"]
 
+# Bounds from carrier facts: iroh, Reticulum on TCP and the lossy oracle.
+[[test]]
+name = "carrier_facts"
+required-features = ["reticulum"]
+
 # Vault lock ruling 51, the overlay half: what mounting the overlay leaves of
 # the carrier's seed. The tracker installs its own global allocator, so this
 # runs outside libtest.

@@ -20,7 +20,11 @@ pub struct Liar {
 }
 
 impl StreamSession for Liar {
-    async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
@@ -28,13 +32,10 @@ impl StreamSession for Liar {
         stream.read_exact(&mut request).await.unwrap();
         stream.write_all(&[1]).await.unwrap();
         stream.flush().await.unwrap();
-        StreamSync::<_, u64, EditionExt, _>::new(
-            edition_topic(&self.wanted),
-            self.store,
-            StreamSyncLimits::default(),
-            |_| std::future::ready(false),
-        )
-        .run(stream)
+        StreamSync::<_, u64, EditionExt, _>::new(edition_topic(&self.wanted), self.store, |_| {
+            std::future::ready(false)
+        })
+        .run(stream, limits)
         .await
     }
 }

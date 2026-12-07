@@ -53,6 +53,25 @@ pub enum TransportKind {
     /// authenticates an initiator; the link is the value both halves derived
     /// from the door's challenge.
     InProcess,
+    /// An adapter that did not report which carrier it is. The default
+    /// [`crate::Transport::connect_session`] uses this rather than guess.
+    Unreported,
+}
+
+/// How fast a carrier moves bytes, by order of magnitude.
+///
+/// A class, not a measurement: it says which budget makes sense, not what a
+/// link achieved. A carrier reports the class of its slowest bearer that a
+/// session may cross, or nothing when it cannot tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RateClass {
+    /// Packet radio and other bearers measured in single kilobits a second.
+    Narrowband,
+    /// Anonymising overlays, poor cellular and similar: tens to hundreds of
+    /// kilobits a second, with long round trips.
+    Constrained,
+    /// Ordinary IP: megabits a second and up.
+    Broadband,
 }
 
 /// Opaque local identifier for the interface a session arrived on.
@@ -63,7 +82,12 @@ pub enum TransportKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IngressInterfaceId(pub u64);
 
-/// Where a session physically arrived.
+/// Where a session physically arrived, and what its carrier knows about it.
+///
+/// Outbound sessions carry the same record ([`crate::OutboundSession::context`]).
+/// Every fact after `transport` is optional: a carrier fills what it knows and
+/// leaves the rest absent, the same rule [`AcceptedSession::peer`] follows.
+/// An absent fact is unknown, never a default in disguise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IngressContext {
     /// The transport that carried it.
@@ -72,41 +96,59 @@ pub struct IngressContext {
     pub interface: Option<IngressInterfaceId>,
     /// The link it arrived on, when the transport has link identity.
     pub link: Option<[u8; 16]>,
+    /// Whether the stream delivers every byte, in order. `Some(false)` means it
+    /// may drop or reorder, and a session that needs a byte stream refuses it.
+    pub reliable: Option<bool>,
+    /// The largest message the carrier moves as one unit, in bytes.
+    pub frame_ceiling: Option<u32>,
+    /// How fast the carrier moves bytes.
+    pub rate: Option<RateClass>,
+    /// Whether bytes on this carrier cost the owner money or quota.
+    pub metered: Option<bool>,
 }
 
 impl IngressContext {
     /// Context for a transport with no interface or link identity.
+    /// Every carrier fact is absent too.
     pub fn bare(transport: TransportKind) -> Self {
         Self {
             transport,
             interface: None,
             link: None,
+            reliable: None,
+            frame_ceiling: None,
+            rate: None,
+            metered: None,
         }
     }
 
-    /// Context for the in-process fixture.
+    /// Context for the in-process fixture: an in-memory duplex delivers every
+    /// byte in order.
     pub fn memory() -> Self {
-        Self::bare(TransportKind::Memory)
+        Self::bare(TransportKind::Memory).with_reliable(true)
     }
 
-    /// Context for an iroh connection.
+    /// Context for an iroh connection. A QUIC stream is reliable and ordered;
+    /// the path's speed and cost are unknown to the carrier.
     pub fn iroh() -> Self {
-        Self::bare(TransportKind::Iroh)
+        Self::bare(TransportKind::Iroh).with_reliable(true)
     }
 
     /// Context for a Noise session. Noise over TCP has neither an interface
     /// number nor a link identity, so both stay absent rather than invented.
+    /// TCP itself delivers every byte in order.
     pub fn noise() -> Self {
-        Self::bare(TransportKind::Noise)
+        Self::bare(TransportKind::Noise).with_reliable(true)
     }
 
     /// Context for a Reticulum link, carrying the interface it arrived on and
-    /// the link it belongs to.
+    /// the link it belongs to. Its carrier facts depend on the link mode and
+    /// bearers, so the Reticulum carrier adds them.
     pub fn reticulum(interface: IngressInterfaceId, link: [u8; 16]) -> Self {
         Self {
-            transport: TransportKind::Reticulum,
             interface: Some(interface),
             link: Some(link),
+            ..Self::bare(TransportKind::Reticulum)
         }
     }
 
@@ -114,10 +156,10 @@ impl IngressContext {
     /// local door derived. There is no interface and no transport identity.
     pub fn in_process(shared_link: [u8; 16]) -> Self {
         Self {
-            transport: TransportKind::InProcess,
-            interface: None,
             link: Some(shared_link),
+            ..Self::bare(TransportKind::InProcess)
         }
+        .with_reliable(true)
     }
 
     /// Context for a browser WebRTC data channel. WebRTC has no local
@@ -125,10 +167,43 @@ impl IngressContext {
     /// the host-signed DTLS-fingerprint challenge shared by both ends.
     pub fn webrtc(shared_link: [u8; 16]) -> Self {
         Self {
-            transport: TransportKind::WebRtc,
-            interface: None,
             link: Some(shared_link),
+            ..Self::bare(TransportKind::WebRtc)
         }
+    }
+
+    /// Record whether the stream delivers every byte in order.
+    #[must_use]
+    pub fn with_reliable(mut self, reliable: bool) -> Self {
+        self.reliable = Some(reliable);
+        self
+    }
+
+    /// Record the carrier's largest single message.
+    #[must_use]
+    pub fn with_frame_ceiling(mut self, bytes: u32) -> Self {
+        self.frame_ceiling = Some(bytes);
+        self
+    }
+
+    /// Record the carrier's rate class.
+    #[must_use]
+    pub fn with_rate(mut self, rate: RateClass) -> Self {
+        self.rate = Some(rate);
+        self
+    }
+
+    /// Record whether the carrier's bytes are metered.
+    #[must_use]
+    pub fn with_metered(mut self, metered: bool) -> Self {
+        self.metered = Some(metered);
+        self
+    }
+
+    /// Whether the carrier said the stream may drop or reorder bytes.
+    /// Unknown is not unreliable.
+    pub fn may_drop(&self) -> bool {
+        self.reliable == Some(false)
     }
 }
 
@@ -244,6 +319,38 @@ mod tests {
             "the WebRTC carrier authenticates no initiator"
         );
         assert_eq!(session.peer, None);
+    }
+
+    #[test]
+    fn carrier_facts_are_absent_unless_a_carrier_reports_them() {
+        let bare = IngressContext::bare(TransportKind::Unreported);
+        assert_eq!(
+            (bare.reliable, bare.frame_ceiling, bare.rate, bare.metered),
+            (None, None, None, None)
+        );
+        assert!(!bare.may_drop(), "unknown is not unreliable");
+        let reticulum = IngressContext::reticulum(IngressInterfaceId(1), [0; 16]);
+        assert_eq!(reticulum.reliable, None);
+        assert_eq!(IngressContext::webrtc([0; 16]).reliable, None);
+        for ctx in [
+            IngressContext::memory(),
+            IngressContext::iroh(),
+            IngressContext::noise(),
+            IngressContext::in_process([0; 16]),
+        ] {
+            assert_eq!(ctx.reliable, Some(true));
+            assert_eq!(ctx.rate, None);
+            assert_eq!(ctx.metered, None);
+        }
+        let radio = reticulum
+            .with_reliable(false)
+            .with_rate(RateClass::Narrowband)
+            .with_frame_ceiling(255)
+            .with_metered(false);
+        assert!(radio.may_drop());
+        assert_eq!(radio.rate, Some(RateClass::Narrowband));
+        assert_eq!(radio.frame_ceiling, Some(255));
+        assert_eq!(radio.metered, Some(false));
     }
 
     #[test]

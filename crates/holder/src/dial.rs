@@ -83,11 +83,15 @@ impl AckSession {
 }
 
 impl StreamSession for AckSession {
-    async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let deadline = StreamSyncLimits::default().deadline();
+        let deadline = limits.deadline();
         let mut request = vec![ACK_REQUEST, 1];
         request.extend_from_slice(&self.key);
         request.extend_from_slice(&self.challenge);

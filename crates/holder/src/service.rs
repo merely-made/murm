@@ -62,11 +62,15 @@ impl<B> HolderService<B> {
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService<B> {
-    async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let deadline = StreamSyncLimits::default().deadline();
+        let deadline = limits.deadline();
         let mut head = [0u8; 2];
         bounded(deadline, stream.read_exact(&mut head)).await?;
         if head[1] != VERSION {
@@ -76,7 +80,12 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
         bounded(deadline, stream.read_exact(&mut key)).await?;
         let agreed = lock(&self.agreements).contains_key(&key);
         match head[0] {
-            READ_REQUEST => self.holder.session().serve_key(stream, key, agreed).await,
+            READ_REQUEST => {
+                self.holder
+                    .session()
+                    .serve_key(stream, key, agreed, limits)
+                    .await
+            },
             ACK_REQUEST => {
                 let mut challenge = [0u8; 32];
                 bounded(deadline, stream.read_exact(&mut challenge)).await?;

@@ -72,15 +72,18 @@ pub struct ReadSession {
     pub(crate) key: [u8; 32],
     pub(crate) store: EditionStore,
     pub(crate) processor: Processor,
-    pub(crate) limits: StreamSyncLimits,
 }
 
 impl StreamSession for ReadSession {
-    async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let deadline = self.limits.deadline();
+        let deadline = limits.deadline();
         let mut request = [0u8; 34];
         request[..2].copy_from_slice(&MAGIC);
         request[2..].copy_from_slice(&self.key);
@@ -97,10 +100,9 @@ impl StreamSession for ReadSession {
         StreamSync::<_, u64, EditionExt, _>::new(
             edition_topic(&self.key),
             self.store,
-            self.limits,
             processor_accept(self.processor),
         )
-        .run(stream)
+        .run(stream, limits)
         .await
     }
 }
@@ -109,7 +111,6 @@ impl StreamSession for ReadSession {
 pub struct Holder<B = MemoryBackend> {
     store: EditionStore<B>,
     processor: Processor<B>,
-    limits: StreamSyncLimits,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
@@ -120,7 +121,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
         Self {
             processor: OperationProcessor::new(store.clone(), EditionPolicy::default()),
             store,
-            limits: StreamSyncLimits::default(),
         }
     }
 
@@ -173,7 +173,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
     pub fn session(&self) -> HolderSession<B> {
         HolderSession {
             store: self.store.clone(),
-            limits: self.limits,
         }
     }
 }
@@ -181,15 +180,18 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
 /// The holder's side of one stream.
 pub struct HolderSession<B = MemoryBackend> {
     store: EditionStore<B>,
-    limits: StreamSyncLimits,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession<B> {
-    async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let deadline = self.limits.deadline();
+        let deadline = limits.deadline();
         let mut request = [0u8; 34];
         bounded(deadline, stream.read_exact(&mut request)).await?;
         if request[..2] != MAGIC {
@@ -197,7 +199,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession
         }
         let mut key = [0u8; 32];
         key.copy_from_slice(&request[2..]);
-        self.serve_key(stream, key, true).await
+        self.serve_key(stream, key, true, limits).await
     }
 }
 
@@ -213,11 +215,12 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
         mut stream: St,
         key: [u8; 32],
         allowed: bool,
+        limits: StreamSyncLimits,
     ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let deadline = self.limits.deadline();
+        let deadline = limits.deadline();
         let held = allowed
             && match VerifyingKey::from_bytes(&key) {
                 Ok(author) => self
@@ -235,13 +238,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
         if !held {
             return Ok(StreamSyncOutcome::default());
         }
-        StreamSync::<_, u64, EditionExt, _>::new(
-            edition_topic(&key),
-            self.store,
-            self.limits,
-            |_operation| ready(false),
-        )
-        .run(stream)
+        StreamSync::<_, u64, EditionExt, _>::new(edition_topic(&key), self.store, |_operation| {
+            ready(false)
+        })
+        .run(stream, limits)
         .await
     }
 }

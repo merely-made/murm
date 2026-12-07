@@ -161,6 +161,7 @@ impl Transport for MemoryTransport {
             alpn,
             Some(self.peer_id),
             None,
+            IngressContext::memory(),
         ))
     }
 

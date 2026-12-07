@@ -107,7 +107,13 @@ async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts()
     let inner = Alpn::new("mere/private-service/v1");
     let link = [0xad; 16];
     let (client_stream, server_stream) = tokio::io::duplex(4096);
-    let outbound = OutboundSession::new(client_stream, outer.clone(), None, Some(link));
+    let outbound = OutboundSession::new(
+        client_stream,
+        outer.clone(),
+        None,
+        Some(link),
+        IngressContext::bare(crate::TransportKind::Reticulum),
+    );
     let accepted = AcceptedSession::new(
         server_stream,
         outer.clone(),

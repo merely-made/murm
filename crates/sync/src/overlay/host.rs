@@ -22,8 +22,8 @@ use murm_overlay::iroh_mdns::MdnsDiscoveryMode;
 use murm_overlay::{AddressBook, CarrierHandle, Discovery, Gossip, MdnsDiscovery};
 use p2panda_core::Topic;
 use transport::{
-    AcceptedSession, Alpn, IrohStream, IrohTransport, OutboundSession, PeerID, Transport,
-    TransportError,
+    AcceptedSession, Alpn, IngressContext, IrohStream, IrohTransport, OutboundSession, PeerID,
+    Transport, TransportError,
 };
 
 use super::carrier::IrohCarrier;
@@ -289,6 +289,7 @@ impl Transport for IrohOverlay {
             alpn,
             Some(self.local_peer_id()),
             None,
+            IngressContext::iroh(),
         ))
     }
 }

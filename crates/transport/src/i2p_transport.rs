@@ -36,7 +36,8 @@ use zeroize::Zeroize;
 use crate::i2p::{I2pAddress, I2pSession, I2pStream};
 use crate::noise::{NoiseStream, secure_initiator_with_facts, secure_responder_with_facts};
 use crate::{
-    AcceptedSession, Alpn, IngressContext, OutboundSession, PeerID, Transport, TransportError,
+    AcceptedSession, Alpn, IngressContext, OutboundSession, PeerID, RateClass, Transport,
+    TransportError,
 };
 
 /// The prefix of an I2P peer ticket.
@@ -202,6 +203,13 @@ pub fn parse_ticket(ticket: &str) -> Result<(PeerID, I2pAddress), TransportError
     Ok((peer, address))
 }
 
+/// What an I2P stream's carrier knows: SAM streaming is reliable and ordered,
+/// and garlic tunnels put it in the constrained class. Noise names the session
+/// kind because Noise is what authenticates it.
+fn i2p_context() -> IngressContext {
+    IngressContext::noise().with_rate(RateClass::Constrained)
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -246,7 +254,7 @@ async fn accept_loop(
                     alpn,
                     // Proven by the Noise identity proof, never by the destination.
                     Some(facts.peer()),
-                    IngressContext::noise(),
+                    i2p_context(),
                 ));
             }
         });
@@ -271,7 +279,13 @@ impl Transport for I2pTransport {
     ) -> Result<OutboundSession<Self::Stream>, TransportError> {
         let stream = self.open(peer, &alpn).await?;
         // The responder learns this side's key from the same proof.
-        Ok(OutboundSession::new(stream, alpn, Some(self.local), None))
+        Ok(OutboundSession::new(
+            stream,
+            alpn,
+            Some(self.local),
+            None,
+            i2p_context(),
+        ))
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<Inbound, TransportError> {

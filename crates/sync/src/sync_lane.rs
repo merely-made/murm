@@ -14,6 +14,13 @@
 //! native iroh security on the iroh carrier, Noise on every other ordered
 //! carrier. A profile that fails is a refusal; nothing retries a weaker one.
 //!
+//! Session bounds come from the carrier. Each session's [`IngressContext`]
+//! (the accepted session's ingress, or the outbound session's context) yields
+//! [`StreamSyncLimits`] through [`StreamSyncLimits::for_carrier`], and the
+//! owner's [`StreamSyncOverrides`] replace any derived value. A carrier that
+//! says its stream may drop or reorder bytes is refused before setup begins,
+//! with [`StreamSyncError::Unreliable`].
+//!
 //! The lane admits on what the channel proved: it hands `allow` the
 //! authenticated peer and runs the session only if that returns true. The
 //! session then ingests each operation through the caller's `accept` closure
@@ -35,10 +42,13 @@ use transport::security::{
     SetupLimits, SetupStats,
 };
 use transport::{
-    AcceptedSession, Alpn, IrohStream, IrohTransport, PeerID, Transport, TransportError,
+    AcceptedSession, Alpn, IngressContext, IrohStream, IrohTransport, PeerID, Transport,
+    TransportError,
 };
 
-use crate::{StreamSession, StreamSyncError, StreamSyncOutcome};
+use crate::{
+    StreamSession, StreamSyncError, StreamSyncLimits, StreamSyncOutcome, StreamSyncOverrides,
+};
 
 /// Why a lane session did not complete.
 #[derive(Debug, thiserror::Error)]
@@ -68,16 +78,41 @@ pub struct SyncLane {
     protocol: Alpn,
     gate: SetupGate,
     limits: SetupLimits,
+    overrides: StreamSyncOverrides,
 }
 
 impl SyncLane {
     /// A lane for `protocol` with at most `max_pending` sessions in setup.
+    /// Session bounds are derived from each carrier's facts.
     pub fn new(protocol: Alpn, max_pending: usize, limits: SetupLimits) -> Self {
         Self {
             protocol,
             gate: SetupGate::new(max_pending),
             limits,
+            overrides: StreamSyncOverrides::default(),
         }
+    }
+
+    /// Replace derived session bounds with the owner's values. Fields left
+    /// `None` keep what the carrier's facts give.
+    #[must_use]
+    pub fn with_overrides(mut self, overrides: StreamSyncOverrides) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    /// The bounds a session on `context` runs with: derived from its carrier
+    /// facts, then overridden by the owner.
+    ///
+    /// # Errors
+    /// [`StreamSyncError::Unreliable`] when the carrier says the stream may
+    /// drop or reorder; [`StreamSyncError::Limits`] when an override is out of
+    /// range.
+    pub fn limits_for(
+        &self,
+        context: &IngressContext,
+    ) -> Result<StreamSyncLimits, StreamSyncError> {
+        self.overrides.resolve(context)
     }
 
     /// Counter-only setup observations, shared by every clone.
@@ -98,12 +133,13 @@ impl SyncLane {
         allow: impl FnOnce(PeerID) -> bool,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
+        let bounds = self.limits_for(&accepted.ingress)?;
         let policy =
             ServiceSecurityPolicy::native(self.protocol.clone(), None, self.limits.clone());
         let connection = accepted.stream.connection().clone();
         let secured = self.gate.reserve(&policy)?.native(accepted.into_stream())?;
         let mut stream = admit(secured, allow)?;
-        let outcome = session.run(&mut stream).await?;
+        let outcome = session.run(&mut stream, bounds).await?;
         // Acknowledgement of our FIN only completes the sending half. The
         // dialer can still be applying operations and closing its own sink.
         // Keep the receive half and connection alive until the dialer releases them.
@@ -120,24 +156,44 @@ impl SyncLane {
         }
     }
 
-    /// Serve an established stream on any ordered carrier through Noise,
-    /// proving `key` as this end. Pass `accepted.into_stream()` from a
-    /// [`Transport`], or a socket from a listener the caller owns.
-    pub async fn serve_noise<S>(
+    /// Serve an accepted session on any ordered carrier through Noise,
+    /// proving `key` as this end. Its ingress facts set the session bounds.
+    pub async fn serve_noise_accepted<S>(
         &self,
         key: &Ed25519Keypair,
-        stream: S,
+        accepted: AcceptedSession<S>,
         allow: impl FnOnce(PeerID) -> bool,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        let ingress = accepted.ingress;
+        self.serve_noise(key, accepted.into_stream(), &ingress, allow, session)
+            .await
+    }
+
+    /// Serve an established stream through Noise, proving `key` as this end.
+    /// `ingress` is what the caller knows about the carrier: an accepted
+    /// session's ingress, or [`IngressContext::noise`] for a socket from a TCP
+    /// listener the caller owns.
+    pub async fn serve_noise<S>(
+        &self,
+        key: &Ed25519Keypair,
+        stream: S,
+        ingress: &IngressContext,
+        allow: impl FnOnce(PeerID) -> bool,
+        session: impl StreamSession,
+    ) -> Result<StreamSyncOutcome, SyncLaneError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        let bounds = self.limits_for(ingress)?;
         let secured = self
             .gate
             .noise_responder(key, stream, &self.noise_policy(None))
             .await?;
-        Ok(session.run(admit(secured, allow)?).await?)
+        Ok(session.run(admit(secured, allow)?, bounds).await?)
     }
 
     /// Dial `server` over iroh, require that endpoint, then sync.
@@ -153,8 +209,9 @@ impl SyncLane {
         let outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
             .await??;
+        let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
         let secured = guard.native(outbound.stream)?;
-        Ok(session.run(admit(secured, |_| true)?).await?)
+        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
     }
 
     /// Dial `server` on any [`Transport`], run Noise as `key`, require the
@@ -192,16 +249,19 @@ impl SyncLane {
         let outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
             .await??;
+        let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
         let secured = guard.noise_initiator(key, outbound.stream).await?;
-        Ok(session.run(admit(secured, |_| true)?).await?)
+        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
     }
 
     /// Run Noise as `key` over a stream the caller opened (an I2P or onion
     /// stream, for instance), optionally require the responder to prove
-    /// `expected`, then sync.
+    /// `expected`, then sync. `context` is what the caller knows about the
+    /// stream's carrier; it sets the session bounds.
     pub async fn dial_noise_stream<S>(
         &self,
         stream: S,
+        context: &IngressContext,
         key: &Ed25519Keypair,
         expected: Option<PeerID>,
         session: impl StreamSession,
@@ -209,9 +269,10 @@ impl SyncLane {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        let bounds = self.limits_for(context)?;
         let guard = self.gate.reserve(&self.noise_policy(expected))?;
         let secured = guard.noise_initiator(key, stream).await?;
-        Ok(session.run(admit(secured, |_| true)?).await?)
+        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
     }
 
     /// Dial a Noise-over-TCP peer at an address the caller supplies, require
@@ -223,13 +284,29 @@ impl SyncLane {
         expected: PeerID,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
+        let bounds = self.limits_for(&IngressContext::noise())?;
         let guard = self.gate.reserve(&self.noise_policy(Some(expected)))?;
         let tcp = guard
             .run(TcpStream::connect(addr))
             .await?
             .map_err(|error| TransportError::Backend(format!("connect: {error}")))?;
         let secured = guard.noise_initiator(key, tcp).await?;
-        Ok(session.run(admit(secured, |_| true)?).await?)
+        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
+    }
+}
+
+/// Derive an outbound session's bounds once its carrier has reported. A
+/// refusal frees the lease before any byte is written.
+fn bounds_or_refuse(
+    bounds: Result<StreamSyncLimits, StreamSyncError>,
+    guard: SetupGuard,
+) -> Result<(StreamSyncLimits, SetupGuard), SyncLaneError> {
+    match bounds {
+        Ok(bounds) => Ok((bounds, guard)),
+        Err(error) => {
+            guard.refused();
+            Err(error.into())
+        },
     }
 }
 

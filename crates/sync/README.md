@@ -31,6 +31,17 @@ first; `murm_sync::sync_lane::SyncLane` (feature `sync-lane`)
 does that through the shared setup gate for native iroh security, Noise over a
 carrier's stream and Noise over TCP.
 
+The lane also picks the bounds. Each session's carrier facts (reliable, frame
+ceiling, rate class, metered, on `IngressContext`) give `StreamSyncLimits`
+through `StreamSyncLimits::for_carrier`: unknown and broadband keep the
+defaults, constrained (I2P) and narrowband (packet radio) get smaller frames
+and budgets and longer deadlines, and a metered carrier quarters the budget.
+`SyncLane::with_overrides` takes the owner's `StreamSyncOverrides`, which
+replace any derived value. A carrier that says its stream may drop or reorder
+bytes is refused with `StreamSyncError::Unreliable`; overrides never lift
+that. Sessions receive their bounds from the lane, so `StreamSession::run`
+takes them as an argument.
+
 ## Catalogue advertisement carrier
 
 `advertisements::Advertisements` joins caller-selected gossip over the existing

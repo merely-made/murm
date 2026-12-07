@@ -6,7 +6,7 @@
 
 //! Carrier-observed facts for the initiator of an outbound session.
 
-use crate::{Alpn, PeerID};
+use crate::{Alpn, IngressContext, PeerID};
 
 /// An outbound stream and the carrier facts its initiator can honestly bind.
 ///
@@ -14,6 +14,9 @@ use crate::{Alpn, PeerID};
 /// proves that identity to the responder. A local routing key alone does not
 /// establish this: Reticulum reports no initiator identity and supplies its
 /// real shared link instead. Unknown adapters leave both facts absent.
+///
+/// `context` is the record an accepted session carries as its ingress: the
+/// carrier and the facts it knows about the stream, absent when unknown.
 #[derive(Debug)]
 pub struct OutboundSession<S> {
     /// The bidirectional stream.
@@ -24,6 +27,8 @@ pub struct OutboundSession<S> {
     pub authenticated_initiator: Option<PeerID>,
     /// The real link identifier shared by both ends, if available.
     pub shared_link: Option<[u8; 16]>,
+    /// The carrier and what it knows about this stream.
+    pub context: IngressContext,
 }
 
 impl<S> OutboundSession<S> {
@@ -33,12 +38,14 @@ impl<S> OutboundSession<S> {
         protocol: Alpn,
         authenticated_initiator: Option<PeerID>,
         shared_link: Option<[u8; 16]>,
+        context: IngressContext,
     ) -> Self {
         Self {
             stream,
             protocol,
             authenticated_initiator,
             shared_link,
+            context,
         }
     }
 

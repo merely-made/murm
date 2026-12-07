@@ -36,7 +36,7 @@ mod wire;
 
 use muniment::MemoryBackend;
 use murm_sync::sync_lane::SyncLaneError;
-use murm_sync::{StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
+use murm_sync::{StreamSyncError, StreamSyncOutcome};
 use stickleback::OperationProcessor;
 use stickleback::edition::{
     Edition, EditionChain, EditionError, EditionId, EditionLimits, EditionPolicy,
@@ -113,7 +113,6 @@ pub struct Resolved {
 pub struct Resolver {
     carriers: Vec<Box<dyn Carrier>>,
     edition: EditionLimits,
-    sync: StreamSyncLimits,
     exhaustive: bool,
 }
 
@@ -129,7 +128,6 @@ impl Resolver {
         Self {
             carriers: Vec::new(),
             edition: EditionLimits::default(),
-            sync: StreamSyncLimits::default(),
             exhaustive: false,
         }
     }
@@ -185,7 +183,6 @@ impl Resolver {
                     key,
                     store: store.clone(),
                     processor: processor.clone(),
-                    limits: self.sync,
                 };
                 let result = match carrier.pull(&route, &ask, session).await {
                     Ok(outcome) => self.judge(&store, &key, address.pin(), outcome).await,

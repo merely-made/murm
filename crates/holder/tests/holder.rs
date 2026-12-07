@@ -25,7 +25,7 @@ use stickleback::edition::{
 };
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
-use transport::{PeerID, Transport};
+use transport::{IngressContext, PeerID, Transport};
 
 fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -123,12 +123,7 @@ async fn publisher_serves(
     let served = async {
         let accepted = transport.accept(release_alpn()).await.unwrap();
         lane()
-            .serve_noise(
-                &noise,
-                accepted.into_stream(),
-                |_| true,
-                publisher.store.session(),
-            )
+            .serve_noise_accepted(&noise, accepted, |_| true, publisher.store.session())
             .await
     };
     let _ = tokio::time::timeout(Duration::from_secs(10), served).await;
@@ -143,7 +138,7 @@ async fn holder_serves(
     let served = async {
         let accepted = transport.accept(release_alpn()).await.unwrap();
         lane()
-            .serve_noise(&noise, accepted.into_stream(), |_| true, node.service())
+            .serve_noise_accepted(&noise, accepted, |_| true, node.service())
             .await
     };
     let _ = tokio::time::timeout(Duration::from_secs(10), served).await;
@@ -372,7 +367,7 @@ async fn a_holder_refuses_editions_not_signed_by_the_log_key() {
     let serve = async {
         let accepted = liar_t.accept(release_alpn()).await.unwrap();
         let _ = lane()
-            .serve_noise(&key(134), accepted.into_stream(), |_| true, liar)
+            .serve_noise_accepted(&key(134), accepted, |_| true, liar)
             .await;
     };
     let (acquired, ()) = tokio::join!(holder.acquire(&resolver, wanted.log(), &[]), serve);
@@ -441,7 +436,13 @@ async fn noise_tcp_holder_acquires_and_acknowledges() {
             return;
         };
         let _ = lane()
-            .serve_noise(&publisher_key, tcp, |_| true, publisher.store.session())
+            .serve_noise(
+                &publisher_key,
+                tcp,
+                &IngressContext::noise(),
+                |_| true,
+                publisher.store.session(),
+            )
             .await;
     };
     let hint = Hint::parse(&format!(
@@ -466,7 +467,13 @@ async fn noise_tcp_holder_acquires_and_acknowledges() {
             return;
         };
         let _ = lane()
-            .serve_noise(&holder_key, tcp, |_| true, holder.service())
+            .serve_noise(
+                &holder_key,
+                tcp,
+                &IngressContext::noise(),
+                |_| true,
+                holder.service(),
+            )
             .await;
     };
     let mut replication = publisher.replication(vec![id_of(&key(5)).to_bytes()]);
@@ -495,7 +502,13 @@ async fn noise_tcp_holder_acquires_and_acknowledges() {
             tokio::time::timeout(Duration::from_secs(10), other.accept()).await
         {
             let _ = lane()
-                .serve_noise(&key(8), tcp, |_| true, impostor.service())
+                .serve_noise(
+                    &key(8),
+                    tcp,
+                    &IngressContext::noise(),
+                    |_| true,
+                    impostor.service(),
+                )
                 .await;
         }
     };

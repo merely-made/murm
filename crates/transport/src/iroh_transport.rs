@@ -52,7 +52,7 @@ use crate::iroh_carrier::bounded_accept::AcceptQueues;
 use crate::iroh_carrier::open_connections::OpenConnections;
 use crate::iroh_carrier::{BoundedAcceptHandle, IrohStream, hold};
 use crate::peer_route::PeerPath;
-use crate::{AcceptedSession, Alpn, PeerID, Transport, TransportError};
+use crate::{AcceptedSession, Alpn, IngressContext, PeerID, Transport, TransportError};
 use network::salted_alpn;
 use outcome::Outcomes;
 use protocols::{AcceptLoop, Protocols};
@@ -355,6 +355,7 @@ impl Transport for IrohTransport {
             alpn,
             Some(self.peer_id),
             None,
+            IngressContext::iroh(),
         ))
     }
 }

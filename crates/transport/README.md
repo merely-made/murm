@@ -23,8 +23,8 @@ their contents are re-exported at the crate root, so a caller writes
 | Source | Contents |
 | --- | --- |
 | `transport` | The `Transport` trait |
-| `accepted` | `AcceptedSession<S>`, `IngressContext`, `IngressInterfaceId`, `TransportKind` |
-| `OutboundSession<S>` | Outbound stream with honest initiator authentication and shared-link facts |
+| `accepted` | `AcceptedSession<S>`, `IngressContext`, `IngressInterfaceId`, `TransportKind`, `RateClass` |
+| `OutboundSession<S>` | Outbound stream with honest initiator authentication, shared-link facts and the same `IngressContext` an accepted session carries |
 | `iroh_transport` (feature `iroh`) | `IrohTransport`, `IrohTransportBuilder`, `AddressSigner`, `ConnectionOutcome`, `NetworkId`, `network::salted_alpn`; root re-exports `IrohStream`, `BindIps`, `parse_ticket` and `RelayUrl` |
 | `memory` | `MemoryTransport::pair(a, b)`, the in-process test fixture |
 | `peer_id` | `PeerID` (newtype over `Ed25519PublicKey`; `from_public_key`, `public_key`, `to_bytes`, `from_bytes`) |
@@ -66,6 +66,18 @@ prove to the responder; Reticulum reports no initiator identity and its actual
 shared link. `OutboundSession::proof_binding()` (`notochord` feature) produces
 the same common carrier context as the responder's acceptance. A local routing
 key alone is never evidence that the far end authenticated it.
+
+`IngressContext` also carries four optional carrier facts: `reliable`,
+`frame_ceiling`, `rate` (`RateClass`: narrowband, constrained, broadband) and
+`metered`. A carrier fills what it knows and leaves the rest absent. iroh,
+memory, Noise over TCP and in-process streams report reliable; I2P reports
+reliable and constrained; Reticulum reports reliable on its reliable-link lane
+and, once a packet interface is attached, narrowband, and unreliable for
+best-effort links. Best-effort Reticulum over TCP alone reports nothing, since
+a path past the first hop may cross a bearer this end cannot see. The default
+`connect_session` reports `TransportKind::Unreported` with no facts. With the
+`reticulum` feature the crate re-exports `retinue`, for drivers of
+`attach_packet_interface`.
 
 The Noise `*_with_facts` APIs preserve the existing wire while exposing the
 verified role-ordered Ed25519 participants, exact profile/version and fresh

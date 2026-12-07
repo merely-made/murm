@@ -49,6 +49,7 @@ pub use builder::ReticulumTransportBuilder;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -63,7 +64,8 @@ use retinue::hash::AddressHash;
 use retinue::identity::Identity;
 
 use crate::{
-    AcceptedSession, Alpn, IngressContext, IngressInterfaceId, PeerID, Transport, TransportError,
+    AcceptedSession, Alpn, IngressContext, IngressInterfaceId, PeerID, RateClass, Transport,
+    TransportError,
 };
 
 use self::announce::{build_app_data, recover_peer_id};
@@ -108,6 +110,9 @@ pub struct ReticulumTransport {
     inbound: HashMap<Alpn, Arc<TokioMutex<mpsc::UnboundedReceiver<InboundLink>>>>,
     connect_timeout: Duration,
     reliable_links: bool,
+    /// Set once a packet interface is attached. Packet bearers are radios or
+    /// stand-ins for them: narrowband, and lossy under best-effort links.
+    packet_bearer: AtomicBool,
     /// Background driver tasks (accept router, announce listener, announce
     /// sender), aborted on drop.
     tasks: Vec<JoinHandle<()>>,
@@ -253,6 +258,7 @@ impl ReticulumTransport {
             inbound,
             connect_timeout,
             reliable_links,
+            packet_bearer: AtomicBool::new(false),
             tasks,
         })
     }
@@ -262,8 +268,33 @@ impl ReticulumTransport {
     /// The caller owns the physical driver. Tulle's packet-radio bridge, a
     /// deterministic test link, or another bearer can drive this same seam
     /// without putting serial ports or PHY policy into Murm.
+    ///
+    /// From then on every session reports the narrowband rate class, and under
+    /// best-effort links reports that it may drop bytes: a lost packet on a
+    /// best-effort link is a hole in the stream.
     pub fn attach_packet_interface(&self) -> Interface {
+        self.packet_bearer.store(true, Ordering::Release);
         self.endpoint.attach_interface()
+    }
+
+    /// Add what this carrier knows to a session's context.
+    ///
+    /// Reliable links deliver every byte in order. Best-effort links over TCP
+    /// alone report nothing, because a path past the first hop may cross a
+    /// lossy bearer this end cannot see. With a packet interface attached,
+    /// best-effort links may drop, and the rate class is narrowband.
+    fn with_facts(&self, context: IngressContext) -> IngressContext {
+        let packet = self.packet_bearer.load(Ordering::Acquire);
+        let mut context = context;
+        if self.reliable_links {
+            context = context.with_reliable(true);
+        } else if packet {
+            context = context.with_reliable(false);
+        }
+        if packet {
+            context = context.with_rate(RateClass::Narrowband);
+        }
+        context
     }
 
     /// Queue one announce for every ALPN registered on this transport.
@@ -464,7 +495,18 @@ impl Transport for ReticulumTransport {
     ) -> Result<crate::OutboundSession<ReticulumStream>, TransportError> {
         let stream = self.connect(peer, alpn.clone()).await?;
         let link = stream.link_id();
-        Ok(crate::OutboundSession::new(stream, alpn, None, Some(link)))
+        // The outbound interface is the router's choice, unknown here.
+        let context = self.with_facts(IngressContext {
+            link: Some(link),
+            ..IngressContext::bare(crate::TransportKind::Reticulum)
+        });
+        Ok(crate::OutboundSession::new(
+            stream,
+            alpn,
+            None,
+            Some(link),
+            context,
+        ))
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<ReticulumStream>, TransportError> {
@@ -482,7 +524,10 @@ impl Transport for ReticulumTransport {
                 // initiator. Reporting `None` is the honest answer; a session
                 // proof supplies the application identity later (plan D6).
                 None,
-                IngressContext::reticulum(inbound.interface, *inbound.link.as_bytes()),
+                self.with_facts(IngressContext::reticulum(
+                    inbound.interface,
+                    *inbound.link.as_bytes(),
+                )),
             )),
             None => Err(TransportError::Closed),
         }

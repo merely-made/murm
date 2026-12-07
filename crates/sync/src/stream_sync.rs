@@ -149,16 +149,23 @@ pub enum StreamSyncError {
     /// The protocol or the stream failed.
     #[error("stream sync protocol: {0}")]
     Protocol(String),
+    /// The carrier said the stream may drop or reorder bytes. Catch-up needs
+    /// every byte in order, so the session is refused rather than upgraded.
+    #[error("stream sync refused: the carrier may drop or reorder bytes")]
+    Unreliable,
 }
 
 /// Something that can run one sync session over a stream the caller secured.
 ///
 /// Carrier lanes take this instead of naming [`StreamSync`]'s type parameters.
+/// The caller supplies the bounds: a [`SyncLane`](crate::sync_lane::SyncLane)
+/// derives them from the carrier's facts and the owner's overrides.
 pub trait StreamSession {
-    /// Run the session to its end.
+    /// Run the session to its end within `limits`.
     fn run<St>(
         self,
         stream: St,
+        limits: StreamSyncLimits,
     ) -> impl Future<Output = Result<StreamSyncOutcome, StreamSyncError>>
     where
         St: AsyncRead + AsyncWrite + Unpin;
@@ -168,7 +175,6 @@ pub trait StreamSession {
 pub struct StreamSync<S, L, E, A> {
     topic: Topic,
     store: S,
-    limits: StreamSyncLimits,
     accept: A,
     _types: PhantomData<fn() -> (L, E)>,
 }
@@ -181,11 +187,10 @@ where
     /// Prepare a session. `L` and `E` cannot be inferred from a store that
     /// serves every log id, so a call site pins them:
     /// `StreamSync::<_, u64, (), _>::new(..)`.
-    pub fn new(topic: impl Into<Topic>, store: S, limits: StreamSyncLimits, accept: A) -> Self {
+    pub fn new(topic: impl Into<Topic>, store: S, accept: A) -> Self {
         Self {
             topic: topic.into(),
             store,
-            limits,
             accept,
             _types: PhantomData,
         }
@@ -204,11 +209,14 @@ where
     A: FnMut(Operation<E>) -> Fut,
     Fut: Future<Output = bool>,
 {
-    async fn run<St>(mut self, stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+    async fn run<St>(
+        mut self,
+        stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
-        let limits = self.limits;
         let fault = Fault::default();
         let codec = CborCodec::<TopicLogSyncMessage<L>>::new(
             limits.max_frame_bytes,

@@ -72,8 +72,9 @@ pub trait Transport: Send + Sync {
 
     /// Open an outbound stream while retaining its common proof-binding facts.
     ///
-    /// The default adapter has no knowledge of carrier authentication or link
-    /// identity and therefore reports neither. Carriers that establish those
+    /// The default adapter has no knowledge of carrier authentication, link
+    /// identity or carrier facts and therefore reports none of them, under
+    /// [`TransportKind::Unreported`](crate::TransportKind::Unreported). Carriers that establish those
     /// facts override this method. Callers must not infer them from
     /// [`Self::local_peer_id`], which may be only a routing identity.
     fn connect_session(
@@ -83,7 +84,13 @@ pub trait Transport: Send + Sync {
     ) -> impl Future<Output = Result<OutboundSession<Self::Stream>, TransportError>> + Send {
         async move {
             let stream = self.connect(peer, alpn.clone()).await?;
-            Ok(OutboundSession::new(stream, alpn, None, None))
+            Ok(OutboundSession::new(
+                stream,
+                alpn,
+                None,
+                None,
+                crate::IngressContext::bare(crate::TransportKind::Unreported),
+            ))
         }
     }
 
@@ -151,6 +158,10 @@ mod tests {
             .unwrap();
         assert_eq!(outbound.authenticated_initiator, None);
         assert_eq!(outbound.shared_link, None);
+        assert_eq!(
+            outbound.context,
+            crate::IngressContext::bare(crate::TransportKind::Unreported)
+        );
         assert_eq!(outbound.protocol, alpn);
         assert_eq!(right.accept(alpn).await.unwrap().peer, Some(local));
     }

@@ -13,131 +13,17 @@
 
 #![cfg(feature = "sync-lane")]
 
-use std::collections::HashSet;
+mod support;
+
 use std::time::Duration;
 
-use identity::Ed25519Keypair;
-use muniment::MemoryBackend;
-use murm_sync::sync_lane::{SyncLane, SyncLaneError};
-use murm_sync::{StreamSession, StreamSync, StreamSyncLimits, StreamSyncOutcome, processor_accept};
-use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
-use stickleback::{
-    Admission, MunimentStore, OperationPolicy, OperationProcessor, Reject, StoreTarget,
-};
+use murm_sync::sync_lane::SyncLaneError;
+use murm_sync::{StreamSession, StreamSyncLimits, StreamSyncOutcome};
+use p2panda_core::{SigningKey, Topic};
 use transport::memory::MemoryTransport;
-use transport::security::SetupLimits;
-use transport::{Alpn, PeerID, Transport};
+use transport::{Alpn, IngressContext, Transport};
 
-type Store = MunimentStore<MemoryBackend, ()>;
-
-const PROTOCOL: &str = "mere/release-sync/v1";
-
-#[derive(Clone)]
-struct Policy {
-    topic: Topic,
-    authors: HashSet<VerifyingKey>,
-}
-
-impl OperationPolicy<()> for Policy {
-    type LogId = u64;
-
-    fn admit(&self, operation: &Operation<()>) -> Result<Admission<u64>, Reject> {
-        if !self.authors.contains(&operation.header.verifying_key) {
-            return Err(Reject::new("author", "not a releaser"));
-        }
-        Ok(Admission::keep(StoreTarget::new(self.topic.clone(), 0)))
-    }
-}
-
-struct Peer {
-    topic: Topic,
-    store: Store,
-    processor: OperationProcessor<MemoryBackend, (), Policy>,
-}
-
-impl Peer {
-    fn new(topic: &Topic, authors: &[&SigningKey]) -> Self {
-        let store = Store::new(MemoryBackend::new());
-        let policy = Policy {
-            topic: topic.clone(),
-            authors: authors.iter().map(|key| key.verifying_key()).collect(),
-        };
-        Self {
-            topic: topic.clone(),
-            processor: OperationProcessor::new(store.clone(), policy),
-            store,
-        }
-    }
-
-    async fn author(&self, key: &SigningKey, count: u32) {
-        let mut backlink: Option<Hash> = None;
-        for seq in 0..count {
-            let payload = format!("release {seq}");
-            let header = Header::<()>::builder()
-                .body(payload.as_bytes())
-                .seq_num(seq)
-                .backlink(backlink)
-                .build(key, ());
-            let op = Operation {
-                hash: header.hash(),
-                header,
-                body: Some(Body::from_bytes(payload.as_bytes())),
-            };
-            backlink = Some(op.hash);
-            self.store
-                .insert_indexed_operation(&self.topic, &op, &0u64)
-                .await
-                .unwrap();
-        }
-    }
-
-    fn session(&self) -> impl StreamSession {
-        StreamSync::<_, u64, (), _>::new(
-            self.topic.clone(),
-            self.store.clone(),
-            StreamSyncLimits::new(1 << 20, 1 << 26, Duration::from_secs(30)).unwrap(),
-            processor_accept(self.processor.clone()),
-        )
-    }
-
-    async fn count(&self) -> usize {
-        self.store.operation_count().await.unwrap()
-    }
-}
-
-/// Two peers, each holding operations the other lacks.
-async fn halves() -> (Peer, Peer) {
-    let topic = Topic::random();
-    let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
-    let (left, right) = (
-        Peer::new(&topic, &[&ada, &bea]),
-        Peer::new(&topic, &[&ada, &bea]),
-    );
-    left.author(&ada, 3).await;
-    right.author(&bea, 2).await;
-    (left, right)
-}
-
-async fn converged(left: &Peer, right: &Peer) {
-    assert_eq!(left.count().await, 5);
-    assert_eq!(right.count().await, 5);
-}
-
-fn lane() -> SyncLane {
-    SyncLane::new(Alpn::new(PROTOCOL), 4, SetupLimits::default())
-}
-
-fn key(seed: u8) -> Ed25519Keypair {
-    Ed25519Keypair::from_seed([seed; 32])
-}
-
-fn id_of(key: &Ed25519Keypair) -> PeerID {
-    PeerID::from_public_key(key.public_key())
-}
-
-fn done(outcome: Result<StreamSyncOutcome, SyncLaneError>) -> StreamSyncOutcome {
-    outcome.expect("lane session")
-}
+use support::*;
 
 #[tokio::test]
 async fn memory_peers_converge_through_the_gate() {
@@ -149,12 +35,7 @@ async fn memory_peers_converge_through_the_gate() {
     let server = async {
         let accepted = mem_b.accept(Alpn::new(PROTOCOL)).await.unwrap();
         server_lane
-            .serve_noise(
-                &server_key,
-                accepted.into_stream(),
-                |_| true,
-                right.session(),
-            )
+            .serve_noise_accepted(&server_key, accepted, |_| true, right.session())
             .await
     };
     let dial = dial_lane.dial_noise(
@@ -184,7 +65,13 @@ async fn noise_over_loopback_tcp_converges_from_an_explicit_address() {
     let server = async {
         let (tcp, _) = listener.accept().await.unwrap();
         server_lane
-            .serve_noise(&server_key, tcp, |_| true, right.session())
+            .serve_noise(
+                &server_key,
+                tcp,
+                &IngressContext::noise(),
+                |_| true,
+                right.session(),
+            )
             .await
     };
     let dial = dial_lane.dial_noise_tcp(addr, &dialer_key, id_of(&server_key), left.session());
@@ -204,7 +91,13 @@ async fn an_unexpected_responder_key_is_refused_before_any_sync() {
     let server = async {
         let (tcp, _) = listener.accept().await.unwrap();
         server_lane
-            .serve_noise(&server_key, tcp, |_| true, right.session())
+            .serve_noise(
+                &server_key,
+                tcp,
+                &IngressContext::noise(),
+                |_| true,
+                right.session(),
+            )
             .await
     };
     let dial = dial_lane.dial_noise_tcp(addr, &dialer_key, id_of(&wrong), left.session());
@@ -224,7 +117,13 @@ async fn the_owner_rule_refuses_an_authenticated_peer() {
     let server = async {
         let (tcp, _) = listener.accept().await.unwrap();
         server_lane
-            .serve_noise(&server_key, tcp, |_| false, right.session())
+            .serve_noise(
+                &server_key,
+                tcp,
+                &IngressContext::noise(),
+                |_| false,
+                right.session(),
+            )
             .await
     };
     let dial = dial_lane.dial_noise_tcp(addr, &dialer_key, id_of(&server_key), left.session());
@@ -249,12 +148,7 @@ async fn an_out_of_policy_operation_is_declined_over_noise() {
     let server = async {
         let accepted = mem_b.accept(Alpn::new(PROTOCOL)).await.unwrap();
         server_lane
-            .serve_noise(
-                &server_key,
-                accepted.into_stream(),
-                |_| true,
-                honest.session(),
-            )
+            .serve_noise_accepted(&server_key, accepted, |_| true, honest.session())
             .await
     };
     let dial = dial_lane.dial_noise(
@@ -315,12 +209,7 @@ mod reticulum {
                     .expect("accept timed out")
                     .expect("accept");
             server_lane
-                .serve_noise(
-                    &server_key,
-                    accepted.into_stream(),
-                    |_| true,
-                    right.session(),
-                )
+                .serve_noise_accepted(&server_key, accepted, |_| true, right.session())
                 .await
         };
         let dial = dial_lane.dial_noise(
@@ -353,6 +242,7 @@ mod iroh_carrier {
         async fn run<S>(
             self,
             mut stream: S,
+            _limits: StreamSyncLimits,
         ) -> Result<StreamSyncOutcome, murm_sync::StreamSyncError>
         where
             S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,

@@ -24,7 +24,7 @@ use stickleback::edition::{
 };
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
-use transport::{PeerID, Transport};
+use transport::{IngressContext, PeerID, Transport};
 
 fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -103,12 +103,7 @@ async fn serve_memory(
     let served = async {
         let accepted = transport.accept(release_alpn()).await.unwrap();
         lane()
-            .serve_noise(
-                &holder_key,
-                accepted.into_stream(),
-                |_| true,
-                holder.session(),
-            )
+            .serve_noise_accepted(&holder_key, accepted, |_| true, holder.session())
             .await
     };
     let _ = tokio::time::timeout(Duration::from_secs(10), served).await;
@@ -216,7 +211,11 @@ mod hostile {
     }
 
     impl StreamSession for Liar {
-        async fn run<St>(self, mut stream: St) -> Result<StreamSyncOutcome, StreamSyncError>
+        async fn run<St>(
+            self,
+            mut stream: St,
+            limits: StreamSyncLimits,
+        ) -> Result<StreamSyncOutcome, StreamSyncError>
         where
             St: AsyncRead + AsyncWrite + Unpin,
         {
@@ -227,10 +226,9 @@ mod hostile {
             StreamSync::<_, u64, EditionExt, _>::new(
                 edition_topic(&self.wanted),
                 self.store,
-                StreamSyncLimits::default(),
                 |_| std::future::ready(false),
             )
-            .run(stream)
+            .run(stream, limits)
             .await
         }
     }
@@ -260,7 +258,7 @@ async fn a_holder_serving_another_logs_editions_under_the_wanted_name_is_decline
     let serve = async {
         let accepted = holder_t.accept(release_alpn()).await.unwrap();
         let _ = lane()
-            .serve_noise(&key(2), accepted.into_stream(), |_| true, liar)
+            .serve_noise_accepted(&key(2), accepted, |_| true, liar)
             .await;
     };
     let (refused, ()) = tokio::join!(resolver.resolve(&address, &[]), serve);
@@ -289,7 +287,13 @@ async fn noise_tcp_holder_from_a_hint_resolves_and_the_wrong_key_refuses() {
                 return;
             };
             let _ = lane()
-                .serve_noise(&server_key, tcp, |_| true, holder.session())
+                .serve_noise(
+                    &server_key,
+                    tcp,
+                    &IngressContext::noise(),
+                    |_| true,
+                    holder.session(),
+                )
                 .await;
         }
     };
@@ -469,12 +473,7 @@ async fn reticulum_reader_finds_the_holder_that_announced_the_keys_name() {
             .expect("accept timed out")
             .unwrap();
         lane_for(&alpn)
-            .serve_noise(
-                &holder_key,
-                accepted.into_stream(),
-                |_| true,
-                holder.session(),
-            )
+            .serve_noise_accepted(&holder_key, accepted, |_| true, holder.session())
             .await
     };
     let resolver = Resolver::new()
