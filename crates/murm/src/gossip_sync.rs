@@ -131,19 +131,19 @@ impl Murm<IrohOverlay> {
         // Reconciles operations missed while a peer was away; the injected
         // `accept` closure ingests each received operation (idempotent with the
         // gossip lane, so a post arriving on both lands once). Only built when
-        // the transport has a gossip overlay, which LogSync rides for
-        // peer-sampling. murm publishes on the gossip lane, not the joined
+        // the transport has a gossip overlay, whose neighbours are the
+        // space's peers. murm publishes on the gossip lane, not the joined
         // session's live lane; `JoinedSpace` keeps the session alive and
         // `SyncedCabal` stays `Sync` (comms's `CabalSink` bound).
-        let joined = match self.transport().sync_parts() {
-            Some((endpoint, gossip_actor)) => {
+        let joined = match self.transport().space_parts() {
+            Some((host, peers)) => {
                 let store = self.conversation_engine().sync_store(&cabal_id)?;
                 let accept_engine = Arc::clone(self.conversation_engine());
                 let joined = JoinedSpace::join::<_, u64, _, _>(
+                    &host,
+                    &peers,
                     stickleback::lane_id("murm/cabal/v1", cabal_id),
                     store,
-                    endpoint,
-                    gossip_actor,
                     cabal_id,
                     move |op| {
                         let accept_engine = Arc::clone(&accept_engine);

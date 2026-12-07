@@ -105,11 +105,11 @@ impl ThreadLocalActor for DiscoverySession {
                     .await?;
                 let (tx, rx) = connection.open_bi().await?;
                 (connection, tx, rx)
-            }
+            },
             DiscoverySessionRole::Accept { connection } => {
                 let (tx, rx) = connection.accept_bi().await?;
                 (connection, tx, rx)
-            }
+            },
         };
 
         // Establish bi-directional QUIC stream as part of the direct connection and use our
@@ -131,12 +131,12 @@ impl ThreadLocalActor for DiscoverySession {
                 let result = protocol.alice(&mut tx, &mut rx).await?;
                 connection.closed().await;
                 result
-            }
+            },
             Role::Bob => {
                 let result = protocol.bob(&mut tx, &mut rx).await?;
                 connection.close(0u32.into(), b"done");
                 result
-            }
+            },
         };
 
         // Inform manager about our results.

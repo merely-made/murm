@@ -190,7 +190,7 @@ impl ThreadLocalActor for MdnsActor {
 
                 state.handle = Some(handle);
                 state.service = Some(mdns);
-            }
+            },
             ToMdns::DiscoveredEndpointInfo {
                 endpoint_id,
                 endpoint_addr,
@@ -253,16 +253,16 @@ impl ThreadLocalActor for MdnsActor {
                                 "updating address book failed with error: {err:#?}"
                             );
                         }
-                    }
+                    },
                     Err(err) => {
                         trace!(
                             %endpoint_id,
                             "ignore discovered endpoint addr from mdns service, it contains unparseable user data: {err:#?}"
                         );
                         return Ok(());
-                    }
+                    },
                 }
-            }
+            },
             ToMdns::UpdateNodeInfo(node_info) => {
                 trace!("received updated node info");
                 let Ok(endpoint_addr) = TryInto::<iroh::EndpointAddr>::try_into(node_info.clone())
@@ -289,7 +289,7 @@ impl ThreadLocalActor for MdnsActor {
                         .expect("exists at this point")
                         .publish(&EndpointData::from(endpoint_addr).with_user_data(user_data));
                 }
-            }
+            },
         }
 
         Ok(())

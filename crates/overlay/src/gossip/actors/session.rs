@@ -173,11 +173,11 @@ impl ThreadLocalActor for GossipSession {
                     nodes,
                     session_id,
                 });
-            }
+            },
             ToGossipSession::ProcessEvent(event) => match event {
                 IrohEvent::Lagged => {
                     warn!("gossip session actor: missed messages - dropping gossip event")
-                }
+                },
                 IrohEvent::Received(msg) => {
                     let bytes = msg.content.into();
                     let delivered_from = to_verifying_key(msg.delivered_from);
@@ -192,7 +192,7 @@ impl ThreadLocalActor for GossipSession {
                         topic,
                         session_id,
                     });
-                }
+                },
                 IrohEvent::NeighborUp(peer) => {
                     let node_id = to_verifying_key(peer);
                     let session_id = myself.get_id();
@@ -201,7 +201,7 @@ impl ThreadLocalActor for GossipSession {
                         node_id,
                         session_id,
                     });
-                }
+                },
                 IrohEvent::NeighborDown(peer) => {
                     let node_id = to_verifying_key(peer);
                     let session_id = myself.get_id();
@@ -210,7 +210,7 @@ impl ThreadLocalActor for GossipSession {
                         node_id,
                         session_id,
                     });
-                }
+                },
                 // We've already matched on all variants but need the wildcard because
                 // `iroh_gossip::api::Event` is marked as `#[non_exhaustive]`.
                 _ => (),
@@ -225,7 +225,7 @@ impl ThreadLocalActor for GossipSession {
                 let _ = state
                     .gossip_joiner_actor
                     .cast(ToGossipJoiner::JoinNodes(nodes));
-            }
+            },
         }
 
         Ok(())
@@ -245,7 +245,7 @@ impl ThreadLocalActor for GossipSession {
                 } else if actor_id == state.gossip_receiver_actor.get_id() {
                     trace!(%actor_id, "received ready from gossip receiver",)
                 }
-            }
+            },
             // We're not interested in respawning a terminated actor in the context of a gossip
             // session. We simply process any queued messages in the remaining actor and stop the
             // session. The main gossip actor will be alerted of the session outcome by a
@@ -264,7 +264,7 @@ impl ThreadLocalActor for GossipSession {
                     .drain_children_and_wait(Some(Duration::from_millis(100)))
                     .await;
                 myself.stop(Some("lost connection to gossip overlay".to_string()));
-            }
+            },
             SupervisionEvent::ActorFailed(actor, panic_msg) => {
                 let actor_id = actor.get_id();
                 if actor_id == state.gossip_sender_actor.get_id() {
@@ -277,7 +277,7 @@ impl ThreadLocalActor for GossipSession {
                     .drain_children_and_wait(Some(Duration::from_millis(100)))
                     .await;
                 myself.stop(Some("lost connection to gossip overlay".to_string()));
-            }
+            },
             _ => (),
         }
 

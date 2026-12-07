@@ -160,26 +160,26 @@ impl AddressLookup for AddressBookDiscovery {
                                     Ok(endpoint_addr) => {
                                         let info = EndpointInfo::from(endpoint_addr);
                                         Some(Ok(AddressLookupItem::new(info, PROVENANCE, None)))
-                                    }
+                                    },
                                     Err(_) => {
                                         // No iroh-related transport information was available,
                                         // ignore this event and wait ..
                                         None
-                                    }
+                                    },
                                 }
-                            }
+                            },
                             None => {
                                 // No node info was available in the address book yet, ignore this
                                 // event and wait ..
                                 None
-                            }
+                            },
                         }
                     })
                     .boxed(),
                 Err(err) => {
                     warn!("failed resolving address due to actor error: {err:#?}");
                     futures_util::stream::once(async { Err(err) }).boxed()
-                }
+                },
             }
         }
         .instrument(span);

@@ -198,7 +198,7 @@ const GOSSIP_TOPIC_MIX_VALUE: [u8; 32] = [
     229, 93, 143, 227, 97, 61, 38, 202, 63, 250, 26, 233,
 ];
 
-/// The gossip overlay topic a `LogSync` session joins for a sync topic:
+/// The gossip topic a joined space samples peers on ([`GossipPeers`](crate::GossipPeers)):
 /// `BLAKE3(topic ++ mix)`. Tag peers with this, not the raw sync topic.
 pub fn sync_overlay_topic(sync_topic: [u8; 32]) -> [u8; 32] {
     let hash = p2panda_core::Hash::digest(

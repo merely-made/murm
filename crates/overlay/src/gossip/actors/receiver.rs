@@ -82,7 +82,7 @@ impl ThreadLocalActor for GossipReceiver {
 
                 // Invoke the handler to wait for the next event on the receiver.
                 let _ = myself.cast(ToGossipReceiver::WaitForEvent);
-            }
+            },
             ToGossipReceiver::WaitForEvent => {
                 if let Some(receiver) = &mut state.receiver
                     && let Some(received) = receiver.next().await
@@ -91,18 +91,18 @@ impl ThreadLocalActor for GossipReceiver {
                         Ok(event) => {
                             // Send the event up the chain for processing.
                             let _ = state.session_ref.cast(ToGossipSession::ProcessEvent(event));
-                        }
+                        },
                         Err(err) => {
                             error!("gossip receiver actor: {}", err);
                             myself.stop(Some("channel closed".to_string()));
                             return Ok(());
-                        }
+                        },
                     }
                 }
 
                 // Invoke the handler to wait for the next event on the receiver.
                 let _ = myself.cast(ToGossipReceiver::WaitForEvent);
-            }
+            },
         }
 
         Ok(())

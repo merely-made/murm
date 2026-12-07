@@ -6,10 +6,10 @@
 
 //! Catch-up and live sync over any ordered byte stream.
 //!
-//! [`StreamSync`] runs p2panda-sync's `TopicLogSync` protocol, the same one
-//! p2panda-net drives for [`JoinedSpace`](crate::JoinedSpace), over anything
+//! [`StreamSync`] runs p2panda-sync's `TopicLogSync` protocol over anything
 //! that is `AsyncRead + AsyncWrite`: a memory duplex, a Reticulum link, a
-//! Noise-secured TCP socket. A session catches up and ends, or, made with
+//! Noise-secured TCP socket. [`JoinedSpace`](crate::JoinedSpace) runs one live
+//! session per peer on it. A session catches up and ends, or, made with
 //! [`StreamSync::live`], stays open and carries new operations both ways (see
 //! [`crate::live`]). No gossip. The protocol is symmetric, so one call serves
 //! both the dialer and the acceptor.
@@ -28,9 +28,8 @@
 //!
 //! ## Ingestion
 //!
-//! Each received operation goes to the injected `accept` closure, exactly as
-//! with [`SyncedSpace::drive`](crate::SyncedSpace::drive): the closure verifies
-//! and stores, and returns whether the operation counted. The protocol itself
+//! Each received operation goes to the injected `accept` closure, which
+//! verifies and stores it and returns whether it counted. The protocol itself
 //! checks nothing about an operation beyond decoding its header. Use
 //! [`processor_accept`] to route through a stickleback `OperationProcessor`,
 //! which verifies the signature and body hash and then asks the domain policy.

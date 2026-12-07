@@ -178,17 +178,15 @@ impl ThreadLocalActor for GossipManager {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ToGossipManager::RegisterProtocol => {
-                state
-                    .endpoint
-                    .accept(
-                        iroh_gossip::ALPN,
-                        state
-                            .gossip
-                            .as_ref()
-                            .expect("gossip was initialised when actor started")
-                            .clone(),
-                    );
-            }
+                state.endpoint.accept(
+                    iroh_gossip::ALPN,
+                    state
+                        .gossip
+                        .as_ref()
+                        .expect("gossip was initialised when actor started")
+                        .clone(),
+                );
+            },
             ToGossipManager::Subscribe(topic, nodes, reply) => {
                 // Channel to receive messages from the user (to the gossip overlay).
                 let (to_gossip_tx, to_gossip_rx) = mpsc::channel(128);
@@ -267,7 +265,7 @@ impl ThreadLocalActor for GossipManager {
 
                 // Return sender / receiver pair to the user.
                 let _ = reply.send((to_gossip_tx, from_gossip_tx));
-            }
+            },
             ToGossipManager::Unsubscribe(topic) => {
                 trace!(
                     node_id = state.my_node_id.fmt_short(),
@@ -291,7 +289,7 @@ impl ThreadLocalActor for GossipManager {
                     .await?;
 
                 let _ = state.events_tx.send(GossipEvent::Left { topic });
-            }
+            },
             ToGossipManager::JoinNodes(topic, nodes) => {
                 // Convert p2panda public keys to iroh endpoint ids.
                 let nodes: Vec<iroh::EndpointId> = nodes
@@ -302,7 +300,7 @@ impl ThreadLocalActor for GossipManager {
                 if let Some(session) = state.sessions.sessions_by_topic.get(&topic) {
                     let _ = session.cast(ToGossipSession::JoinNodes(nodes.clone()));
                 }
-            }
+            },
             ToGossipManager::ReceivedMessage { bytes, topic, .. } => {
                 if let Some((_, from_gossip_tx)) = state.sessions.gossip_senders.get(&topic) {
                     // Only forward the received message if there are active subscribers.
@@ -310,7 +308,7 @@ impl ThreadLocalActor for GossipManager {
                         warn!(topic = %topic.fmt_short(), "failed to forward gossip message to subscribers");
                     }
                 }
-            }
+            },
             ToGossipManager::Joined {
                 topic,
                 nodes,
@@ -330,7 +328,7 @@ impl ThreadLocalActor for GossipManager {
                 state.neighbours.insert(topic, nodes.clone());
 
                 let _ = state.events_tx.send(GossipEvent::Joined { topic, nodes });
-            }
+            },
             ToGossipManager::NeighborUp {
                 node_id,
                 session_id,
@@ -349,7 +347,7 @@ impl ThreadLocalActor for GossipManager {
                 });
 
                 neighbors.insert(node_id);
-            }
+            },
             ToGossipManager::NeighborDown {
                 node_id,
                 session_id,
@@ -368,22 +366,22 @@ impl ThreadLocalActor for GossipManager {
                 });
 
                 neighbors.remove(&node_id);
-            }
+            },
             ToGossipManager::Events(reply) => {
                 let _ = reply.send(state.events_tx.subscribe());
-            }
+            },
             ToGossipManager::EventsWithNeighbours(topic, reply) => {
                 let events = state.events_tx.subscribe();
                 let neighbours = state.neighbours.get(&topic).cloned().unwrap_or_default();
                 let _ = reply.send((events, neighbours));
-            }
+            },
             ToGossipManager::Shutdown => {
                 if let Some(gossip) = state.gossip.take()
                     && let Err(err) = gossip.shutdown().await
                 {
                     warn!("failed to gracefully shut down iroh gossip: {err:?}");
                 }
-            }
+            },
         }
 
         Ok(())
@@ -405,7 +403,7 @@ impl ThreadLocalActor for GossipManager {
                         "received ready from gossip session",
                     );
                 }
-            }
+            },
             SupervisionEvent::ActorFailed(actor, panic_msg) => {
                 // NOTE: We do not respawn the session if it fails. Instead, we simply drop the
                 // gossip message sender to the user. The user is expected to handle the error on
@@ -429,7 +427,7 @@ impl ThreadLocalActor for GossipManager {
                     // Drop all state associated with the failed gossip session.
                     state.drop_topic_state(&actor_id, &topic);
                 }
-            }
+            },
             _ => (),
         }
 

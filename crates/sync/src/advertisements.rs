@@ -157,10 +157,10 @@ mod tests {
             max_bytes: 32,
             pending: 2,
         };
-        let sender = Advertisements::join(alice.sync_parts().unwrap().1, topic, limits)
+        let sender = Advertisements::join(alice.gossip().unwrap().clone(), topic, limits)
             .await
             .unwrap();
-        let receiver = Advertisements::join(bob.sync_parts().unwrap().1, topic, limits)
+        let receiver = Advertisements::join(bob.gossip().unwrap().clone(), topic, limits)
             .await
             .unwrap();
         assert!(sender.publish(vec![0; 33]).await.is_err());

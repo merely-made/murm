@@ -97,10 +97,10 @@ impl ThreadLocalActor for TestActor {
         match message {
             ToTestActor::Echo(value, reply) => {
                 let _ = reply.send(value);
-            }
+            },
             ToTestActor::Panic => {
                 panic!("aaaaah!");
-            }
+            },
         }
 
         Ok(())

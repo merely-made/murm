@@ -322,14 +322,12 @@ impl ThreadLocalActor for DiscoveryManager {
         match message {
             ToDiscoveryManager::Initiate => {
                 // Accept incoming "discovery protocol" connection requests.
-                state
-                    .endpoint
-                    .accept(
-                        DISCOVERY_PROTOCOL_ID,
-                        DiscoveryProtocolHandler {
-                            manager_ref: myself.clone(),
-                        },
-                    );
+                state.endpoint.accept(
+                    DISCOVERY_PROTOCOL_ID,
+                    DiscoveryProtocolHandler {
+                        manager_ref: myself.clone(),
+                    },
+                );
 
                 // Watch for topic changes of our node (to find out if user subscribed to a new
                 // topic) and watch for transport info changing. If yes, we want to reset the
@@ -383,7 +381,7 @@ impl ThreadLocalActor for DiscoveryManager {
                 });
 
                 state.watch_handle = Some(handle);
-            }
+            },
             ToDiscoveryManager::InitiateSession(remote_node_id, walker_ref) => {
                 // Check if this node became stale in the meantime and cancel session if so.
                 if state.is_stale(remote_node_id).await {
@@ -426,7 +424,7 @@ impl ThreadLocalActor for DiscoveryManager {
                     role: SessionRole::Initiated,
                     remote_node_id,
                 });
-            }
+            },
             ToDiscoveryManager::AcceptSession(remote_node_id, connection) => {
                 // TODO: Have a max. of concurrently running discovery sessions.
                 let session_id = state.next_session_id();
@@ -463,7 +461,7 @@ impl ThreadLocalActor for DiscoveryManager {
                     role: SessionRole::Accepted,
                     remote_node_id,
                 });
-            }
+            },
             ToDiscoveryManager::OnSuccess(session_ref, discovery_result) => {
                 state.metrics.successful_discovery_sessions += 1;
 
@@ -504,7 +502,7 @@ impl ThreadLocalActor for DiscoveryManager {
                             result: discovery_result,
                             duration,
                         });
-                    }
+                    },
                     DiscoverySessionInfo::Accepted { remote_node_id, .. } => {
                         let _ = state.events_tx.send(DiscoveryEvent::SessionEnded {
                             role: SessionRole::Accepted,
@@ -512,9 +510,9 @@ impl ThreadLocalActor for DiscoveryManager {
                             result: discovery_result,
                             duration,
                         });
-                    }
+                    },
                 }
-            }
+            },
             ToDiscoveryManager::OnFailure(session_ref, err) => {
                 state.metrics.failed_discovery_sessions += 1;
 
@@ -545,7 +543,7 @@ impl ThreadLocalActor for DiscoveryManager {
                             duration,
                             reason: err.to_string(),
                         });
-                    }
+                    },
                     DiscoverySessionInfo::Accepted { remote_node_id, .. } => {
                         let _ = state.events_tx.send(DiscoveryEvent::SessionFailed {
                             role: SessionRole::Accepted,
@@ -553,18 +551,18 @@ impl ThreadLocalActor for DiscoveryManager {
                             duration,
                             reason: err.to_string(),
                         });
-                    }
+                    },
                 }
-            }
+            },
             ToDiscoveryManager::Events(reply) => {
                 let _ = reply.send(state.events_tx.subscribe());
-            }
+            },
             ToDiscoveryManager::ResetWalkers => {
                 state.walkers_reset.notify_waiters();
-            }
+            },
             ToDiscoveryManager::Metrics(reply) => {
                 let _ = reply.send(state.metrics.clone());
-            }
+            },
         }
         Ok(())
     }
@@ -582,7 +580,7 @@ impl ThreadLocalActor for DiscoveryManager {
                 // Shutting down a walker means we're shutting down the discovery system,
                 // including this manager.
                 myself.stop(Some("walker shutting down".into()));
-            }
+            },
             SupervisionEvent::ActorFailed(actor_cell, err) => {
                 if state.walkers.contains_key(&actor_cell.get_id()) {
                     // If an walker actor failed, we're expecting a bug in our system and escalate
@@ -596,7 +594,7 @@ impl ThreadLocalActor for DiscoveryManager {
                 if let Some(info) = state.sessions.get(&actor_cell.get_id()) {
                     myself.send_message(ToDiscoveryManager::OnFailure(info.session_ref(), err))?;
                 }
-            }
+            },
             _ => (),
         }
 
@@ -622,17 +620,17 @@ async fn insert_address_book(
                 if is_new_info {
                     newly_learned_transport_infos += 1;
                 }
-            }
+            },
             Err(AddressBookError::NodeInfo(_)) => {
                 // If this insertion fails we know that some of the given information was
                 // invalid (eg. wrong signature) and we stop here as we can't trust this node.
                 //
                 // TODO: Later we want to "report" this node as misbehaving.
                 return newly_learned_transport_infos;
-            }
+            },
             Err(_) => {
                 return 0;
-            }
+            },
         }
     }
 

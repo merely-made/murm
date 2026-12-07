@@ -70,12 +70,12 @@ impl ThreadLocalActor for GossipSender {
                 // Any messages sent to this actor in the meantime are queued and processed once
                 // the join signal is received.
                 let _ = joined.await;
-            }
+            },
             ToGossipSender::Broadcast(bytes) => {
                 if let Some(sender) = &mut state.sender {
                     sender.broadcast(bytes.into()).await?;
                 }
-            }
+            },
         }
         Ok(())
     }

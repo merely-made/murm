@@ -18,7 +18,7 @@ use crate::addrs::{NodeInfo, NodeMetrics, TransportAddress, TrustedTransportInfo
 use crate::discovery::DiscoveryConfig;
 use crate::iroh_endpoint::CarrierHandle;
 use crate::iroh_mdns::MdnsDiscoveryMode;
-use crate::{AddressBook, Discovery, Gossip, LogSync, MdnsDiscovery, NetworkId, NodeId};
+use crate::{AddressBook, Discovery, Gossip, MdnsDiscovery, NetworkId, NodeId};
 
 mod carrier;
 
@@ -190,7 +190,6 @@ pub struct TestNode {
     pub endpoint: CarrierHandle,
     pub discovery: Discovery,
     pub gossip: Gossip,
-    pub log_sync: LogSync<SqliteStore, TestLogId, TestExtensions>,
 }
 
 impl TestNode {
@@ -257,12 +256,6 @@ impl TestNode {
             .await
             .unwrap();
 
-        let log_sync: LogSync<SqliteStore, u64, ()> =
-            LogSync::builder(client.store.clone(), endpoint.clone(), gossip.clone())
-                .spawn()
-                .await
-                .unwrap();
-
         Self {
             args,
             client,
@@ -271,7 +264,6 @@ impl TestNode {
             discovery,
             endpoint,
             gossip,
-            log_sync,
         }
     }
 

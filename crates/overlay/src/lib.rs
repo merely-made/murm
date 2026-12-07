@@ -6,8 +6,8 @@
     reason = "https://github.com/p2panda/p2panda/issues/1458"
 )]
 
-//! p2panda's overlay (address book, discovery, gossip, mDNS and log sync) running on an iroh
-//! endpoint it does not own.
+//! p2panda's overlay (address book, discovery, gossip and mDNS) running on an iroh endpoint it
+//! does not own.
 //!
 //! This crate is p2panda-net's networking modules, moved into Murm with their file layout and
 //! licence. Upstream binds its own iroh endpoint; here a host binds it and implements the small
@@ -163,17 +163,11 @@
 //! For these use-cases `p2panda-net` offers a gossip protocol to broadcast ephemeral messages to
 //! all online nodes interested in the same topic.
 //!
-//! ### Eventual Consistent local-first [`LogSync`]
+//! ### Log sync moved to `murm-sync`
 //!
-//! In local-first applications we want to converge towards the same state eventually, which
-//! requires nodes to catch up on missed messages - independent of if they've been offline or
-//! not.
-//!
-//! `p2panda-net` comes with a default `LogSync` protocol implementation which uses p2panda's
-//! **append-only log** Base Convergent Data Type (CDT).
-//!
-//! After initial sync finished, nodes switch to **live-mode** to directly push new messages to the
-//! network using a gossip protocol.
+//! Upstream's `LogSync` manager and its sync hooks were removed here (murm_under_p2mere B4).
+//! `murm-sync`'s `JoinedSpace` runs the same `TopicLogSync` protocol on every carrier, with
+//! gossip neighbours from this overlay as one source of peers.
 //!
 //! ### Local [`MdnsDiscovery`] finding nearby devices
 //!
@@ -248,7 +242,6 @@ pub mod iroh_endpoint;
 pub mod iroh_mdns;
 #[cfg(feature = "supervisor")]
 pub mod supervisor;
-pub mod sync;
 #[cfg(any(test, feature = "test_utils"))]
 #[doc(hidden)]
 pub mod test_utils;
@@ -268,8 +261,6 @@ pub use iroh_mdns::MdnsDiscovery;
 #[cfg(feature = "supervisor")]
 #[doc(inline)]
 pub use supervisor::Supervisor;
-#[doc(inline)]
-pub use sync::LogSync;
 
 /// Identifer for a node in the network.
 ///

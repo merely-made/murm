@@ -1,0 +1,355 @@
+// Copyright 2026 Mark Alan Boykin
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+
+//! A joined space converges the same way on every carrier
+//! (murm_under_p2mere B4).
+//!
+//! Three peers in a line: Ada and Cyd each know only Bo, and Bo knows no
+//! one. Ada and Cyd dial Bo; Bo syncs with both because they dialed in.
+//! History each side wrote before joining reaches all three, and an
+//! operation Ada publishes afterwards reaches Cyd only through Bo's relay.
+//! Only the carrier changes between the tests.
+
+#![cfg(all(feature = "reticulum", feature = "i2p"))]
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use identity::UnassociatedKeypair;
+use murm_sync::sync_lane::space_sync_alpn;
+use murm_sync::{IrohOverlay, JoinedSpace, PeerList, SpaceHost, SpacePeer, sync_overlay_topic};
+use p2panda_core::{Operation, SigningKey, Topic};
+use transport::i2p::fixture::SamFixture;
+use transport::i2p::{I2pSession, Key, TunnelProfile};
+use transport::i2p_transport::I2pTransport;
+use transport::retinue::endpoint::Endpoint;
+use transport::retinue::identity::PrivateIdentity;
+use transport::{
+    IrohTransport, NetworkStampPolicy, PeerID, ReticulumInterface, ReticulumTransport, Transport,
+};
+
+use support::*;
+
+const LANE: &[u8] = b"murm/test/space-converge/v1";
+
+fn accept(
+    peer: &Peer,
+) -> impl FnMut(Operation<()>) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>> + Send + 'static
+{
+    let processor = peer.processor.clone();
+    move |operation| {
+        let processor = processor.clone();
+        Box::pin(async move {
+            processor
+                .process(&operation)
+                .await
+                .is_ok_and(|outcome| outcome.inserted())
+        })
+    }
+}
+
+async fn wait_for(peers: &[&Peer], count: usize, what: &str) {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            let mut all = true;
+            for peer in peers {
+                all &= peer.count().await == count;
+            }
+            if all {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} timed out"));
+}
+
+/// Ada, Bo and Cyd on `hosts`, in a line through Bo, whose session key is
+/// `bo`.
+async fn line_converges(hosts: [SpaceHost; 3], bo: SpacePeer) {
+    let topic = Topic::random();
+    let (ada_key, cyd_key) = (SigningKey::generate(), SigningKey::generate());
+    let peers = [
+        Peer::new(&topic, &[&ada_key, &cyd_key]),
+        Peer::new(&topic, &[&ada_key, &cyd_key]),
+        Peer::new(&topic, &[&ada_key, &cyd_key]),
+    ];
+    let ada_head = peers[0].author(&ada_key, 3).await;
+    peers[2].author(&cyd_key, 2).await.unwrap();
+
+    let to_bo = PeerList::new();
+    to_bo.add(bo);
+    let nobody = PeerList::new();
+    let mut joined = Vec::new();
+    for (index, (host, peer)) in hosts.iter().zip(&peers).enumerate() {
+        let source = if index == 1 { &nobody } else { &to_bo };
+        let space = JoinedSpace::<()>::join::<_, u64, _, _>(
+            host,
+            source,
+            LANE,
+            peer.store.clone(),
+            topic,
+            accept(peer),
+        )
+        .await
+        .expect("join");
+        joined.push(space);
+    }
+    let refs: Vec<&Peer> = peers.iter().collect();
+    wait_for(&refs, 5, "catch-up").await;
+
+    let late = peers[0].write(&ada_key, 3, ada_head).await;
+    joined[0].publish(late).unwrap();
+    wait_for(&refs, 6, "relay through Bo").await;
+    assert!(joined[2].ops_received() >= 4, "Cyd counted what reached it");
+    assert!(
+        joined
+            .iter()
+            .all(|space| space.sync_status().sync_rounds >= 1)
+    );
+
+    tokio::time::timeout(Duration::from_secs(20), async {
+        for space in joined {
+            space.leave_and_wait().await.unwrap();
+        }
+    })
+    .await
+    .expect("spaces released their stores");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_converges_over_iroh() {
+    let mut carriers = Vec::new();
+    for seed in [61u8, 62, 63] {
+        carriers.push(Arc::new(
+            IrohTransport::builder_from_seed_ref(&[seed; 32])
+                .loopback()
+                .alpns(vec![space_sync_alpn()])
+                .bind()
+                .await
+                .expect("bind iroh"),
+        ));
+    }
+    let bo_addr = carriers[1].endpoint_addr().await.unwrap();
+    for index in [0, 2] {
+        carriers[index].add_peer(bo_addr.clone()).await.unwrap();
+    }
+    let bo = SpacePeer::new(carriers[1].local_peer_id());
+    let hosts = carriers.iter().map(|c| SpaceHost::native(Arc::clone(c)));
+    line_converges(hosts.collect::<Vec<_>>().try_into().unwrap(), bo).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_converges_over_reticulum() {
+    let port = 47_895;
+    let hub = Endpoint::new(PrivateIdentity::from_secret_bytes(&[8u8; 64]));
+    hub.set_network_stamp_policy(NetworkStampPolicy::rns_1_6_0());
+    hub.enable_routing();
+    hub.listen_tcp(format!("127.0.0.1:{port}").parse().unwrap())
+        .await
+        .expect("hub listens");
+    let mut hosts = Vec::new();
+    let mut ids = Vec::new();
+    for seed in [64u8, 65, 66] {
+        let carrier = ReticulumTransport::builder(&key(seed))
+            .network_stamps(NetworkStampPolicy::rns_1_6_0())
+            .alpns(vec![space_sync_alpn()])
+            .interfaces(vec![ReticulumInterface::TcpClient {
+                addr: format!("127.0.0.1:{port}").parse().unwrap(),
+            }])
+            .announce_interval(Duration::from_secs(1))
+            .connect_timeout(Duration::from_secs(30))
+            .bind()
+            .await
+            .expect("bind reticulum");
+        ids.push(carrier.local_peer_id());
+        // The Mere convention: the transport identity is the session key.
+        hosts.push(SpaceHost::noise(Arc::new(carrier), key(seed)));
+    }
+    line_converges(hosts.try_into().unwrap(), SpacePeer::new(ids[1])).await;
+    drop(hub);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_converges_over_i2p() {
+    let fixture = SamFixture::start().await;
+    let session = |publish: bool| {
+        let bridge = fixture.bridge();
+        async move {
+            I2pSession::create(
+                bridge,
+                Key::Transient,
+                TunnelProfile::new(2, 2, 2, publish).unwrap(),
+                Duration::from_secs(2),
+            )
+            .await
+            .expect("sam session")
+        }
+    };
+    let bo = I2pTransport::new(
+        session(true).await,
+        &UnassociatedKeypair::generate(),
+        vec![space_sync_alpn()],
+    );
+    let ticket = bo.ticket().unwrap();
+    let mut dialers = Vec::new();
+    for _ in 0..2 {
+        let dialer = I2pTransport::new(
+            session(false).await,
+            &UnassociatedKeypair::generate(),
+            vec![],
+        )
+        .with_connect_timeout(Duration::from_secs(5));
+        dialer.add_peer_ticket(&ticket).expect("ticket");
+        dialers.push(dialer);
+    }
+    // On I2P the carrier id is the destination, not the session key.
+    let bo_peer = SpacePeer {
+        carrier: bo.local_peer_id(),
+        key: Some(id_of(&key(68))),
+    };
+    let [ada, cyd]: [I2pTransport; 2] = dialers.try_into().ok().unwrap();
+    let hosts = [
+        SpaceHost::noise(Arc::new(ada), key(67)),
+        SpaceHost::noise(Arc::new(bo), key(68)),
+        SpaceHost::noise(Arc::new(cyd), key(69)),
+    ];
+    line_converges(hosts, bo_peer).await;
+    fixture.shutdown().await;
+}
+
+/// Two peers that each list the other dial at once; both keep the session
+/// the smaller id dialed, and stay live on it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn peers_that_dial_each_other_keep_one_session() {
+    let mut carriers = Vec::new();
+    for seed in [72u8, 73] {
+        carriers.push(Arc::new(
+            IrohTransport::builder_from_seed_ref(&[seed; 32])
+                .loopback()
+                .alpns(vec![space_sync_alpn()])
+                .bind()
+                .await
+                .expect("bind iroh"),
+        ));
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let addr = carriers[to].endpoint_addr().await.unwrap();
+        carriers[from].add_peer(addr).await.unwrap();
+    }
+    let topic = Topic::random();
+    let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
+    let sides = [
+        Peer::new(&topic, &[&ada, &bea]),
+        Peer::new(&topic, &[&ada, &bea]),
+    ];
+    let ada_head = sides[0].author(&ada, 3).await;
+    sides[1].author(&bea, 2).await;
+    let mut joined = Vec::new();
+    for (index, side) in sides.iter().enumerate() {
+        let other = PeerList::new();
+        other.add(SpacePeer::new(carriers[1 - index].local_peer_id()));
+        let host = SpaceHost::native(Arc::clone(&carriers[index]));
+        joined.push(
+            JoinedSpace::<()>::join::<_, u64, _, _>(
+                &host,
+                &other,
+                LANE,
+                side.store.clone(),
+                topic,
+                accept(side),
+            )
+            .await
+            .expect("join"),
+        );
+    }
+    let refs: Vec<&Peer> = sides.iter().collect();
+    wait_for(&refs, 5, "mutual catch-up").await;
+    // Past the redial interval: a losing session that kept redialing would
+    // churn here, and the live one must still carry a new operation.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let late = sides[0].write(&ada, 3, ada_head).await;
+    joined[0].publish(late).unwrap();
+    wait_for(&refs, 6, "live after the tie-break").await;
+    assert_eq!(
+        joined[1].sync_status().sync_rounds,
+        1,
+        "one session, caught up once"
+    );
+    for space in joined {
+        space.leave_and_wait().await.unwrap();
+    }
+}
+
+/// The overlay's own host, with gossip neighbours as the peer source: what
+/// a Mere node runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gossip_neighbours_converge_through_the_overlay_host() {
+    let topic = Topic::random();
+    let mount = |seed: u8| async move {
+        let carrier = Arc::new(
+            IrohTransport::builder_from_seed_ref(&[seed; 32])
+                .loopback()
+                .bind()
+                .await
+                .expect("bind iroh"),
+        );
+        IrohOverlay::builder()
+            .gossip()
+            .mount(carrier)
+            .await
+            .expect("mount")
+    };
+    let (left, right) = (mount(70).await, mount(71).await);
+    left.add_peer(right.endpoint_addr().await.unwrap())
+        .await
+        .unwrap();
+    right
+        .add_peer(left.endpoint_addr().await.unwrap())
+        .await
+        .unwrap();
+    let overlay = sync_overlay_topic(*topic.as_bytes());
+    left.set_topics(right.local_peer_id(), &[overlay])
+        .await
+        .unwrap();
+    right
+        .set_topics(left.local_peer_id(), &[overlay])
+        .await
+        .unwrap();
+
+    let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
+    let sides = [
+        Peer::new(&topic, &[&ada, &bea]),
+        Peer::new(&topic, &[&ada, &bea]),
+    ];
+    sides[0].author(&ada, 3).await;
+    sides[1].author(&bea, 2).await;
+    let mut joined = Vec::new();
+    for (overlay, side) in [&left, &right].into_iter().zip(&sides) {
+        let (host, peers) = overlay.space_parts().expect("gossip is on");
+        joined.push(
+            JoinedSpace::<()>::join::<_, u64, _, _>(
+                &host,
+                &peers,
+                LANE,
+                side.store.clone(),
+                topic,
+                accept(side),
+            )
+            .await
+            .expect("join"),
+        );
+    }
+    let refs: Vec<&Peer> = sides.iter().collect();
+    wait_for(&refs, 5, "gossip catch-up").await;
+    for space in joined {
+        space.leave_and_wait().await.unwrap();
+    }
+    let _: PeerID = left.local_peer_id();
+}

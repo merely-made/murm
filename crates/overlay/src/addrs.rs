@@ -93,13 +93,13 @@ impl NodeInfo {
             None => {
                 is_newer = true;
                 self.transports = Some(other)
-            }
+            },
             Some(current) => {
                 if other.timestamp() > current.timestamp() {
                     self.transports = Some(other);
                     is_newer = true;
                 }
-            }
+            },
         }
 
         Ok(is_newer)
@@ -176,7 +176,7 @@ impl p2panda_store::address_book::NodeInfo<NodeId> for NodeInfo {
                 // "Trusted" information is _not_ authenticated and can not be used for discovery
                 // services as the origin of the data can't be verified by other parties.
                 None
-            }
+            },
             None => None,
         }
     }
@@ -450,7 +450,7 @@ impl UnsignedTransportInfo {
                 // which happened before.
                 self.timestamp = previous.timestamp.increment();
                 self
-            }
+            },
             None => self,
         }
     }
@@ -657,7 +657,7 @@ impl Display for TransportAddress {
         match self {
             TransportAddress::Iroh(endpoint_addr) => {
                 write!(f, "[iroh] {:?}", endpoint_addr.addrs)
-            }
+            },
         }
     }
 }

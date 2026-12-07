@@ -65,7 +65,7 @@ impl WalkFromHere {
             } => {
                 *newly_learned_transport_infos as f32
                     / discovery_result.transport_infos.len() as f32
-            }
+            },
             WalkFromHere::FailedSession { .. } => 0.0,
         }
     }
@@ -178,7 +178,7 @@ impl ThreadLocalActor for DiscoveryWalker {
                         {
                             trace!("parent actor not available, probably winding down");
                         }
-                    }
+                    },
                     // When walker replied with no value we can assume that the address book is
                     // empty. In this case delay the next iteration to lower the activity,
                     // hopefully some other process will add entries in the address book soon.
@@ -186,9 +186,9 @@ impl ThreadLocalActor for DiscoveryWalker {
                         time::sleep(NO_RESULTS_DELAY).await;
                         let _ = myself
                             .send_message(ToDiscoveryWalker::NextNode(WalkFromHere::Bootstrap));
-                    }
+                    },
                 }
-            }
+            },
         }
         Ok(())
     }

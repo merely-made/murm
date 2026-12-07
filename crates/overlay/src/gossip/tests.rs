@@ -13,8 +13,8 @@ use tokio_stream::StreamExt;
 use crate::address_book::AddressBook;
 use crate::gossip::api::GossipPublishError;
 use crate::gossip::{DEFAULT_MAX_MESSAGE_SIZE, Gossip, GossipEvent};
-use crate::test_utils::{TestEndpoint, test_address_book_store};
 use crate::test_utils::test_args;
+use crate::test_utils::{TestEndpoint, test_address_book_store};
 
 #[tokio::test]
 async fn joined_and_left_events_are_received() {
@@ -23,8 +23,16 @@ async fn joined_and_left_events_are_received() {
     let mut bat_args = test_args();
     let topic: Topic = [1; 32].into();
 
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
         .config(ant_args.iroh_config.clone())
@@ -104,9 +112,21 @@ async fn join_without_bootstrap() {
     let topic: Topic = [1; 32].into();
 
     // Create address books.
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let cat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let cat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoints.
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
@@ -215,8 +235,16 @@ async fn two_peer_gossip() {
     let topic: Topic = [7; 32].into();
 
     // Create address books.
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoints.
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
@@ -300,9 +328,21 @@ async fn third_peer_joins_non_bootstrap() {
     let topic: Topic = [11; 32].into();
 
     // Create address books.
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let cat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let cat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoints.
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
@@ -432,9 +472,21 @@ async fn three_peer_gossip_with_rejoin() {
     let topic: Topic = [9; 32].into();
 
     // Create address books.
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let cat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let cat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoints.
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
@@ -590,8 +642,16 @@ async fn leave_overlay_on_drop() {
     let mut bat_args = test_args();
     let topic: Topic = [1; 32].into();
 
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
         .config(ant_args.iroh_config.clone())
@@ -730,7 +790,11 @@ async fn large_message_error() {
     let topic = Topic::random();
 
     // Create address book.
-    let address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoint.
     let endpoint = TestEndpoint::builder(address_book.clone())
@@ -784,8 +848,16 @@ async fn receive_message_without_subscribers() {
     let topic: Topic = [8; 32].into();
 
     // Create address books.
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Create endpoints.
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
@@ -861,8 +933,16 @@ async fn member_whose_address_arrives_after_subscribe_is_joined() {
     let bat_args = test_args();
     let topic: Topic = [7; 32].into();
 
-    let ant_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bat_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let ant_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bat_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     let ant_endpoint = TestEndpoint::builder(ant_address_book.clone())
         .config(ant_args.iroh_config.clone())
@@ -920,9 +1000,9 @@ async fn member_whose_address_arrives_after_subscribe_is_joined() {
             match events.recv().await.unwrap() {
                 GossipEvent::Joined { nodes, .. } if nodes.contains(&ant_args.verifying_key) => {
                     break;
-                }
+                },
                 GossipEvent::NeighbourUp { node, .. } if node == ant_args.verifying_key => break,
-                _ => {}
+                _ => {},
             }
         }
     })

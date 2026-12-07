@@ -227,7 +227,7 @@ impl ThreadLocalActor for AddressBookActor {
                 state.refresh_topics_of(&node_info.node_id).await?;
 
                 let _ = reply.send(Ok(result));
-            }
+            },
             ToAddressBookActor::InsertTransportInfo(node_id, transport_info, reply) => {
                 // Check signature of information. Is it authentic?
                 if let Err(err) = transport_info.verify(&node_id) {
@@ -252,10 +252,10 @@ impl ThreadLocalActor for AddressBookActor {
                         state.store.insert_node_info_tx(node_info.clone()).await?;
 
                         let _ = reply.send(Ok(is_newer));
-                    }
+                    },
                     Err(err) => {
                         let _ = reply.send(Err(err));
-                    }
+                    },
                 }
 
                 // Inform subscribers about this update. This will only get notified if it really
@@ -264,7 +264,7 @@ impl ThreadLocalActor for AddressBookActor {
                     .node_watchers
                     .update(&node_info.node_id, Some(node_info.clone()));
                 state.refresh_topics_of(&node_info.node_id).await?;
-            }
+            },
             ToAddressBookActor::WatchNodeInfo(node_id, updates_only, reply) => {
                 let node_info = state.store.node_info(&node_id).await?;
                 let rx = state.node_watchers.subscribe(
@@ -273,7 +273,7 @@ impl ThreadLocalActor for AddressBookActor {
                     WatchedNodeInfo::from_node_info(node_info),
                 );
                 let _ = reply.send(rx);
-            }
+            },
             ToAddressBookActor::WatchTopic(topic, updates_only, reply) => {
                 // Since we don't know where this topic belongs to we need to check both stream
                 // types.
@@ -290,7 +290,7 @@ impl ThreadLocalActor for AddressBookActor {
                     WatchedTopic::from_node_ids(topic, node_ids),
                 );
                 let _ = reply.send(rx);
-            }
+            },
             ToAddressBookActor::WatchNodeTopics(node_id, updates_only, reply) => {
                 let topics = state.topics_for_node(&node_id).await?;
                 let rx = state.node_topics_watchers.subscribe(
@@ -299,7 +299,7 @@ impl ThreadLocalActor for AddressBookActor {
                     WatchedNodeTopics::from_topics(node_id, topics),
                 );
                 let _ = reply.send(rx);
-            }
+            },
             ToAddressBookActor::Report(remote_node_id, outcome) => {
                 let Some(mut node_info) =
                     AddressBookStore::<NodeId, NodeInfo>::node_info(&state.store, &remote_node_id)
@@ -313,10 +313,10 @@ impl ThreadLocalActor for AddressBookActor {
                 match outcome {
                     ConnectionOutcome::Successful => {
                         node_info.metrics.report_successful_connection();
-                    }
+                    },
                     ConnectionOutcome::Failed => {
                         node_info.metrics.report_failed_connection();
-                    }
+                    },
                 }
 
                 let after = node_info.is_stale();
@@ -327,26 +327,26 @@ impl ThreadLocalActor for AddressBookActor {
                             remote_node_id = %remote_node_id.fmt_short(),
                             "mark node as active after being stale"
                         );
-                    }
+                    },
                     (false, true) => {
                         debug!(remote_node_id = %remote_node_id.fmt_short(), "mark node as stale");
-                    }
+                    },
                     _ => (),
                 }
 
                 state.store.insert_node_info_tx(node_info).await?;
-            }
+            },
             ToAddressBookActor::NodeInfo(node_id, reply) => {
                 let result = state.store.node_info(&node_id).await?;
                 let _ = reply.send(result);
-            }
+            },
             ToAddressBookActor::NodeInfosByTopics(topics, reply) => {
                 let result = state.node_infos_by_topics(topics).await?;
                 let _ = reply.send(result);
-            }
+            },
             ToAddressBookActor::SetTopics(node_id, topics) => {
                 state.set_topics_tx(node_id, topics).await?;
-            }
+            },
             ToAddressBookActor::AddTopic(node_id, topic) => {
                 let mut topics =
                     AddressBookStore::<NodeId, NodeInfo>::node_topics(&state.store, &node_id)
@@ -354,7 +354,7 @@ impl ThreadLocalActor for AddressBookActor {
                 if topics.insert(topic) {
                     state.set_topics_tx(node_id, topics).await?;
                 }
-            }
+            },
             ToAddressBookActor::RemoveTopic(node_id, topic) => {
                 let mut topics =
                     AddressBookStore::<NodeId, NodeInfo>::node_topics(&state.store, &node_id)
@@ -362,7 +362,7 @@ impl ThreadLocalActor for AddressBookActor {
                 if topics.remove(&topic) {
                     state.set_topics_tx(node_id, topics).await?;
                 }
-            }
+            },
             ToAddressBookActor::RemoveNodeInfo(node_id, reply) => {
                 let result = AddressBookStore::<NodeId, NodeInfo>::remove_node_info_tx(
                     &state.store,
@@ -370,7 +370,7 @@ impl ThreadLocalActor for AddressBookActor {
                 )
                 .await?;
                 let _ = reply.send(result);
-            }
+            },
             ToAddressBookActor::RemoveOlderThan(duration, reply) => {
                 let result = AddressBookStore::<NodeId, NodeInfo>::remove_older_than_tx(
                     &state.store,
@@ -378,10 +378,10 @@ impl ThreadLocalActor for AddressBookActor {
                 )
                 .await?;
                 let _ = reply.send(result);
-            }
+            },
             ToAddressBookActor::Store(reply) => {
                 let _ = reply.send(state.store.clone());
-            }
+            },
         }
 
         Ok(())

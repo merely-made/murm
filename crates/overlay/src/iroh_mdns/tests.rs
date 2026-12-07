@@ -6,9 +6,9 @@ use p2panda_core::test_utils::setup_logging;
 
 use crate::NetworkId;
 use crate::address_book::AddressBook;
-use crate::test_utils::{TestEndpoint, test_address_book_store};
 use crate::iroh_mdns::{MdnsDiscovery, MdnsDiscoveryMode};
 use crate::test_utils::{ApplicationArguments, test_args_from_seed};
+use crate::test_utils::{TestEndpoint, test_address_book_store};
 
 #[tokio::test]
 async fn mdns_discovery() {
@@ -18,8 +18,16 @@ async fn mdns_discovery() {
     let bob_args = test_args_from_seed([200; 32]);
 
     // Spawn address book (it's a dependency) for both.
-    let alice_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
-    let bob_address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let alice_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
+    let bob_address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     // Spawn both endpoint actors.
     let alice_endpoint = TestEndpoint::builder(alice_address_book.clone())
@@ -103,7 +111,11 @@ async fn mdns_network_separation() {
     let network_b: NetworkId = [22; 32];
 
     let spawn = |args: ApplicationArguments, network_id: NetworkId| async move {
-        let address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+        let address_book = AddressBook::builder()
+            .store(test_address_book_store().await)
+            .spawn()
+            .await
+            .unwrap();
 
         let endpoint = TestEndpoint::builder(address_book.clone())
             .config(args.iroh_config.clone())

@@ -52,7 +52,7 @@ impl ThreadLocalActor for GossipJoiner {
                 if let Some(sender) = &mut state.sender {
                     sender.join_peers(nodes).await?;
                 }
-            }
+            },
         }
         Ok(())
     }

@@ -53,6 +53,7 @@ use transport::{
 
 mod spaces;
 
+pub(crate) use self::spaces::Named;
 pub use self::spaces::{SPACE_SYNC_PROTOCOL, public_space_alpn, space_sync_alpn};
 
 use crate::{
@@ -226,6 +227,20 @@ impl SyncLane {
         server: PeerID,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
+        let (stream, bounds, _) = self.open_native(carrier, server).await?;
+        Ok(session.run(stream, bounds).await?)
+    }
+
+    /// Dial, secure natively and admit an iroh session, returning the stream,
+    /// its bounds and the authenticated peer.
+    async fn open_native<T>(
+        &self,
+        carrier: &T,
+        server: PeerID,
+    ) -> Result<(PreparedStream<IrohStream>, StreamSyncLimits, PeerID), SyncLaneError>
+    where
+        T: Transport<Stream = IrohStream>,
+    {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;
         let policy = ServiceSecurityPolicy::native(
@@ -239,7 +254,8 @@ impl SyncLane {
             .await??;
         let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
         let secured = guard.native(outbound.stream)?;
-        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
+        let (stream, peer) = admit_peer(secured)?;
+        Ok((stream, bounds, peer))
     }
 
     /// Dial `server` on any [`Transport`], run Noise as `key`, require the
@@ -273,19 +289,19 @@ impl SyncLane {
         expected: Option<PeerID>,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let (stream, bounds) = self.open_noise(carrier, server, key, expected).await?;
+        let (stream, bounds, _) = self.open_noise(carrier, server, key, expected).await?;
         Ok(session.run(stream, bounds).await?)
     }
 
-    /// Dial, secure and admit a Noise session, returning the stream and the
-    /// bounds its carrier gives.
+    /// Dial, secure and admit a Noise session, returning the stream, the
+    /// bounds its carrier gives and the authenticated peer.
     async fn open_noise<T: Transport>(
         &self,
         carrier: &T,
         server: PeerID,
         key: &Ed25519Keypair,
         expected: Option<PeerID>,
-    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits), SyncLaneError> {
+    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits, PeerID), SyncLaneError> {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;
         let guard = self.gate.reserve(&self.noise_policy(expected, &context))?;
@@ -294,7 +310,8 @@ impl SyncLane {
             .await??;
         let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
         let secured = guard.noise_initiator(key, outbound.stream).await?;
-        Ok((admit(secured, |_| true)?, bounds))
+        let (stream, peer) = admit_peer(secured)?;
+        Ok((stream, bounds, peer))
     }
 
     /// Run Noise as `key` over a stream the caller opened (an I2P or onion
@@ -354,6 +371,22 @@ fn bounds_or_refuse(
             Err(error.into())
         },
     }
+}
+
+/// Lift the setup limits on an outbound stream, returning the peer it
+/// authenticated.
+fn admit_peer<S>(
+    (stream, facts, guard): Secured<S>,
+) -> Result<(PreparedStream<S>, PeerID), SyncLaneError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Some(peer) = facts.peer() else {
+        guard.refused();
+        return Err(SetupError::Security.into());
+    };
+    guard.admitted()?;
+    Ok((stream, peer))
 }
 
 /// Apply the owner's rule and lift the setup limits. A refusal poisons the

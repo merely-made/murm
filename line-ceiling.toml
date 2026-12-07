@@ -56,11 +56,3 @@ reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fi
 [[exception]]
 path = "crates/overlay/src/gossip/tests.rs"
 reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
-
-[[exception]]
-path = "crates/overlay/src/sync/actors/manager.rs"
-reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15); deleted in B4."
-
-[[exception]]
-path = "crates/overlay/src/sync/log_sync/tests.rs"
-reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15); deleted in B4."

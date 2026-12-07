@@ -243,8 +243,12 @@ impl Gossip {
         topic: Topic,
     ) -> Result<(broadcast::Receiver<GossipEvent>, HashSet<NodeId>), GossipError> {
         let inner = self.inner.read().await;
-        let result = call!(inner.actor_ref, ToGossipManager::EventsWithNeighbours, topic)
-            .map_err(Box::new)?;
+        let result = call!(
+            inner.actor_ref,
+            ToGossipManager::EventsWithNeighbours,
+            topic
+        )
+        .map_err(Box::new)?;
         Ok(result)
     }
 }
@@ -532,9 +536,9 @@ impl Drop for TopicDropGuard {
 mod tests {
     use ractor::thread_local::{ThreadLocalActor, ThreadLocalActorSpawner};
 
+    use crate::AddressBook;
     use crate::gossip::GossipConfig;
     use crate::gossip::actors::GossipManager;
-    use crate::AddressBook;
     use crate::test_utils::{TestEndpoint, test_address_book_store};
 
     use super::TopicDropGuard;

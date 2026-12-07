@@ -93,7 +93,7 @@ impl ThreadLocalActor for GossipHealer {
                 state.node_watcher = Some(node_watcher);
 
                 let _ = myself.cast(ToGossipHealer::WaitForEvent);
-            }
+            },
             ToGossipHealer::WaitForEvent => {
                 let topic_watcher = state
                     .topic_watcher
@@ -143,7 +143,7 @@ impl ThreadLocalActor for GossipHealer {
                 }
 
                 let _ = myself.cast(ToGossipHealer::WaitForEvent);
-            }
+            },
         }
 
         Ok(())

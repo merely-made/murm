@@ -86,7 +86,7 @@ impl ThreadLocalActor for SupervisorActor {
                     .insert(actor_cell.get_id(), ChildActorState::new(child, actor_cell));
 
                 let _ = reply.send(());
-            }
+            },
         }
 
         Ok(())
@@ -101,10 +101,10 @@ impl ThreadLocalActor for SupervisorActor {
         match message {
             SupervisionEvent::ActorStarted(actor_cell) => {
                 trace!(actor_id = %actor_cell.get_id(), "child actor started");
-            }
+            },
             SupervisionEvent::ActorTerminated(actor_cell, _, _) => {
                 trace!(actor_id = %actor_cell.get_id(), "child actor terminated");
-            }
+            },
             SupervisionEvent::ActorFailed(actor_cell, err) => {
                 warn!(actor_id = %actor_cell.get_id(), "child actor failed: {err:?}");
 
@@ -122,7 +122,7 @@ impl ThreadLocalActor for SupervisorActor {
                             child_state.actor_cell = next_actor_cell;
                             state.children.insert(next_actor_id, child_state);
                         }
-                    }
+                    },
                     RestartStrategy::OneForAll => {
                         let mut next_children = HashMap::new();
 
@@ -147,9 +147,9 @@ impl ThreadLocalActor for SupervisorActor {
                         }
 
                         state.children = next_children;
-                    }
+                    },
                 }
-            }
+            },
             _ => (),
         }
 

@@ -1,7 +1,7 @@
 # murm-overlay
 
 p2panda's overlay running on an iroh endpoint Murm binds: address book, mDNS,
-confidential topic discovery, gossip and log sync.
+confidential topic discovery and gossip.
 
 These are p2panda-net's networking modules, moved into Murm with their file
 layout and licence (MIT OR Apache-2.0, unlike the rest of the workspace). The
@@ -16,13 +16,14 @@ the same network id still interoperate.
 host asks for. Each overlay withdraws only the protocols it registered, so a
 late drop leaves a newer overlay on the same carrier alone.
 
-The sync manager is upstream's session rewrite, with fixes for shutdown,
-rejoining and late managers that upstream lacks; the
-[Murm under p2mere](../../design_docs/2026-12-01_murm_under_p2mere_plan.md)
-plan records each one and the test that shows it.
+Upstream's log sync manager was removed (murm_under_p2mere B4, decision 45).
+`murm-sync`'s `JoinedSpace` runs the same `TopicLogSync` protocol on any
+carrier, and takes this overlay's gossip neighbours as one source of peers;
+the [Murm under p2mere](../../design_docs/2026-12-01_murm_under_p2mere_plan.md)
+plan records why.
 
 ## Features
 
 - `supervisor`: supervision of the overlay's actors. Off by default.
 - `test_utils`: a test carrier, SQLite test stores and fixtures for this
-  crate's tests and example. Never on in a host build.
+  crate's tests. Never on in a host build.

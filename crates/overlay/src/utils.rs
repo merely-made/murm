@@ -99,7 +99,7 @@ pub fn connectivity_status(addr: &SocketAddr) -> ConnectivityStatus {
             } else {
                 ConnectivityStatus::Global
             }
-        }
+        },
         IpAddr::V6(ip) => {
             if ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local() {
                 ConnectivityStatus::Local
@@ -108,7 +108,7 @@ pub fn connectivity_status(addr: &SocketAddr) -> ConnectivityStatus {
             } else {
                 ConnectivityStatus::Global
             }
-        }
+        },
     }
 }
 

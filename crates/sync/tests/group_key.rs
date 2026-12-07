@@ -92,10 +92,10 @@ async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
             )
             .await
             .unwrap();
-        let (endpoint, gossip) = a_transport.sync_parts().unwrap();
-        let a_joined = a_lane.join(endpoint, gossip).await.unwrap();
-        let (endpoint, gossip) = b_transport.sync_parts().unwrap();
-        let b_joined = b_lane.join(endpoint, gossip).await.unwrap();
+        let (host, peers) = a_transport.space_parts().unwrap();
+        let a_joined = a_lane.join(&host, &peers).await.unwrap();
+        let (host, peers) = b_transport.space_parts().unwrap();
+        let b_joined = b_lane.join(&host, &peers).await.unwrap();
 
         while b_joined.ops_received() < 1 {
             tokio::time::sleep(Duration::from_millis(50)).await;

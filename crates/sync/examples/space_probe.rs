@@ -172,12 +172,12 @@ async fn main() {
 
     let store = Store::new(MemoryBackend::new());
     let processor = OperationProcessor::new(store.clone(), AnyAuthor(topic.clone()));
-    let (endpoint, gossip) = transport.sync_parts().expect("gossip on");
+    let (host, peers) = transport.space_parts().expect("gossip on");
     let joined = JoinedSpace::join::<_, u64, _, _>(
+        &host,
+        &peers,
         stickleback::lane_id("murm/probe/v1", space),
         store.clone(),
-        endpoint,
-        gossip,
         space,
         move |op: Operation<()>| {
             let processor = processor.clone();

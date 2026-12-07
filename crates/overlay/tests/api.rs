@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use futures_util::StreamExt;
-use p2panda_core::SigningKey;
 use murm_overlay::iroh_mdns::MdnsDiscoveryMode;
-use murm_overlay::sync::SyncSubscription;
 use murm_overlay::test_utils::{TestCarrier, test_address_book_store};
-use murm_overlay::{AddressBook, CarrierHandle, Discovery, Gossip, LogSync, MdnsDiscovery};
-use p2panda_store::SqliteStore;
-use p2panda_sync::protocols::TopicLogSyncEvent;
+use murm_overlay::{AddressBook, CarrierHandle, Discovery, Gossip, MdnsDiscovery};
+use p2panda_core::SigningKey;
 
 #[tokio::test]
 async fn modular_api() {
@@ -54,22 +51,6 @@ async fn modular_api() {
 
     tokio::spawn(async move {
         while let Some(_bytes) = rx.next().await {
-            // ...
-        }
-    });
-
-    let store = SqliteStore::temporary().await;
-
-    let sync = LogSync::<_, u64, _>::builder(store, endpoint, gossip)
-        .spawn()
-        .await
-        .unwrap();
-
-    let handle = sync.stream([1; 32].into(), true).await.unwrap();
-    let mut rx: SyncSubscription<TopicLogSyncEvent<()>> = handle.subscribe().await.unwrap();
-
-    tokio::spawn(async move {
-        while let Some(_event) = rx.next().await {
             // ...
         }
     });

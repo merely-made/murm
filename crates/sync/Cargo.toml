@@ -9,8 +9,9 @@ description = "Shared peer sync sessions over injected endpoints and domain-vali
 readme = "README.md"
 
 [features]
-# `SyncLane`: catch-up sync over any carrier through the shared security gate.
-sync-lane = ["transport/sync-lane", "tokio/net"]
+# `SyncLane` and the space host are always built (murm_under_p2mere B4);
+# the feature stays so existing manifests keep resolving.
+sync-lane = []
 # The lane tests over Reticulum too.
 reticulum = ["sync-lane", "transport/reticulum"]
 # The lane tests over I2P, through the scripted SAM fixture.
@@ -27,10 +28,10 @@ p2panda-sync = { package = "p2mere-sync", version = ">=0.13.0" }
 # The overlay (address book, mDNS, discovery, gossip, log sync), mounted here
 # on the iroh carrier `transport` binds (murm_under_p2mere A3).
 murm-overlay.workspace = true
-transport.workspace = true
+transport = { workspace = true, features = ["sync-lane"] }
 iroh = { version = "1.5.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["io-util", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 # Framing and sink/stream adapters for the carrier-neutral LogSync session.
 bytes = "1"
@@ -54,6 +55,11 @@ required-features = ["sync-lane"]
 [[test]]
 name = "space_join"
 required-features = ["reticulum"]
+
+# A joined space converges over iroh, Reticulum and I2P alike.
+[[test]]
+name = "space_converge"
+required-features = ["reticulum", "i2p"]
 
 # Bounds from carrier facts: iroh, Reticulum on TCP and the lossy oracle.
 [[test]]

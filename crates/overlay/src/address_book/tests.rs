@@ -9,7 +9,11 @@ use crate::{AddressBook, NodeId};
 #[tokio::test]
 async fn add_topic_bug() {
     // Related issue: https://github.com/p2panda/p2panda/issues/946
-    let address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await.unwrap();
+    let address_book = AddressBook::builder()
+        .store(test_address_book_store().await)
+        .spawn()
+        .await
+        .unwrap();
 
     let node_id =
         NodeId::from_str("008136727520488c3755a66e968a1d2ded11eab83d8f5692011963aed788ae15")

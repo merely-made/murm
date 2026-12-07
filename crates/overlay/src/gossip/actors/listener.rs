@@ -65,11 +65,11 @@ impl ThreadLocalActor for GossipListener {
 
                     // Invoke the handler to wait for the next message on the receiver.
                     let _ = myself.cast(ToGossipListener::WaitForMessage);
-                }
+                },
                 None => {
                     trace!("gossip listener actor: user dropped sender - channel closed");
                     myself.stop(Some("receiver channel closed".to_string()));
-                }
+                },
             }
         }
         Ok(())
