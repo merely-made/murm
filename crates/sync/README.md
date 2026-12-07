@@ -21,7 +21,8 @@ consolidation plan, T7.
 
 ## Catch-up over any stream
 
-`StreamSync` runs p2mere-sync's `TopicLogSync` (catch-up only) over any
+`StreamSync` runs p2mere-sync's `TopicLogSync` (catch-up, and live mode
+through `StreamSync::live`) over any
 `AsyncRead + AsyncWrite`, for carriers other than the iroh overlay: it frames
 with its own bounds (frame ceiling, read budget, one deadline) and hands each
 received operation to the caller's `accept` in order, waiting while `accept` is
@@ -45,6 +46,13 @@ narrowband 300 s), and `StreamSyncOverrides::setup_timeout` replaces it. A
 dial sizes setup from `Transport::carrier_context()`, before any stream
 exists, and refuses an unreliable carrier without dialing. Sessions receive their bounds from the lane, so `StreamSession::run`
 takes them as an argument.
+
+A live session (`StreamSync::live()`) stays open after catch-up: its
+`LiveSender` pushes local operations, waits for live mode with `started()` and
+closes the session, and the remote's new operations reach `accept`. Both ends
+must agree to go live, as they agree on the topic. Catch-up keeps its deadline
+and read budget; once live there is no deadline and the budget renews every
+deadline-length window (decision 37).
 
 ## Catalogue advertisement carrier
 

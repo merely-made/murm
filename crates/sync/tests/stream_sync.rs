@@ -92,6 +92,81 @@ fn session(topic: &Topic, peer: &Peer) -> impl StreamSession {
     )
 }
 
+/// Both ends of a live session over a duplex, and their handles.
+fn live(topic: &Topic, peer: &Peer) -> (impl StreamSession, murm_sync::LiveSender<()>) {
+    StreamSync::<_, u64, (), _>::new(
+        topic.clone(),
+        peer.store.clone(),
+        processor_accept(peer.processor.clone()),
+    )
+    .live()
+}
+
+#[tokio::test]
+async fn a_live_session_outlives_the_catch_up_deadline() {
+    let topic = Topic::random();
+    let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
+    let left = peer(&topic, &[&ada, &bea]);
+    let right = peer(&topic, &[&ada, &bea]);
+    let first = signed(&ada, 0, None);
+    left.store
+        .insert_indexed_operation(&topic, &first, &0u64)
+        .await
+        .unwrap();
+    author(&right.store, &topic, &bea, 1).await;
+
+    let limits = StreamSyncLimits::new(1 << 20, 1 << 26, Duration::from_millis(300)).unwrap();
+    let (a, b) = duplex(64 * 1024);
+    let (left_session, left_live) = live(&topic, &left);
+    let (right_session, right_live) = live(&topic, &right);
+    let talk = async {
+        left_live.started().await.unwrap();
+        right_live.started().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let second = signed(&ada, 1, Some(first.hash));
+        left.store
+            .insert_indexed_operation(&topic, &second, &0u64)
+            .await
+            .unwrap();
+        left_live.send(second).await.unwrap();
+        while right.store.operation_count().await.unwrap() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        left_live.close().await.unwrap();
+    };
+    let (l, r, ()) = tokio::join!(
+        left_session.run(a, limits),
+        right_session.run(b, limits),
+        talk
+    );
+    let (l, r) = (l.unwrap(), r.unwrap());
+    assert!(l.live && r.live);
+    assert_eq!(
+        (l.accepted, r.accepted),
+        (1, 2),
+        "catch-up, then one live operation"
+    );
+    assert!(
+        left_live.send(signed(&ada, 2, None)).await.is_err(),
+        "a closed session takes nothing more"
+    );
+}
+
+#[tokio::test]
+async fn a_catch_up_session_never_goes_live() {
+    let topic = Topic::random();
+    let ada = SigningKey::generate();
+    let (left, right) = (peer(&topic, &[&ada]), peer(&topic, &[&ada]));
+    author(&left.store, &topic, &ada, 2).await;
+    let (a, b) = duplex(64 * 1024);
+    let limits = StreamSyncLimits::default();
+    let (l, r) = tokio::join!(
+        session(&topic, &left).run(a, limits),
+        session(&topic, &right).run(b, limits)
+    );
+    assert!(!l.unwrap().live && !r.unwrap().live);
+}
+
 #[tokio::test]
 async fn peers_with_different_halves_converge() {
     let topic = Topic::random();

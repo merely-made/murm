@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use identity::Ed25519Keypair;
 use muniment::MemoryBackend;
 use murm_sync::sync_lane::{SyncLane, SyncLaneError};
-use murm_sync::{StreamSession, StreamSync, StreamSyncOutcome, processor_accept};
+use murm_sync::{LiveSender, StreamSession, StreamSync, StreamSyncOutcome, processor_accept};
 use p2panda_core::{Body, Hash, Header, Operation, SigningKey, Topic, VerifyingKey};
 use stickleback::{
     Admission, MunimentStore, OperationPolicy, OperationProcessor, Reject, StoreTarget,
@@ -63,26 +63,43 @@ impl Peer {
         }
     }
 
-    pub async fn author(&self, key: &SigningKey, count: u32) {
+    /// Write `count` operations to `key`'s log, returning the last one's hash.
+    pub async fn author(&self, key: &SigningKey, count: u32) -> Option<Hash> {
         let mut backlink: Option<Hash> = None;
         for seq in 0..count {
-            let payload = format!("release {seq}");
-            let header = Header::<()>::builder()
-                .body(payload.as_bytes())
-                .seq_num(seq)
-                .backlink(backlink)
-                .build(key, ());
-            let op = Operation {
-                hash: header.hash(),
-                header,
-                body: Some(Body::from_bytes(payload.as_bytes())),
-            };
-            backlink = Some(op.hash);
-            self.store
-                .insert_indexed_operation(&self.topic, &op, &0u64)
-                .await
-                .unwrap();
+            backlink = Some(self.write(key, seq, backlink).await.hash);
         }
+        backlink
+    }
+
+    /// Store one operation in `key`'s log and return it.
+    pub async fn write(&self, key: &SigningKey, seq: u32, backlink: Option<Hash>) -> Operation<()> {
+        let payload = format!("release {seq}");
+        let header = Header::<()>::builder()
+            .body(payload.as_bytes())
+            .seq_num(seq)
+            .backlink(backlink)
+            .build(key, ());
+        let op = Operation {
+            hash: header.hash(),
+            header,
+            body: Some(Body::from_bytes(payload.as_bytes())),
+        };
+        self.store
+            .insert_indexed_operation(&self.topic, &op, &0u64)
+            .await
+            .unwrap();
+        op
+    }
+
+    /// A session that stays live after catch-up, and its handle.
+    pub fn live_session(&self) -> (impl StreamSession, LiveSender<()>) {
+        StreamSync::<_, u64, (), _>::new(
+            self.topic.clone(),
+            self.store.clone(),
+            processor_accept(self.processor.clone()),
+        )
+        .live()
     }
 
     pub fn session(&self) -> impl StreamSession {

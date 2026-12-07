@@ -4,13 +4,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! Catch-up sync over any ordered byte stream.
+//! Catch-up and live sync over any ordered byte stream.
 //!
 //! [`StreamSync`] runs p2panda-sync's `TopicLogSync` protocol, the same one
 //! p2panda-net drives for [`JoinedSpace`](crate::JoinedSpace), over anything
 //! that is `AsyncRead + AsyncWrite`: a memory duplex, a Reticulum link, a
-//! Noise-secured TCP socket. Catch-up only, no live mode and no gossip. The
-//! protocol is symmetric, so one call serves both the dialer and the acceptor.
+//! Noise-secured TCP socket. A session catches up and ends, or, made with
+//! [`StreamSync::live`], stays open and carries new operations both ways (see
+//! [`crate::live`]). No gossip. The protocol is symmetric, so one call serves
+//! both the dialer and the acceptor.
 //!
 //! The caller owns carriage and security. Pass a stream that has already been
 //! secured and admitted; this module opens nothing and trusts nothing it
@@ -50,7 +52,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::codec::Framed;
 
-use crate::stream_codec::{CborCodec, Fault, FaultKind};
+use crate::live::{LiveSender, LiveSession};
+use crate::stream_codec::{CborCodec, Fault, FaultKind, LiveWindow};
 
 /// Hard ceiling for one frame, whatever the caller configures.
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
@@ -129,6 +132,8 @@ pub struct StreamSyncOutcome {
     pub accepted: u64,
     /// Operations `accept` declined: forged, out of policy, stale or repeated.
     pub declined: u64,
+    /// Whether the session went live after catch-up.
+    pub live: bool,
 }
 
 /// Why a session failed.
@@ -171,11 +176,13 @@ pub trait StreamSession {
         St: AsyncRead + AsyncWrite + Unpin;
 }
 
-/// One catch-up session over a topic's logs in `store`.
+/// One sync session over a topic's logs in `store`: catch-up, then live if
+/// made with [`live`](Self::live).
 pub struct StreamSync<S, L, E, A> {
     topic: Topic,
     store: S,
     accept: A,
+    live: Option<LiveSession<E>>,
     _types: PhantomData<fn() -> (L, E)>,
 }
 
@@ -192,8 +199,18 @@ where
             topic: topic.into(),
             store,
             accept,
+            live: None,
             _types: PhantomData,
         }
+    }
+
+    /// Hold the session after catch-up and carry new operations both ways.
+    /// The returned handle pushes local operations and closes the session.
+    #[must_use]
+    pub fn live(mut self) -> (Self, LiveSender<E>) {
+        let (session, sender) = crate::live::channel();
+        self.live = Some(session);
+        (self, sender)
     }
 }
 
@@ -218,37 +235,62 @@ where
         St: AsyncRead + AsyncWrite + Unpin,
     {
         let fault = Fault::default();
+        let window = LiveWindow::new(limits.deadline);
         let codec = CborCodec::<TopicLogSyncMessage<L>>::new(
             limits.max_frame_bytes,
             limits.max_session_bytes,
             fault.clone(),
+            window.clone(),
         );
         let (mut sink, mut messages) = Framed::new(stream, codec).split();
         let (event_tx, mut events) = mpsc::channel(EVENT_BACKLOG);
+        let (live_rx, started) = match self.live {
+            Some(live) => (Some(live.rx), Some(live.started)),
+            None => (None, None),
+        };
         let protocol =
-            TopicLogSync::<Topic, S, L, E>::new(self.topic, self.store.clone(), None, event_tx);
+            TopicLogSync::<Topic, S, L, E>::new(self.topic, self.store.clone(), live_rx, event_tx);
 
         let run = protocol.run(&mut sink, &mut messages);
         let accept = &mut self.accept;
         let drain = async {
             let mut outcome = StreamSyncOutcome::default();
             while let Some(event) = events.recv().await {
-                if let TopicLogSyncEvent::OperationReceived { operation, .. } = event {
-                    outcome.received += 1;
-                    if accept(*operation).await {
-                        outcome.accepted += 1;
-                    } else {
-                        outcome.declined += 1;
-                    }
+                match event {
+                    TopicLogSyncEvent::OperationReceived { operation, .. } => {
+                        outcome.received += 1;
+                        if accept(*operation).await {
+                            outcome.accepted += 1;
+                        } else {
+                            outcome.declined += 1;
+                        }
+                    },
+                    TopicLogSyncEvent::LiveModeStarted => {
+                        window.start();
+                        outcome.live = true;
+                        if let Some(started) = &started {
+                            started.send_replace(true);
+                        }
+                    },
+                    _ => {},
                 }
             }
             outcome
         };
+        // The deadline bounds catch-up. A session that went live before it
+        // expired runs until it is closed.
+        let catch_up_deadline = async {
+            tokio::time::sleep(limits.deadline).await;
+            if window.is_live() {
+                std::future::pending::<()>().await;
+            }
+        };
 
-        let (result, outcome) =
-            tokio::time::timeout(limits.deadline, async { tokio::join!(run, drain) })
-                .await
-                .map_err(|_| StreamSyncError::Deadline)?;
+        let (result, outcome) = tokio::select! {
+            biased;
+            done = async { tokio::join!(run, drain) } => done,
+            () = catch_up_deadline => return Err(StreamSyncError::Deadline),
+        };
 
         match (result, fault.get()) {
             (Ok(()), _) => Ok(outcome),

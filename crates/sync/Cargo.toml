@@ -13,6 +13,8 @@ readme = "README.md"
 sync-lane = ["transport/sync-lane", "tokio/net"]
 # The lane tests over Reticulum too.
 reticulum = ["sync-lane", "transport/reticulum"]
+# The lane tests over I2P, through the scripted SAM fixture.
+i2p = ["sync-lane", "transport/i2p-transport"]
 
 [dependencies]
 getrandom = "0.4"
@@ -37,7 +39,7 @@ thiserror = "2"
 tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 transport = { workspace = true, features = ["test-identity"] }
 serde_json.workspace = true
 # The seed residue tracker's positive control drops a `Zeroizing` copy.
@@ -52,6 +54,11 @@ required-features = ["sync-lane"]
 [[test]]
 name = "carrier_facts"
 required-features = ["reticulum"]
+
+# Live mode over Reticulum, I2P and iroh.
+[[test]]
+name = "live_sync"
+required-features = ["reticulum", "i2p"]
 
 # Vault lock ruling 51, the overlay half: what mounting the overlay leaves of
 # the carrier's seed. The tracker installs its own global allocator, so this

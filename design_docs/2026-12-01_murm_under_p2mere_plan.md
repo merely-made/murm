@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 landed 2026-12-07, with decision 36; B2 is next.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36) and B2 (with decision 37) landed 2026-12-07; B3 is next.
 
 2026-12-01 · Mark
 
@@ -409,6 +409,12 @@ Question: B1 derives `StreamSyncLimits` from carrier facts, but the lane's setup
 
 Links: area transport · governs B1 · summary the rate class sets a floor under the setup deadline; Transport::carrier_context sizes a dial before it opens a stream
 
+### murm_under_p2mere D37 — bounds on a live session
+
+Question: B2 holds a `StreamSync` session open after catch-up. One deadline and one read budget (64 MiB on broadband) cover a whole session, so a live session would meet them and end. How is a live session bounded? **Ruled 2026-12-07: a budget per window.** Catch-up keeps its deadline and budget. Once live there is no session deadline, and the read budget renews at the start of every deadline-length window, so a live peer may send at most the budget per window; the frame ceiling is unchanged and the owner closes the session. One budget for the whole session, ending it when spent so the caller reopens, and no bound past the frame ceiling once live, were the options not taken. Governs B2.
+
+Links: area transport · governs B2 · summary catch-up keeps its deadline and budget; live sessions have no deadline and read at most the budget per window
+
 ## Findings
 
 Verified against source during the audit.
@@ -476,6 +482,8 @@ Verified against source during the audit.
 2026-12-07: B1 landed. `IngressContext` carries `reliable`, `frame_ceiling`, `rate` (`RateClass`) and `metered`, each absent unless the carrier knows it; `OutboundSession` carries the same context (`TransportKind::Unreported` for the default adapter). iroh, memory, Noise over TCP and in-process streams report reliable; I2P reliable and constrained; Reticulum reliable on its reliable-link lane, narrowband once a packet interface is attached, and unreliable for best-effort links over one. `StreamSyncLimits::for_carrier` derives the bounds, `SyncLane::with_overrides` replaces any of them, and `StreamSession::run` now takes the lane's bounds. Both done-conditions pass in `murm-sync`'s `carrier_facts` test (feature `reticulum`): one catch-up over iroh (native profile), Reticulum on TCP and the lossy oracle at 10% loss, 20 of 20 runs, with no limits passed by hand; a best-effort link over a packet bearer is refused at both ends with `StreamSyncError::Unreliable`. The workspace suites pass with all features. `transport`'s `a_restart_on_the_same_port_keeps_the_address` fails about one run in three when the rebind finds the port still held; it predates B1. Knot-editor's link-carrier fixture gains the context field.
 
 2026-12-07: D36 ruled and carried out. The lane's setup deadline follows the rate class (constrained 60 s, narrowband 300 s) with `StreamSyncOverrides::setup_timeout` as the owner's override, and `Transport::carrier_context()` lets a dial size setup, and refuse an unreliable carrier, before it opens a stream. The lossy leg of `carrier_facts` now runs at 20% loss and up to 40 ms delay each way: 20 of 20 runs, about 13 seconds each.
+
+2026-12-07: B2 landed, with D37. `StreamSync::live()` returns the session and a `LiveSender`, which pushes local operations, waits for live mode (`started()`) and closes the session; remote operations reach `accept` as catch-up ones do, and `StreamSyncOutcome::live` says whether the session went live. The protocol's own live mode (`TopicLogSync`'s live channel, which `StreamSync` had passed as `None`) carries them, so the wire is unchanged. The catch-up deadline lifts once live and the codec's read budget renews per deadline-length window. The done-condition passes in `murm-sync`'s `live_sync` test (features `reticulum` and `i2p`): once both peers are live, each writes an operation and pushes it through its session, and both converge, with no gossip, over Reticulum on TCP, I2P through the scripted SAM fixture and iroh on its native profile, 15 of 15 runs. `stream_sync` adds a session that outlives its catch-up deadline, and the codec's tests cover the window under a paused clock.
 
 ## Risks, and what this leaves alone
 
