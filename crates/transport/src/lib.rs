@@ -76,6 +76,7 @@ mod peer_id;
 mod peer_route;
 #[cfg(feature = "reticulum")]
 pub mod reticulum_transport;
+mod rns_route;
 /// Owner-selected session security with bounded setup and admission leases.
 #[cfg(feature = "noise")]
 pub mod security;
@@ -108,6 +109,7 @@ pub use crate::peer_route::{PeerAddr, PeerPath, decode_peer_ticket, encode_peer_
 pub use crate::reticulum_transport::{
     ReticulumInterface, ReticulumStream, ReticulumTransport, ReticulumTransportBuilder,
 };
+pub use crate::rns_route::{RNS_ROUTE_SCHEME, RnsRoute, RnsRouteError};
 pub use crate::transport::Transport;
 /// A relay URL for [`IrohTransportBuilder::relay_url`], so a consumer needs
 /// no iroh dependency of its own to configure one.

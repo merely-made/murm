@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36) and B2 (with decision 37) landed 2026-12-07; B3 is next.
+**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36), B2 (with decision 37) and B3 (with decisions 38 to 41) landed 2026-12-07; B4 is next.
 
 2026-12-01 · Mark
 
@@ -415,6 +415,30 @@ Question: B2 holds a `StreamSync` session open after catch-up. One deadline and 
 
 Links: area transport · governs B2 · summary catch-up keeps its deadline and budget; live sessions have no deadline and read at most the budget per window
 
+### murm_under_p2mere D38 — where a Reticulum sync session names its space
+
+Question: B3 needs a Reticulum-only host to reach the holders of a space. Destination names are announced, and an ALPN becomes a destination name, so a per-space ALPN would announce the space id (D6 allows that only for public spaces). Where does a session say which space it is for? **Ruled 2026-12-07: inside Noise.** Holders serve one protocol, `murm/sync/v1`, for every space; the dialer sends the 32-byte space id as its first bytes after the handshake, once the holder has proved the key the invitation names. A holder that does not serve the space closes the stream exactly as it does for a peer its rule refuses. One announce per node, naming no space. A destination per space was the option not taken. Governs B3.
+
+Links: area transport · governs B3 · summary one space sync protocol per node; the space id travels inside Noise after the holder proves its key
+
+### murm_under_p2mere D39 — what an invitation's Reticulum route holds
+
+Question: A Reticulum destination hash cannot be computed from a `PeerID`, because the identity also holds an X25519 key. What does an invitation carry so a joiner can dial without having heard an announce? **Ruled 2026-12-07: the holder's full public identity**, 64 bytes (`x25519 ++ ed25519`). It yields the peer id (the Ed25519 half, which is the Mere master key) and every destination hash, so the joiner asks the network for a path instead of waiting for the next periodic announce. A destination hash plus peer id (tied to one service), and the TCP address mere-cli's `Card` carries today (a hand-fed route), were the options not taken. Governs B3.
+
+Links: area transport · governs B3 · summary an invitation carries the holder's 64-byte Reticulum identity; the joiner requests a path
+
+### murm_under_p2mere D40 — where the route format lives, and whether it is signed
+
+Question: Does Murm define a space invitation, or only the route an invitation carries? Is the route signed? **Ruled 2026-12-07: an `rns:` form in resolve's `Hint` grammar, unsigned.** `rns:<128 hex>` joins `peer:`, `noise+tcp://`, `i2p:` and `onion:`; the type is `transport::RnsRoute`. Applications keep their own invitations (Graphshell's `Invitation`, Gemot's grants, cabal keys) and carry hints in them. A route is a hint: the Noise check against the key the invitation names is the proof, so a forged route only fails to connect. A Murm `SpaceInvitation` type was the option not taken. Governs B3.
+
+Links: area transport · governs B3 · summary routes are unsigned rns: hints inside the application's own invitation
+
+### murm_under_p2mere D41 — how a public space is found
+
+Question: D6 allows announces for spaces their owner marks public. What do they look like? **Ruled 2026-12-07: an extra announce.** Holders of a public space also announce `murm/space/v1/<space id hex>`, a name they announce but do not serve; a joiner watches that name and dials the space sync protocol of whoever announced it, with no invitation. Deferring public discovery was the option not taken. Governs B3.
+
+Links: area transport · governs B3 · summary public spaces add an announce-only name a joiner watches; sessions still run on murm/sync/v1
+
 ## Findings
 
 Verified against source during the audit.
@@ -454,6 +478,9 @@ Verified against source during the audit.
 - 2026-12-04 (D28): a root `cargo check --workspace` misses nested workspaces; graphshell's every old-API caller sat in `host/`, which its root excludes. Gates for a family-wide move check every nested workspace that reaches the moved crates.
 - 2026-12-07 (B1): the lane's setup deadline is not derived. Over the lossy oracle with reliable Reticulum links, catch-up converges at 10% loss and up to 30 ms delay each way (20 of 20 runs), but at 20% and 40 ms the Noise handshake misses `SetupLimits`' 10-second deadline (`Setup(Deadline { stage: Security })`, 3 of 3). Decision 5's facts set only `StreamSyncLimits`. Decision 36 rules that the rate class sets a floor under the setup deadline; with it, the same 20% run converges in 20 of 20.
 - 2026-12-07 (B1): Noise over iroh through `SyncLane` can lose its last frames. `serve_noise` returns when the session does and drops the connection, so the dialer's final send fails with `ConnectionLost(ApplicationClosed)` (1 of 5 runs). `serve_native` waits for the dialer to close first, and every iroh lane test uses it. B4 runs `JoinedSpace` over `StreamSync` and should hold the same wait whichever profile it uses on iroh.
+- 2026-12-07 (B3): no invitation in the family carries a space and a route together. The one invitation that carries a Reticulum route is mere-cli's `Card` (Graphshell), whose ticket is the owner's TCP server address; the dial then waits for an announce. `JoinedSpace` runs only on the iroh overlay, and `ReticulumTransport` learned peers only from announces.
+- 2026-12-07 (B3): retinue had no public way to ask whether a path is known after `request_path`. `Endpoint::has_path` (retinue `c136ed7`) wraps the path table lookup.
+- 2026-12-07 (B3): through a Reticulum transport node, a joiner that has never heard the holder announce (interval one hour) gets a path from its path request and converges in under a second over TCP on one machine.
 
 ## Progress
 
@@ -484,6 +511,8 @@ Verified against source during the audit.
 2026-12-07: D36 ruled and carried out. The lane's setup deadline follows the rate class (constrained 60 s, narrowband 300 s) with `StreamSyncOverrides::setup_timeout` as the owner's override, and `Transport::carrier_context()` lets a dial size setup, and refuse an unreliable carrier, before it opens a stream. The lossy leg of `carrier_facts` now runs at 20% loss and up to 40 ms delay each way: 20 of 20 runs, about 13 seconds each.
 
 2026-12-07: B2 landed, with D37. `StreamSync::live()` returns the session and a `LiveSender`, which pushes local operations, waits for live mode (`started()`) and closes the session; remote operations reach `accept` as catch-up ones do, and `StreamSyncOutcome::live` says whether the session went live. The protocol's own live mode (`TopicLogSync`'s live channel, which `StreamSync` had passed as `None`) carries them, so the wire is unchanged. The catch-up deadline lifts once live and the codec's read budget renews per deadline-length window. The done-condition passes in `murm-sync`'s `live_sync` test (features `reticulum` and `i2p`): once both peers are live, each writes an operation and pushes it through its session, and both converge, with no gossip, over Reticulum on TCP, I2P through the scripted SAM fixture and iroh on its native profile, 15 of 15 runs. `stream_sync` adds a session that outlives its catch-up deadline, and the codec's tests cover the window under a paused clock.
+
+2026-12-07: B3 landed, with D38 to D41. `SyncLane::serve_space` and `dial_space` run the space sync protocol (`murm/sync/v1`): the dialer names the space inside Noise, and the holder's `select` rule sees the authenticated peer and the space id together. `transport::RnsRoute` is the 64-byte route, `ReticulumTransport::route` names a host's own and `add_route` learns a peer's; a dial on a peer known by route or announce sends a path request and waits for the path within the connect timeout. `ReticulumTransportBuilder::announce_alpns` announces a name without serving it, which `public_space_alpn` uses for public spaces. Resolve's `Hint` gains `rns:`, and its Reticulum adapter dials the peer an `rns:` hint names. The done-condition passes in `murm-sync`'s `space_join` test (feature `reticulum`): a holder and a joiner reach one Reticulum transport node over TCP, the joiner gets the space id and an invitation (the holder's Noise key and `rns:` route) and no address, has not heard the holder announce, and joins, catches up and converges on an operation written once live; the same file covers a refused space and a public space found by its announce. 8 of 8 runs.
 
 ## Risks, and what this leaves alone
 

@@ -54,6 +54,17 @@ must agree to go live, as they agree on the topic. Catch-up keeps its deadline
 and read budget; once live there is no deadline and the budget renews every
 deadline-length window (decision 37).
 
+Space sync (decision 38) serves every space a host holds on one protocol,
+`murm/sync/v1` (`space_sync_alpn`). `SyncLane::dial_space` names the space
+inside Noise, as the first 32 bytes after the holder has proved the key the
+invitation names; `serve_space` hands the authenticated peer and the space id
+to the owner's `select` rule, which returns the session to run or refuses. A
+refusal and a space the holder does not serve look the same to the dialer. On
+Reticulum that is one announce per node, naming no space. A public space
+(decision 41) is also announced as `public_space_alpn(id)`, a name holders
+announce and do not serve; a joiner watches it and dials the space sync
+protocol of whoever announced it.
+
 ## Catalogue advertisement carrier
 
 `advertisements::Advertisements` joins caller-selected gossip over the existing

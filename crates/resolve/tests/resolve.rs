@@ -367,7 +367,16 @@ fn hints_parse_and_unknown_schemes_refuse() {
     ));
     assert!(matches!(Hint::parse("i2p:abc.b32.i2p"), Ok(Hint::I2p(_))));
     assert!(matches!(Hint::parse("onion:abc.onion"), Ok(Hint::Onion(_))));
+    let mut identity = [5u8; 64];
+    identity[32..].copy_from_slice(&id_of(&key(9)).to_bytes());
+    let route = transport::RnsRoute::from_public_bytes(identity).unwrap();
+    assert_eq!(
+        Hint::parse(&route.to_string()),
+        Ok(Hint::Reticulum(route)),
+        "an rns: route round-trips through the hint grammar"
+    );
     for bad in [
+        "rns:00",
         "http://example.com",
         "peer:abc",
         "noise+tcp://nowhere/x",

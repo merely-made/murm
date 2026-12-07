@@ -12,7 +12,7 @@
 
 use std::net::SocketAddr;
 
-use transport::PeerID;
+use transport::{PeerID, RNS_ROUTE_SCHEME, RnsRoute};
 
 /// A parsed hint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +26,10 @@ pub enum Hint {
     I2p(String),
     /// `onion:<host>`: an onion service host.
     Onion(String),
+    /// `rns:<128-hex>`: a Reticulum public identity (murm_under_p2mere D39).
+    /// The dialer asks the network for a path to it, so no announce need
+    /// have been heard.
+    Reticulum(RnsRoute),
 }
 
 /// Why a hint string is not usable.
@@ -52,6 +56,9 @@ impl Hint {
     pub fn parse(text: &str) -> Result<Self, HintError> {
         if let Some(hex) = text.strip_prefix("peer:") {
             return peer_from_hex(hex).map(Self::Peer).ok_or(HintError);
+        }
+        if text.starts_with(RNS_ROUTE_SCHEME) {
+            return text.parse().map(Self::Reticulum).map_err(|_| HintError);
         }
         if let Some(rest) = text.strip_prefix("noise+tcp://") {
             let (addr, peer) = rest.split_once('/').ok_or(HintError)?;

@@ -13,6 +13,9 @@
 //! it serves. A wildcard watch needs name filtering in retinue and is not
 //! here.
 //!
+//! An `rns:` hint names a holder's identity, so the reader can dial it
+//! without hearing its announce: the carrier asks for a path instead.
+//!
 //! [`ReticulumTransportBuilder::watch_alpns`]: transport::reticulum_transport::ReticulumTransportBuilder::watch_alpns
 
 use identity::Ed25519Keypair;
@@ -27,4 +30,5 @@ pub fn reticulum_adapter(
 ) -> TransportAdapter<ReticulumTransport> {
     TransportAdapter::new("reticulum", transport, noise_key)
         .announced(ReticulumTransport::announced_peers)
+        .routed(|transport, route| transport.add_route(route).ok())
 }

@@ -13,6 +13,7 @@ use crate::{Alpn, TransportError};
 pub struct ReticulumTransportBuilder<'a> {
     master: &'a Ed25519Keypair,
     alpns: Vec<Alpn>,
+    announced: Vec<Alpn>,
     watched: Vec<Alpn>,
     interfaces: Vec<ReticulumInterface>,
     announce_interval: Duration,
@@ -31,6 +32,7 @@ impl<'a> ReticulumTransportBuilder<'a> {
         Self {
             master,
             alpns: Vec::new(),
+            announced: Vec::new(),
             watched: Vec::new(),
             interfaces: Vec::new(),
             announce_interval: ANNOUNCE_INTERVAL,
@@ -47,6 +49,15 @@ impl<'a> ReticulumTransportBuilder<'a> {
     /// ALPN protocols this transport will accept and announce.
     pub fn alpns(mut self, alpns: Vec<Alpn>) -> Self {
         self.alpns = alpns;
+        self
+    }
+
+    /// ALPNs this transport announces without serving them: a link opened to
+    /// one is dropped. A public space's name is one (decision 41): holders
+    /// announce it so a joiner can find them, and the session itself runs on
+    /// the sync lane's ALPN.
+    pub fn announce_alpns(mut self, alpns: Vec<Alpn>) -> Self {
+        self.announced = alpns;
         self
     }
 
@@ -130,6 +141,7 @@ impl<'a> ReticulumTransportBuilder<'a> {
         ReticulumTransport::bind_inner(
             self.master,
             self.alpns,
+            self.announced,
             self.watched,
             self.interfaces,
             self.announce_interval,

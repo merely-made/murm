@@ -34,10 +34,19 @@ their contents are re-exported at the crate root, so a caller writes
 | `noise` (feature) | `NoiseStream`, `NoiseListener`, `handshake`, `secure_initiator`, `secure_responder`, their `*_with_facts` variants, `NoiseHandshakeFacts`, `NoiseSessionFacts`, `connect_to`, `accept_from`, `ProofError`, `NOISE_PARAMS`, `NOISE_PROFILE`, `NOISE_PROFILE_VERSION` |
 | `notochord` (feature) | `AcceptedSession::session_facts` / `into_session`, `initiator_binding`, `initiator_link_binding` |
 | `reticulum_transport` (feature) | `ReticulumTransport`, `ReticulumTransportBuilder`, `ReticulumInterface`, `ReticulumStream` |
+| `rns_route` | `RnsRoute` (a peer's 64-byte Reticulum identity as `rns:<hex>`), `RnsRouteError`, `RNS_ROUTE_SCHEME` |
 
 Root also re-exports
 `Ed25519PublicKey` and `IdentityProvider` from identity, and the `VERSION` /
 `STAGE` consts.
+
+`ReticulumTransport` learns peers two ways. Verified announces on the names it
+serves or watches (`watch_alpns`, `announced_peers`), and routes:
+`route()` gives a host's own `RnsRoute` for an invitation, and `add_route`
+learns a peer's. A dial on a known peer asks the network for a path
+(`request_path`) and waits for one within the connect timeout, so the dialer
+need not have heard the peer announce. `announce_alpns` announces names the
+transport does not serve, such as a public space's.
 
 ## The `Transport` trait
 

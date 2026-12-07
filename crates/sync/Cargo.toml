@@ -50,6 +50,11 @@ zeroize = "1"
 name = "sync_lane"
 required-features = ["sync-lane"]
 
+# Joining a space over Reticulum alone, from an invitation's route.
+[[test]]
+name = "space_join"
+required-features = ["reticulum"]
+
 # Bounds from carrier facts: iroh, Reticulum on TCP and the lossy oracle.
 [[test]]
 name = "carrier_facts"

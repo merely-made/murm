@@ -51,6 +51,10 @@ use transport::{
     TransportError,
 };
 
+mod spaces;
+
+pub use self::spaces::{SPACE_SYNC_PROTOCOL, public_space_alpn, space_sync_alpn};
+
 use crate::{
     StreamSession, StreamSyncError, StreamSyncLimits, StreamSyncOutcome, StreamSyncOverrides,
 };
@@ -269,6 +273,19 @@ impl SyncLane {
         expected: Option<PeerID>,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
+        let (stream, bounds) = self.open_noise(carrier, server, key, expected).await?;
+        Ok(session.run(stream, bounds).await?)
+    }
+
+    /// Dial, secure and admit a Noise session, returning the stream and the
+    /// bounds its carrier gives.
+    async fn open_noise<T: Transport>(
+        &self,
+        carrier: &T,
+        server: PeerID,
+        key: &Ed25519Keypair,
+        expected: Option<PeerID>,
+    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits), SyncLaneError> {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;
         let guard = self.gate.reserve(&self.noise_policy(expected, &context))?;
@@ -277,7 +294,7 @@ impl SyncLane {
             .await??;
         let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
         let secured = guard.noise_initiator(key, outbound.stream).await?;
-        Ok(session.run(admit(secured, |_| true)?, bounds).await?)
+        Ok((admit(secured, |_| true)?, bounds))
     }
 
     /// Run Noise as `key` over a stream the caller opened (an I2P or onion

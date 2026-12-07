@@ -47,6 +47,7 @@ mod stream;
 pub use builder::ReticulumTransportBuilder;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,7 +57,7 @@ use std::time::Duration;
 use identity::{CarrierKeypair, Ed25519Keypair};
 use tokio::sync::{Mutex as TokioMutex, mpsc};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, interval, sleep, timeout};
+use tokio::time::{interval, timeout};
 
 use retinue::destination::DestinationName;
 use retinue::endpoint::{Endpoint, Interface, LinkStream, NetworkStampPolicy, StampDirectory};
@@ -73,6 +74,8 @@ use self::keys::derive_identity;
 
 pub use self::stream::ReticulumStream;
 
+mod routes;
+
 /// Default interval between periodic re-announces of registered destinations.
 const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -81,6 +84,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Learned peers: `PeerID -> (ALPN -> that peer's retinue identity)`.
 type PeerMap = Arc<StdMutex<HashMap<PeerID, HashMap<Alpn, Identity>>>>;
+
+/// Peers named by routes: `PeerID -> retinue identity`.
+type RouteMap = StdMutex<HashMap<PeerID, Identity>>;
 
 /// A network interface to attach to a [`ReticulumTransport`].
 #[derive(Clone, Debug)]
@@ -102,6 +108,10 @@ pub struct ReticulumTransport {
     local_peer_id: PeerID,
     endpoint: Arc<Endpoint>,
     peers: PeerMap,
+    /// Identities learned from routes rather than announces (D39).
+    routes: RouteMap,
+    /// This transport's own public identity, which [`route`](Self::route) names.
+    identity: Identity,
     names: Arc<HashMap<Alpn, DestinationName>>,
     app_data: Arc<HashMap<Alpn, Vec<u8>>>,
     /// Per-ALPN inbound accept queue, fed by the accept-router task. Behind an
@@ -145,6 +155,7 @@ impl ReticulumTransport {
     async fn bind_inner(
         master: &Ed25519Keypair,
         alpns: Vec<Alpn>,
+        announced: Vec<Alpn>,
         watched: Vec<Alpn>,
         interfaces: Vec<ReticulumInterface>,
         announce_interval: Duration,
@@ -214,6 +225,8 @@ impl ReticulumTransport {
             app_data.insert(alpn.clone(), data);
         }
 
+        register_announced(&endpoint, announced, master, &mut names, &mut app_data);
+
         // Watched names are matched against announces but never registered.
         for alpn in watched {
             names
@@ -253,6 +266,8 @@ impl ReticulumTransport {
             local_peer_id,
             endpoint,
             peers,
+            routes: StdMutex::new(HashMap::new()),
+            identity,
             names,
             app_data,
             inbound,
@@ -333,28 +348,27 @@ impl ReticulumTransport {
     pub async fn shutdown(&self, grace: Duration) {
         self.endpoint.shutdown(grace).await;
     }
+}
 
-    /// Poll the announce-populated address book for a peer's retinue identity on
-    /// an ALPN, up to [`connect_timeout`](Self::connect_timeout).
-    async fn resolve_peer(&self, peer: &PeerID, alpn: &Alpn) -> Result<Identity, TransportError> {
-        let start = Instant::now();
-        loop {
-            if let Some(identity) = self
-                .peers
-                .lock()
-                .expect("peers mutex poisoned")
-                .get(peer)
-                .and_then(|by_alpn| by_alpn.get(alpn))
-                .copied()
-            {
-                return Ok(identity);
-            }
-            if start.elapsed() >= self.connect_timeout {
-                return Err(TransportError::Backend(
-                    "peer not discovered before timeout".into(),
-                ));
-            }
-            sleep(Duration::from_millis(100)).await;
+/// Register announce-only names: announced, but with no accept queue, so a
+/// link opened to one is dropped by the router. A name already served keeps
+/// its queue.
+fn register_announced(
+    endpoint: &Endpoint,
+    announced: Vec<Alpn>,
+    master: &Ed25519Keypair,
+    names: &mut HashMap<Alpn, DestinationName>,
+    app_data: &mut HashMap<Alpn, Vec<u8>>,
+) {
+    let peer = PeerID::from_public_key(master.public_key());
+    let identity = *endpoint.identity();
+    for alpn in announced {
+        if let Entry::Vacant(slot) = names.entry(alpn) {
+            let name = destination_name_for_alpn(slot.key());
+            let data = build_app_data(&peer, &name, &identity, master);
+            endpoint.register(name.clone(), &data);
+            app_data.insert(slot.key().clone(), data);
+            slot.insert(name);
         }
     }
 }
@@ -474,9 +488,9 @@ impl Transport for ReticulumTransport {
     }
 
     async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<ReticulumStream, TransportError> {
-        // Resolve the peer's retinue identity for this ALPN from learned announces.
-        let identity = self.resolve_peer(&peer, &alpn).await?;
-        let dest = destination_name_for_alpn(&alpn).destination_hash(&identity);
+        // Resolve the peer's retinue identity from announces or a route, and
+        // ask for a path to its destination if none is known.
+        let (identity, dest) = self.resolve_peer(&peer, &alpn).await?;
 
         let open = async {
             if self.reliable_links {
