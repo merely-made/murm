@@ -1,6 +1,6 @@
 # Murm under p2mere: audit and implementation plan
 
-**Status (2026-12-04):** Part A landed. p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Left from A4: the consolidation and layers plan amendments. Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B is under way: B1 (with decision 36), B2 (with decision 37) and B3 (with decisions 38 to 41) and B4 (with decisions 42 to 45) landed 2026-12-07, B4 as one family landing (D45).
+**Status (2026-12-08):** landed. Part A landed by 2026-12-04: p2mere 0.13.0 is published, and Murm, Eidetic and the nine fork consumers are on main (see Progress). Notochord's `CarrierKind::P2panda` is `Iroh` since Dramatis `f44e126`. Part B landed 2026-12-07: B1 (with decision 36), B2 (with decision 37), B3 (with decisions 38 to 41) and B4 (with decisions 42 to 45), B4 as one family landing (D45). A4's last item, the consolidation and layers plan amendments in Retinue, landed 2026-12-08.
 
 2026-12-01 · Mark
 
