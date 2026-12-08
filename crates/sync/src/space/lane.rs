@@ -21,7 +21,13 @@
 //! Each peer a source brings up gets a supervisor. It waits while the peer
 //! has a session, dials when it has none, retries a failure after
 //! [`RETRY`], and stops when the source takes the peer down, the peer's
-//! hooks reject it, or a session ends cleanly (the peer left).
+//! hooks or its gate reject it, or a session ends cleanly (the peer left).
+//!
+//! ## The door (D64)
+//!
+//! A lane joined with a gate runs the door on each session's stream after
+//! the hooks pass and before the slot is claimed, and judges its live
+//! sessions again after each door (see [`gate`](super::gate)).
 //!
 //! ## Relay (decision 44)
 //!
@@ -42,6 +48,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 use transport::PeerID;
 
+use super::gate::{DoorOutcome, SpaceGate, accept_door, dial_door};
 use super::hooks::{AfterHandshakeOutcome, DynSyncHooks};
 use super::host::Dialer;
 use super::local::LocalRunner;
@@ -85,6 +92,14 @@ pub(crate) struct Arrival<E> {
 pub(crate) trait LaneEntry: Send + Sync {
     /// Run the lane's hooks on an authenticated peer.
     fn allows(self: Arc<Self>, peer: PeerID) -> BoxFuture<'static, bool>;
+    /// Whether the lane was joined with a gate.
+    fn gated(&self) -> bool;
+    /// Run the door on an inbound stream. The stream back if admitted.
+    fn door(
+        self: Arc<Self>,
+        peer: PeerID,
+        stream: BoxedStream,
+    ) -> BoxFuture<'static, Option<BoxedStream>>;
     /// Claim the peer's slot for an inbound session, by the tie-break rule.
     fn claim_inbound(&self, peer: PeerID) -> Option<u64>;
     /// Give back a claimed slot that never started.
@@ -106,6 +121,7 @@ pub(crate) struct LaneConfig<E> {
     pub(crate) hooks: Box<dyn DynSyncHooks<Topic>>,
     pub(crate) make: MakeSession<E>,
     pub(crate) dialer: Arc<dyn Dialer>,
+    pub(crate) gate: Option<Arc<dyn SpaceGate>>,
 }
 
 struct Slot<E> {
@@ -129,6 +145,7 @@ pub(crate) struct Lane<E> {
     hooks: Box<dyn DynSyncHooks<Topic>>,
     make: MakeSession<E>,
     dialer: Arc<dyn Dialer>,
+    gate: Option<Arc<dyn SpaceGate>>,
     state: Mutex<LaneState<E>>,
     status: StatusCell,
     changed: Notify,
@@ -156,6 +173,7 @@ where
             hooks: config.hooks,
             make: config.make,
             dialer: config.dialer,
+            gate: config.gate,
             state: Mutex::new(LaneState {
                 next_id: 0,
                 slots: HashMap::new(),
@@ -303,6 +321,12 @@ where
         if state.closed || state.slots.get(&peer).is_none_or(|s| s.id != slot) {
             return done_rx;
         }
+        // A peer the gate dropped between its door and here never starts.
+        if self.gate.as_ref().is_some_and(|gate| !gate.stands(peer)) {
+            state.slots.remove(&peer);
+            self.changed.notify_waiters();
+            return done_rx;
+        }
         let lane = Arc::clone(self);
         let (pump_live, watch_live) = (live.clone(), live.clone());
         let mut catch_up = self.status.catching_up();
@@ -385,22 +409,75 @@ where
             if let Some(key) = known {
                 self.wait_until_free(key).await;
             }
-            if let Ok((stream, limits, proved)) = self.dialer.dial(peer, self.key).await {
+            if let Ok((mut stream, limits, proved)) = self.dialer.dial(peer, self.key).await {
                 known = Some(proved);
                 if !self.hooks_allow(proved).await {
                     return;
                 }
-                if let Some(slot) = self.claim(proved, true) {
-                    // The peer closed the session: it left.
-                    if let Ok(Ok(_)) = self.start_session(slot, proved, stream, limits).await {
-                        return;
-                    }
-                } else {
-                    // The peer's own session won; wait for it to end.
-                    continue;
+                match self.run_door(proved, &mut stream, true).await {
+                    DoorOutcome::Refused => return,
+                    // Refused by the peer, or cut: retry.
+                    DoorOutcome::Cut | DoorOutcome::Lost => {},
+                    DoorOutcome::Admitted => {
+                        if let Some(slot) = self.claim(proved, true) {
+                            // The peer closed the session: it left.
+                            let done = self.start_session(slot, proved, stream, limits);
+                            if let Ok(Ok(_)) = done.await {
+                                return;
+                            }
+                        } else {
+                            // The peer's own session won; wait for it to end.
+                            continue;
+                        }
+                    },
                 }
             }
             tokio::time::sleep(RETRY).await;
+        }
+    }
+
+    /// Run the door on a session's stream, if the lane is gated, then judge
+    /// the live sessions again.
+    async fn run_door(
+        &self,
+        peer: PeerID,
+        stream: &mut BoxedStream,
+        outbound: bool,
+    ) -> DoorOutcome {
+        let Some(gate) = &self.gate else {
+            return DoorOutcome::Admitted;
+        };
+        let outcome = if outbound {
+            dial_door(&**gate, peer, stream).await
+        } else {
+            accept_door(&**gate, peer, stream).await
+        };
+        if outcome.shut_here() {
+            self.status.refused_at_door();
+        }
+        self.rejudge();
+        outcome
+    }
+
+    /// Close every live session whose peer the gate no longer admits.
+    pub(crate) fn rejudge(&self) {
+        let Some(gate) = &self.gate else { return };
+        let mut state = lock(&self.state);
+        let fallen: Vec<PeerID> = state
+            .slots
+            .keys()
+            .copied()
+            .filter(|peer| !gate.stands(*peer))
+            .collect();
+        for peer in &fallen {
+            if let Some(abort) = state.slots.remove(peer).and_then(|slot| slot.abort) {
+                abort.abort();
+            }
+        }
+        drop(state);
+        if !fallen.is_empty() {
+            self.status.closed_by_rejudge(fallen.len() as u64);
+            self.changed.notify_waiters();
         }
     }
 
@@ -482,6 +559,21 @@ where
 {
     fn allows(self: Arc<Self>, peer: PeerID) -> BoxFuture<'static, bool> {
         Box::pin(async move { self.hooks_allow(peer).await })
+    }
+
+    fn gated(&self) -> bool {
+        self.gate.is_some()
+    }
+
+    fn door(
+        self: Arc<Self>,
+        peer: PeerID,
+        mut stream: BoxedStream,
+    ) -> BoxFuture<'static, Option<BoxedStream>> {
+        Box::pin(async move {
+            let outcome = self.run_door(peer, &mut stream, false).await;
+            (outcome == DoorOutcome::Admitted).then_some(stream)
+        })
     }
 
     fn claim_inbound(&self, peer: PeerID) -> Option<u64> {

@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
+use tokio::sync::Semaphore;
 use transport::security::{PreparedStream, SetupLimits};
 use transport::{AcceptedSession, IrohStream, PeerID, Transport};
 
@@ -29,6 +30,10 @@ use crate::{JoinError, StreamSyncLimits};
 
 /// Sessions the host lets sit in setup at once, across all its lanes.
 const MAX_PENDING: usize = 16;
+
+/// Inbound sessions the host lets stand at a door at once, across all its
+/// gated lanes. One over the cap is refused before its stream is admitted.
+const MAX_AT_DOOR: usize = 16;
 
 /// Longest pause between accept attempts after the carrier fails.
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(30);
@@ -85,6 +90,7 @@ struct HostInner<C: Transport> {
     name: NameFn<C>,
     open: OpenFn<C>,
     lanes: Mutex<HashMap<[u8; 32], Weak<dyn LaneEntry>>>,
+    doors: Semaphore,
     accept_loop: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
@@ -137,6 +143,7 @@ impl SpaceHost {
         start(HostInner {
             carrier,
             lane: Self::lane(),
+            doors: Semaphore::new(MAX_AT_DOOR),
             key: Some(key),
             local,
             name: |inner, accepted| {
@@ -170,6 +177,7 @@ impl SpaceHost {
         start(HostInner {
             carrier,
             lane: Self::lane(),
+            doors: Semaphore::new(MAX_AT_DOOR),
             key: None,
             local,
             name: |inner, accepted| {
@@ -232,7 +240,8 @@ fn start<C: Transport + 'static>(inner: HostInner<C>) -> SpaceHost {
     SpaceHost { dialer: inner }
 }
 
-/// Serve one inbound session: secure, name, check, claim, run.
+/// Serve one inbound session: secure, name, check, claim, run. A gated
+/// lane admits the stream and runs the door before it claims.
 async fn inbound<C: Transport + 'static>(
     inner: Arc<HostInner<C>>,
     accepted: AcceptedSession<C::Stream>,
@@ -258,15 +267,37 @@ async fn inbound<C: Transport + 'static>(
         let _ = named.refuse();
         return;
     }
-    let Some(slot) = entry.claim_inbound(peer) else {
-        let _ = named.refuse();
-        return;
+    let (slot, stream, limits) = if entry.gated() {
+        // The door runs after setup is lifted: its frame is not the
+        // metered setup framing, and its own limits bound it (D64).
+        let Ok(at_door) = inner.doors.try_acquire() else {
+            let _ = named.refuse();
+            return;
+        };
+        let Ok((stream, limits)) = named.admit() else {
+            return;
+        };
+        let admitted = Arc::clone(&entry).door(peer, Box::new(stream)).await;
+        drop(at_door);
+        let Some(stream) = admitted else {
+            return;
+        };
+        let Some(slot) = entry.claim_inbound(peer) else {
+            return;
+        };
+        (slot, stream, limits)
+    } else {
+        let Some(slot) = entry.claim_inbound(peer) else {
+            let _ = named.refuse();
+            return;
+        };
+        let Ok((stream, limits)) = named.admit() else {
+            entry.release(peer, slot);
+            return;
+        };
+        (slot, Box::new(stream) as BoxedStream, limits)
     };
-    let Ok((stream, limits)) = named.admit() else {
-        entry.release(peer, slot);
-        return;
-    };
-    let done = entry.start(slot, peer, Box::new(stream), limits);
+    let done = entry.start(slot, peer, stream, limits);
     let _ = done.await;
     if let Some((connection, wait)) = closer {
         let _ = tokio::time::timeout(wait, connection.closed()).await;

@@ -22,6 +22,11 @@ pub struct SyncStatus {
     /// Unix-epoch milliseconds of the most recent sync activity, or `None` if
     /// nothing has happened yet.
     pub last_activity_ms: Option<u64>,
+    /// Sessions this end refused at a gated space's door, or cut there for
+    /// sending nothing in time.
+    pub refused_at_door: u64,
+    /// Live sessions closed because the gate no longer admits the peer.
+    pub closed_by_rejudge: u64,
 }
 
 /// The result of a manual [`JoinedSpace::resync`](crate::JoinedSpace::resync)
@@ -68,6 +73,14 @@ impl StatusCell {
             s.ops_received += 1;
             s.last_activity_ms = Some(now_ms());
         });
+    }
+
+    pub(crate) fn refused_at_door(&self) {
+        self.with(|s| s.refused_at_door += 1);
+    }
+
+    pub(crate) fn closed_by_rejudge(&self, sessions: u64) {
+        self.with(|s| s.closed_by_rejudge += sessions);
     }
 
     /// A session began catching up. The guard counts it until it goes live

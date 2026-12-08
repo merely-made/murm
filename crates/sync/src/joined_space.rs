@@ -37,8 +37,12 @@ use transport::PeerID;
 
 use crate::space::{Arrival, LaneEntry, MakeSession, SessionRunner};
 use crate::space::{Lane, LaneConfig, PeerSource, SpaceHost, SyncHooks, SyncHooksList, lane_key};
-use crate::space::{SyncRound, SyncStatus};
+use crate::space::{SpaceGate, SyncRound, SyncStatus, gated_lane_key};
 use crate::{JoinError, StreamSession, StreamSync};
+
+/// What a join is made of: the lane key, the store, the topic, the hooks
+/// and the gate, if any.
+type Joining<S, H> = ([u8; 32], S, Topic, H, Option<Arc<dyn SpaceGate>>);
 
 /// A joined space: live sessions with its peers, and the drain into the
 /// owner's `accept`.
@@ -127,7 +131,68 @@ where
         Fut: Future<Output = bool> + Send,
         H: SyncHooks<Handshake = Topic> + Clone + 'static,
     {
-        let topic = topic.into();
+        let key = lane_key(lane.as_ref());
+        let joining = (key, store, topic.into(), hooks, None);
+        Self::join_on(host, peers, joining, accept).await
+    }
+
+    /// Join with a gate (D64): this end's documents, its directory and its
+    /// rule. Each session runs the door on its own stream after the
+    /// transport proves the peer and `hooks` pass, and before it carries
+    /// any operation; a peer not admitted gets no session.
+    ///
+    /// The space is named on the wire by a key derived from `lane` apart
+    /// from the ungated one, so pass the same lane id as for
+    /// [`join`](Self::join): a gated end and an ungated end never meet.
+    ///
+    /// # Errors
+    /// As [`join`](Self::join).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join_gated<S, L, A, Fut, H>(
+        host: &SpaceHost,
+        peers: &impl PeerSource,
+        lane: impl AsRef<[u8]>,
+        store: S,
+        topic: impl Into<Topic>,
+        accept: A,
+        hooks: H,
+        gate: Arc<dyn SpaceGate>,
+    ) -> Result<Self, JoinError>
+    where
+        S: LogStore<AnyOperation, VerifyingKey, L, SeqNum, Hash>
+            + TopicStore<Topic, VerifyingKey, L>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        L: LogId + Debug + Send + Sync + 'static,
+        A: FnMut(Operation<E>) -> Fut + Send + 'static,
+        Fut: Future<Output = bool> + Send,
+        H: SyncHooks<Handshake = Topic> + Clone + 'static,
+    {
+        let key = gated_lane_key(lane.as_ref());
+        let joining = (key, store, topic.into(), hooks, Some(gate));
+        Self::join_on(host, peers, joining, accept).await
+    }
+
+    async fn join_on<S, L, A, Fut, H>(
+        host: &SpaceHost,
+        peers: &impl PeerSource,
+        (key, store, topic, hooks, gate): Joining<S, H>,
+        accept: A,
+    ) -> Result<Self, JoinError>
+    where
+        S: LogStore<AnyOperation, VerifyingKey, L, SeqNum, Hash>
+            + TopicStore<Topic, VerifyingKey, L>
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+        L: LogId + Debug + Send + Sync + 'static,
+        A: FnMut(Operation<E>) -> Fut + Send + 'static,
+        Fut: Future<Output = bool> + Send,
+        H: SyncHooks<Handshake = Topic> + Clone + 'static,
+    {
         let (arrivals_tx, arrivals) = mpsc::unbounded_channel::<Arrival<E>>();
         let make: MakeSession<E> = Box::new(move |origin: PeerID| {
             let arrivals = arrivals_tx.clone();
@@ -153,11 +218,12 @@ where
             (runner, live)
         });
         let lane = Lane::new(LaneConfig {
-            key: lane_key(lane.as_ref()),
+            key,
             topic,
             hooks: Box::new(hooks),
             make,
             dialer: Arc::clone(&host.dialer),
+            gate,
         });
         let entry: Arc<dyn LaneEntry> = lane.clone();
         host.dialer.register(lane.key(), Arc::downgrade(&entry))?;
@@ -197,6 +263,14 @@ where
     pub async fn leave_and_wait(self) -> Result<(), JoinError> {
         self.lane.leave_and_wait().await;
         Ok(())
+    }
+
+    /// Judge every live session again and close each whose peer the gate
+    /// no longer admits (D67). Call it after feeding the gate a newer
+    /// document. The lane already does after each door it runs. Nothing
+    /// for an ungated space.
+    pub fn rejudge(&self) {
+        self.lane.rejudge();
     }
 
     /// A shared handle on this space's counters, for a host watching several

@@ -6,7 +6,8 @@
 
 //! Documents presented at the door (D51): a machine never seen is admitted
 //! on them; a persona not accepted, a carrier they do not list, documents
-//! that do not verify and a silent or oversized end are each refused.
+//! that do not verify and a silent or oversized end are each refused. A
+//! proof (D66) crosses the door as opaque bytes, under the same limits.
 
 use std::time::Duration;
 
@@ -39,6 +40,14 @@ fn of_the_acceptor() -> Presented {
     }
 }
 
+/// The documents in an offer; a proof is not accepted where documents are.
+fn documents(offered: &Offered) -> Result<&Presented, DoorError> {
+    match offered {
+        Offered::Documents(presented) => Ok(presented),
+        Offered::Proof(_) => Err(DoorError::NotAccepted),
+    }
+}
+
 fn accepting(master: u8) -> impl FnOnce(&Uuid, &[u8; 32]) -> bool {
     move |id, key| *key == public(master) && *id == persona_uuid(&public(master))
 }
@@ -55,13 +64,19 @@ async fn knock(
         .connect_session(a.local_peer_id(), alpn())
         .await
         .unwrap();
-    send_presented(&mut outbound.stream, presented, &limits)
+    let offered = Offered::Documents(presented.clone());
+    send_offered(&mut outbound.stream, &offered, &limits)
         .await
         .unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
-    accept_at_door(&mut inbound, &of_the_acceptor(), &limits, |theirs, carrier| {
-        take_presented(held, theirs, carrier, accepting(5))
-    })
+    let ours = Offered::Documents(of_the_acceptor());
+    accept_at_door(
+        &mut inbound.stream,
+        inbound.peer,
+        &ours,
+        &limits,
+        |theirs, carrier| take_presented(held, documents(theirs)?, carrier, accepting(5)),
+    )
     .await
 }
 
@@ -70,26 +85,33 @@ async fn a_machine_never_seen_is_admitted_on_the_documents_it_presents() {
     let [n, a, _x] = three();
     let (mut held_by_n, mut held_by_a) = (Directory::new(), Directory::new());
     let limits = DoorLimits::default();
-    let mut outbound = n
-        .connect_session(a.local_peer_id(), alpn())
-        .await
-        .unwrap();
+    let mut outbound = n.connect_session(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
     // The control: before the door, A's directory answers for nobody.
     assert_eq!(admit(&held_by_a, &inbound), Err(Refused::Unlisted));
 
-    let (ours_n, ours_a) = (of_the_new_machine(), of_the_acceptor());
+    let ours_n = Offered::Documents(of_the_new_machine());
+    let ours_a = Offered::Documents(of_the_acceptor());
+    let peer_n = inbound.peer;
     let (dialled, accepted) = tokio::join!(
         dial_at_door(
-            &mut outbound,
+            &mut outbound.stream,
             a.local_peer_id(),
             &ours_n,
             &limits,
-            |theirs, carrier| take_presented(&mut held_by_n, theirs, carrier, accepting(1))
+            |theirs, carrier| {
+                take_presented(&mut held_by_n, documents(theirs)?, carrier, accepting(1))
+            }
         ),
-        accept_at_door(&mut inbound, &ours_a, &limits, |theirs, carrier| {
-            take_presented(&mut held_by_a, theirs, carrier, accepting(5))
-        }),
+        accept_at_door(
+            &mut inbound.stream,
+            peer_n,
+            &ours_a,
+            &limits,
+            |theirs, carrier| {
+                take_presented(&mut held_by_a, documents(theirs)?, carrier, accepting(5))
+            }
+        ),
     );
     let (dialled, accepted) = (dialled.unwrap(), accepted.unwrap());
     assert_eq!(accepted.tag, TAG_D);
@@ -105,7 +127,7 @@ async fn a_machine_never_seen_is_admitted_on_the_documents_it_presents() {
     assert_eq!(route(&held_by_n, &public(10)).unwrap().tag, TAG_A);
     assert_eq!(admit(&held_by_a, &inbound).unwrap().tag, TAG_D);
     let kept = held_by_a.persona_text(&persona_uuid(&public(5)));
-    assert_eq!(kept, Some(ours_n.persona.as_str()));
+    assert_eq!(kept, Some(of_the_new_machine().persona.as_str()));
 
     // The stream is the application's from here.
     outbound.stream.write_all(b"ping").await.unwrap();
@@ -119,24 +141,31 @@ async fn a_persona_the_app_does_not_accept_is_refused_with_its_documents() {
     let [n, a, _x] = three();
     let mut held = Directory::new();
     let limits = DoorLimits::default();
-    let mut outbound = n
-        .connect_session(a.local_peer_id(), alpn())
-        .await
-        .unwrap();
-    send_presented(&mut outbound.stream, &of_the_new_machine(), &limits)
+    let mut outbound = n.connect_session(a.local_peer_id(), alpn()).await.unwrap();
+    let offered = Offered::Documents(of_the_new_machine());
+    send_offered(&mut outbound.stream, &offered, &limits)
         .await
         .unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
-    let refused = accept_at_door(&mut inbound, &of_the_acceptor(), &limits, |theirs, carrier| {
-        take_presented(&mut held, theirs, carrier, |_, _| false)
-    })
+    let ours = Offered::Documents(of_the_acceptor());
+    let peer = inbound.peer;
+    let refused = accept_at_door(
+        &mut inbound.stream,
+        peer,
+        &ours,
+        &limits,
+        |theirs, carrier| take_presented(&mut held, documents(theirs)?, carrier, |_, _| false),
+    )
     .await;
-    assert!(matches!(refused, Err(DoorError::NotAccepted)), "{refused:?}");
+    assert!(
+        matches!(refused, Err(DoorError::NotAccepted)),
+        "{refused:?}"
+    );
     assert_eq!(held.personas().count(), 0, "nothing of a stranger is kept");
 
     // A sent nothing back, and closing the session is all the dialler hears.
     drop(inbound);
-    let heard = read_presented(&mut outbound.stream, &limits).await;
+    let heard = read_offered(&mut outbound.stream, &limits).await;
     assert!(matches!(heard, Err(DoorError::Io(_))), "{heard:?}");
 }
 
@@ -174,7 +203,12 @@ async fn documents_that_do_not_answer_for_the_session_are_refused() {
     // A device document under a persona that was not presented.
     let other = [(TAG_C, 8)];
     let elsewhere = Presented {
-        device: signed_device(&listing(7, &other), other[0], (public(30), public(31)), None),
+        device: signed_device(
+            &listing(7, &other),
+            other[0],
+            (public(30), public(31)),
+            None,
+        ),
         ..good.clone()
     };
     let mut held = Directory::new();
@@ -202,7 +236,7 @@ async fn documents_that_do_not_answer_for_the_session_are_refused() {
 #[tokio::test]
 async fn a_silent_closed_oversized_or_unreadable_end_stays_outside() {
     let [n, a, _x] = three();
-    let good = of_the_new_machine();
+    let good = Offered::Documents(of_the_new_machine());
     let brief = DoorLimits {
         wait: Duration::from_millis(50),
         ..DoorLimits::default()
@@ -215,31 +249,100 @@ async fn a_silent_closed_oversized_or_unreadable_end_stays_outside() {
     // Nothing presented in time, then nothing at all.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
-    let silent = read_presented(&mut inbound.stream, &brief).await;
+    let silent = read_offered(&mut inbound.stream, &brief).await;
     assert!(matches!(silent, Err(DoorError::TimedOut)), "{silent:?}");
-    outbound.write_all(&[1, 0, 0]).await.unwrap();
+    outbound.write_all(&[2, 1, 0]).await.unwrap();
     drop(outbound);
-    let closed = read_presented(&mut inbound.stream, &brief).await;
+    let closed = read_offered(&mut inbound.stream, &brief).await;
     assert!(matches!(closed, Err(DoorError::Io(_))), "{closed:?}");
 
     // A document over the reader's limit is refused at its length, unread;
     // one over the sender's own limit is not sent.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
-    send_presented(&mut outbound, &good, &DoorLimits::default())
+    send_offered(&mut outbound, &good, &DoorLimits::default())
         .await
         .unwrap();
-    let large = read_presented(&mut inbound.stream, &small).await;
+    let large = read_offered(&mut inbound.stream, &small).await;
     assert!(matches!(large, Err(DoorError::TooLarge)), "{large:?}");
-    let unsent = send_presented(&mut outbound, &good, &small).await;
+    let unsent = send_offered(&mut outbound, &good, &small).await;
     assert!(matches!(unsent, Err(DoorError::TooLarge)), "{unsent:?}");
 
-    // Another frame version, and text that is not UTF-8.
-    for frame in [&[2u8, 0, 0, 0, 0][..], &[1, 0, 0, 0, 1, 0xff][..]] {
+    // Another frame version, another kind, and text that is not UTF-8.
+    for frame in [
+        &[1u8, 1, 0, 0, 0, 0][..],
+        &[2, 9][..],
+        &[2, 1, 0, 0, 0, 1, 0xff][..],
+    ] {
         let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
         let mut inbound = a.accept(alpn()).await.unwrap();
         outbound.write_all(frame).await.unwrap();
-        let unread = read_presented(&mut inbound.stream, &brief).await;
+        let unread = read_offered(&mut inbound.stream, &brief).await;
         assert!(matches!(unread, Err(DoorError::Malformed)), "{unread:?}");
     }
+}
+
+#[tokio::test]
+async fn a_proof_crosses_the_door_as_bytes_under_the_same_limits() {
+    let [n, a, _x] = three();
+    let limits = DoorLimits::default();
+    let small = DoorLimits {
+        max_document: 16,
+        ..DoorLimits::default()
+    };
+    let proof = Offered::Proof(b"an attestation".to_vec());
+    let ours = Offered::Documents(of_the_acceptor());
+
+    // The acceptor's rule sees the bytes and the proved key, and answers.
+    let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
+    let mut inbound = a.accept(alpn()).await.unwrap();
+    let peer = inbound.peer;
+    let (sent, judged) = tokio::join!(
+        dial_at_door(
+            &mut outbound,
+            a.local_peer_id(),
+            &proof,
+            &limits,
+            |theirs, _| { Ok(theirs.clone()) }
+        ),
+        accept_at_door(
+            &mut inbound.stream,
+            peer,
+            &ours,
+            &limits,
+            |theirs, carrier| {
+                match theirs {
+                    Offered::Proof(bytes) if carrier == Some(n.local_peer_id()) => {
+                        Ok(bytes.clone())
+                    },
+                    _ => Err(DoorError::NotAccepted),
+                }
+            }
+        ),
+    );
+    assert_eq!(judged.unwrap(), b"an attestation");
+    assert_eq!(
+        sent.unwrap(),
+        ours,
+        "the acceptor answered with its documents"
+    );
+
+    // A proof over the reader's limit is refused at its length, unread.
+    let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
+    let mut inbound = a.accept(alpn()).await.unwrap();
+    let large = Offered::Proof(vec![7; 17]);
+    send_offered(&mut outbound, &large, &limits).await.unwrap();
+    let refused = read_offered(&mut inbound.stream, &small).await;
+    assert!(matches!(refused, Err(DoorError::TooLarge)), "{refused:?}");
+    let unsent = send_offered(&mut outbound, &large, &small).await;
+    assert!(matches!(unsent, Err(DoorError::TooLarge)), "{unsent:?}");
+    // The control: one at the limit is read whole.
+    let fits = Offered::Proof(vec![7; 16]);
+    let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
+    let mut inbound = a.accept(alpn()).await.unwrap();
+    send_offered(&mut outbound, &fits, &small).await.unwrap();
+    assert_eq!(
+        read_offered(&mut inbound.stream, &small).await.unwrap(),
+        fits
+    );
 }

@@ -28,7 +28,8 @@ p2panda-sync = { package = "p2mere-sync", version = ">=0.13.0" }
 # The overlay (address book, mDNS, discovery, gossip, log sync), mounted here
 # on the iroh carrier `transport` binds (murm_under_p2mere A3).
 murm-overlay.workspace = true
-transport = { workspace = true, features = ["sync-lane"] }
+# `directory`: the door a gated space runs (D64).
+transport = { workspace = true, features = ["sync-lane", "directory"] }
 iroh = { version = "1.5.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
@@ -43,6 +44,8 @@ tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 transport = { workspace = true, features = ["test-identity"] }
 serde_json.workspace = true
+# The gate tests sign persona and device documents.
+insigne = { workspace = true, features = ["document"] }
 # The seed residue tracker's positive control drops a `Zeroizing` copy.
 zeroize = "1"
 

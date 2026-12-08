@@ -30,11 +30,14 @@ pub use live::{LiveClosed, LiveSender};
 pub use murm_overlay::{CarrierHandle, Gossip};
 pub use overlay::{GossipHandle, IrohOverlay, KnownPeer, OverlayHost, sync_overlay_topic};
 pub use space::{
-    AfterHandshakeOutcome, GossipPeers, PeerEvent, PeerFeed, PeerList, PeerSource, SpaceHost,
-    SpacePeer, SyncHooks, SyncHooksList, SyncRound, SyncStatus,
+    AfterHandshakeOutcome, DocumentGate, GossipPeers, PeerEvent, PeerFeed, PeerList, PeerSource,
+    SpaceGate, SpaceHost, SpacePeer, SyncHooks, SyncHooksList, SyncRound, SyncStatus,
 };
 pub use stickleback::JoinError;
 pub use stream_sync::{
     MAX_DEADLINE, MAX_FRAME_BYTES, MAX_SESSION_BYTES, StreamSession, StreamSync, StreamSyncError,
     StreamSyncLimits, StreamSyncOutcome, processor_accept,
+};
+pub use transport::directory::{
+    Directory, DoorError, DoorLimits, Offered, PersonaError, Presented, Uuid,
 };

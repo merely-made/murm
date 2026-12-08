@@ -24,6 +24,7 @@
 //! session (decision 44); each session sends an operation at most once, so
 //! relay never echoes one back.
 
+mod gate;
 mod hooks;
 mod host;
 mod lane;
@@ -33,6 +34,8 @@ mod status;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
+pub(crate) use self::gate::gated_lane_key;
+pub use self::gate::{DocumentGate, SpaceGate};
 pub use self::hooks::{AfterHandshakeOutcome, NodeId, SyncHooks, SyncHooksList};
 pub use self::host::SpaceHost;
 #[cfg(feature = "reticulum")]

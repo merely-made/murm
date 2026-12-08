@@ -5,28 +5,39 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Presenting documents at the door
-//! (`dramatis/design_docs/2026-12-04_persona_document_plan.md`, D51).
+//! (`dramatis/design_docs/2026-12-04_persona_document_plan.md`, D51, D66).
 //!
-//! Before a new session is admitted, each end sends its signed persona
-//! document and its own device document. The dialler sends first; the
-//! acceptor reads, judges, and answers with its own only once it has
-//! admitted. What arrives is taken into the caller's [`Directory`] and the
+//! Before a new session is admitted, each end offers either its signed
+//! persona document and its own device document, or a proof the app
+//! judges (D66), opaque here. The dialler offers first; the acceptor reads,
+//! judges, and answers with its own offer only once it has admitted.
+//! Documents that arrive are taken into the caller's [`Directory`] and the
 //! session's carrier key is then looked up within the presented persona.
 //! The documents verify on their own, so a peer never seen before is
 //! admitted on them; which personas are accepted is the caller's.
+//!
+//! ## Frame
+//!
+//! One byte of version, one byte of kind, then length-prefixed parts, each
+//! length four bytes big-endian. Documents (kind 1) are two parts, the
+//! persona's text then the device's, both UTF-8. A proof (kind 2) is one
+//! part of bytes. Every part is bounded by [`DoorLimits::max_document`],
+//! checked before anything is allocated for it.
 
 use std::time::Duration;
 
-use insigne::document::PersonaError;
+pub use insigne::document::PersonaError;
 use insigne::document::persona::PersonaDocument;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{Directory, ListedDevice, Refused, Uuid, device};
-use crate::{AcceptedSession, OutboundSession, PeerID};
+use crate::PeerID;
 
-const FRAME_VERSION: u8 = 1;
+const FRAME_VERSION: u8 = 2;
+const KIND_DOCUMENTS: u8 = 1;
+const KIND_PROOF: u8 = 2;
 
-/// What one end presents: both as the text that was signed.
+/// Documents one end presents: both as the text that was signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Presented {
     /// The persona's document.
@@ -35,10 +46,19 @@ pub struct Presented {
     pub device: String,
 }
 
+/// What one end offers at the door.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Offered {
+    /// Its persona and device documents.
+    Documents(Presented),
+    /// A proof for the app's rule to judge; opaque here (D66).
+    Proof(Vec<u8>),
+}
+
 /// The bounds on what an end not yet admitted may make this one do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DoorLimits {
-    /// The most bytes one presented document may be.
+    /// The most bytes one presented document or proof may be.
     pub max_document: usize,
     /// How long one send or one read may take.
     pub wait: Duration,
@@ -62,13 +82,13 @@ pub enum DoorError {
     /// The stream failed or closed, as it does when the other end refuses.
     #[error("the door exchange failed: {0}")]
     Io(#[from] std::io::Error),
-    /// A frame of another version, or text that is not UTF-8.
+    /// A frame of another version or kind, or text that is not UTF-8.
     #[error("the presented frame is not one this build reads")]
     Malformed,
-    /// A presented document is over [`DoorLimits::max_document`].
+    /// A presented document or proof is over [`DoorLimits::max_document`].
     #[error("a presented document is over the limit")]
     TooLarge,
-    /// The caller does not accept the presented persona.
+    /// The caller does not accept the presented persona or proof.
     #[error("the presented persona is not accepted")]
     NotAccepted,
     /// A presented document does not verify, or not under the one held.
@@ -89,24 +109,37 @@ async fn within<T>(
     }
 }
 
-/// Send what this end presents.
+fn part(frame: &mut Vec<u8>, bytes: &[u8], limits: &DoorLimits) -> Result<(), DoorError> {
+    let length = u32::try_from(bytes.len()).map_err(|_| DoorError::TooLarge)?;
+    if bytes.len() > limits.max_document {
+        return Err(DoorError::TooLarge);
+    }
+    frame.extend_from_slice(&length.to_be_bytes());
+    frame.extend_from_slice(bytes);
+    Ok(())
+}
+
+/// Send what this end offers.
 ///
 /// # Errors
 ///
-/// [`DoorError::TooLarge`] for a document over the limit, or the stream's.
-pub async fn send_presented<S: AsyncWrite + Unpin>(
+/// [`DoorError::TooLarge`] for a part over the limit, or the stream's.
+pub async fn send_offered<S: AsyncWrite + Unpin>(
     stream: &mut S,
-    ours: &Presented,
+    ours: &Offered,
     limits: &DoorLimits,
 ) -> Result<(), DoorError> {
     let mut frame = vec![FRAME_VERSION];
-    for text in [&ours.persona, &ours.device] {
-        let length = u32::try_from(text.len()).map_err(|_| DoorError::TooLarge)?;
-        if text.len() > limits.max_document {
-            return Err(DoorError::TooLarge);
-        }
-        frame.extend_from_slice(&length.to_be_bytes());
-        frame.extend_from_slice(text.as_bytes());
+    match ours {
+        Offered::Documents(presented) => {
+            frame.push(KIND_DOCUMENTS);
+            part(&mut frame, presented.persona.as_bytes(), limits)?;
+            part(&mut frame, presented.device.as_bytes(), limits)?;
+        },
+        Offered::Proof(proof) => {
+            frame.push(KIND_PROOF);
+            part(&mut frame, proof, limits)?;
+        },
     }
     within(limits.wait, async {
         stream.write_all(&frame).await?;
@@ -115,28 +148,45 @@ pub async fn send_presented<S: AsyncWrite + Unpin>(
     .await
 }
 
-/// Read what the other end presents. Nothing read is trusted yet.
+/// Read one part, refusing a length over the limit before allocating.
+async fn read_part<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    limits: &DoorLimits,
+) -> std::io::Result<Result<Vec<u8>, DoorError>> {
+    let length = stream.read_u32().await? as usize;
+    if length > limits.max_document {
+        return Ok(Err(DoorError::TooLarge));
+    }
+    let mut bytes = vec![0; length];
+    stream.read_exact(&mut bytes).await?;
+    Ok(Ok(bytes))
+}
+
+/// Read what the other end offers. Nothing read is trusted yet.
 ///
 /// # Errors
 ///
-/// [`DoorError`]: no frame in time, another version, a document over the
-/// limit or not UTF-8, or the stream's.
-pub async fn read_presented<S: AsyncRead + Unpin>(
+/// [`DoorError`]: no frame in time, another version or kind, a part over
+/// the limit, text that is not UTF-8, or the stream's.
+pub async fn read_offered<S: AsyncRead + Unpin>(
     stream: &mut S,
     limits: &DoorLimits,
-) -> Result<Presented, DoorError> {
+) -> Result<Offered, DoorError> {
     let read = async {
         if stream.read_u8().await? != FRAME_VERSION {
             return Ok(Err(DoorError::Malformed));
         }
+        match stream.read_u8().await? {
+            KIND_DOCUMENTS => {},
+            KIND_PROOF => return Ok(read_part(stream, limits).await?.map(Offered::Proof)),
+            _ => return Ok(Err(DoorError::Malformed)),
+        }
         let mut texts = Vec::with_capacity(2);
         for _ in 0..2 {
-            let length = stream.read_u32().await? as usize;
-            if length > limits.max_document {
-                return Ok(Err(DoorError::TooLarge));
-            }
-            let mut bytes = vec![0; length];
-            stream.read_exact(&mut bytes).await?;
+            let bytes = match read_part(stream, limits).await? {
+                Ok(bytes) => bytes,
+                Err(error) => return Ok(Err(error)),
+            };
             match String::from_utf8(bytes) {
                 Ok(text) => texts.push(text),
                 Err(_) => return Ok(Err(DoorError::Malformed)),
@@ -144,7 +194,7 @@ pub async fn read_presented<S: AsyncRead + Unpin>(
         }
         let device = texts.pop().unwrap_or_default();
         let persona = texts.pop().unwrap_or_default();
-        Ok(Ok(Presented { persona, device }))
+        Ok(Ok(Offered::Documents(Presented { persona, device })))
     };
     within(limits.wait, read).await?
 }
@@ -180,48 +230,50 @@ pub fn take_presented(
     Ok(device(directory.carrier_of(&persona, &carrier.to_bytes()))?)
 }
 
-/// The acceptor's door: read what the dialler presents, let `admit` judge it
-/// for the peer the transport authenticated, and answer with `ours` only
-/// when it admits. `admit` is where the caller's directory is held, for
-/// [`take_presented`]; it is not held across a read or a send.
+/// The acceptor's door, on a session's own stream: read what the dialler
+/// offers, let `admit` judge it for `peer`, the key the transport
+/// authenticated, and answer with `ours` only when it admits. `admit` is
+/// where the caller's directory is held, for [`take_presented`]; it is not
+/// held across a read or a send.
 ///
 /// # Errors
 ///
 /// [`DoorError`]; the caller closes a session it does not admit.
-pub async fn accept_at_door<S, F>(
-    session: &mut AcceptedSession<S>,
-    ours: &Presented,
+pub async fn accept_at_door<S, T, F>(
+    stream: &mut S,
+    peer: Option<PeerID>,
+    ours: &Offered,
     limits: &DoorLimits,
     admit: F,
-) -> Result<ListedDevice, DoorError>
+) -> Result<T, DoorError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
-    F: FnOnce(&Presented, Option<PeerID>) -> Result<ListedDevice, DoorError>,
+    F: FnOnce(&Offered, Option<PeerID>) -> Result<T, DoorError>,
 {
-    let theirs = read_presented(&mut session.stream, limits).await?;
-    let admitted = admit(&theirs, session.peer)?;
-    send_presented(&mut session.stream, ours, limits).await?;
+    let theirs = read_offered(stream, limits).await?;
+    let admitted = admit(&theirs, peer)?;
+    send_offered(stream, ours, limits).await?;
     Ok(admitted)
 }
 
-/// The dialler's door: present `ours`, read the acceptor's answer, and let
-/// `admit` judge it for `carrier`, the peer that was dialed.
+/// The dialler's door: offer `ours`, read the acceptor's answer, and let
+/// `admit` judge it for `carrier`, the peer that was dialed and proved.
 ///
 /// # Errors
 ///
 /// [`DoorError`]; a closed stream is the acceptor's refusal.
-pub async fn dial_at_door<S, F>(
-    session: &mut OutboundSession<S>,
+pub async fn dial_at_door<S, T, F>(
+    stream: &mut S,
     carrier: PeerID,
-    ours: &Presented,
+    ours: &Offered,
     limits: &DoorLimits,
     admit: F,
-) -> Result<ListedDevice, DoorError>
+) -> Result<T, DoorError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
-    F: FnOnce(&Presented, Option<PeerID>) -> Result<ListedDevice, DoorError>,
+    F: FnOnce(&Offered, Option<PeerID>) -> Result<T, DoorError>,
 {
-    send_presented(&mut session.stream, ours, limits).await?;
-    let theirs = read_presented(&mut session.stream, limits).await?;
+    send_offered(stream, ours, limits).await?;
+    let theirs = read_offered(stream, limits).await?;
     admit(&theirs, Some(carrier))
 }

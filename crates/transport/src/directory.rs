@@ -24,13 +24,13 @@ mod door;
 mod tests;
 
 pub use door::{
-    DoorError, DoorLimits, Presented, accept_at_door, dial_at_door, read_presented,
-    send_presented, take_presented,
+    DoorError, DoorLimits, Offered, PersonaError, Presented, accept_at_door, dial_at_door,
+    read_offered, send_offered, take_presented,
 };
 
 pub use insigne::Uuid;
 use insigne::document::Role;
-pub use insigne::document::directory::Directory;
+pub use insigne::document::directory::{Directory, Taken};
 use insigne::document::directory::{Listed, Unlisted};
 
 use crate::{AcceptedSession, Alpn, OutboundSession, PeerID, Transport, TransportError};
