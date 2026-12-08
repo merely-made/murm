@@ -19,6 +19,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 use crate::memory::{CARRIER_NAME, MemoryTransport};
+
+mod door;
 use crate::{IngressContext, TransportKind};
 
 const TAG_A: &str = "aaaaaaaaaaaaaaaa";

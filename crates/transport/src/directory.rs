@@ -16,10 +16,17 @@
 //! taken the addresses that device published for it
 //! ([`Transport::learn_address`]). An accepted session is admitted only when
 //! the transport authenticated its peer and exactly one verified document
-//! lists that carrier key.
+//! lists that carrier key. A peer never seen before presents its documents
+//! at the door ([`accept_at_door`], [`dial_at_door`]).
 
+mod door;
 #[cfg(test)]
 mod tests;
+
+pub use door::{
+    DoorError, DoorLimits, Presented, accept_at_door, dial_at_door, read_presented,
+    send_presented, take_presented,
+};
 
 pub use insigne::Uuid;
 use insigne::document::Role;
