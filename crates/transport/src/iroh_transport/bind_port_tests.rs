@@ -65,7 +65,19 @@ async fn a_restart_on_the_same_port_keeps_the_address() {
     let before = first.endpoint_addr().await.unwrap();
     first.close().await.unwrap();
     drop(first);
-    let second = bind_on(53, Some(port)).await.expect("rebind");
+    // iroh frees its sockets asynchronously once the last endpoint clone
+    // drops; a rebind can race that for about 100 ms.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let second = loop {
+        match bind_on(53, Some(port)).await {
+            Ok(transport) => break transport,
+            Err(error) if std::time::Instant::now() < deadline => {
+                tracing::debug!(?error, "rebind raced socket release; retrying");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            Err(error) => panic!("rebind: {error:?}"),
+        }
+    };
     let after = second.endpoint_addr().await.unwrap();
     assert_eq!(before.id, after.id);
     assert_eq!(
