@@ -48,7 +48,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 use transport::PeerID;
 
-use super::gate::{DoorOutcome, SpaceGate, accept_door, dial_door};
+use super::gate::{DoorOutcome, SpaceGate, accept_door, backed_off, dial_door};
 use super::hooks::{AfterHandshakeOutcome, DynSyncHooks};
 use super::host::Dialer;
 use super::local::LocalRunner;
@@ -405,6 +405,7 @@ where
     async fn dial_loop(self: &Arc<Self>, peer: SpacePeer) {
         // The key the peer proved last time, when the source named none.
         let mut known = peer.key;
+        let mut wait = RETRY;
         loop {
             if let Some(key) = known {
                 self.wait_until_free(key).await;
@@ -416,9 +417,12 @@ where
                 }
                 match self.run_door(proved, &mut stream, true).await {
                     DoorOutcome::Refused => return,
-                    // Refused by the peer, or cut: retry.
-                    DoorOutcome::Cut | DoorOutcome::Lost => {},
+                    // Refused by the peer, or cut: retry, less often (D71).
+                    DoorOutcome::Cut | DoorOutcome::Lost => {
+                        wait = backed_off(self.gate.as_deref(), wait);
+                    },
                     DoorOutcome::Admitted => {
+                        wait = RETRY;
                         if let Some(slot) = self.claim(proved, true) {
                             // The peer closed the session: it left.
                             let done = self.start_session(slot, proved, stream, limits);
@@ -432,7 +436,7 @@ where
                     },
                 }
             }
-            tokio::time::sleep(RETRY).await;
+            tokio::time::sleep(wait).await;
         }
     }
 

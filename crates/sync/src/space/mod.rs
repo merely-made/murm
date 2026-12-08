@@ -35,7 +35,7 @@ mod status;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub(crate) use self::gate::gated_lane_key;
-pub use self::gate::{DocumentGate, SpaceGate};
+pub use self::gate::{DocumentGate, REDIAL_CEILING, SpaceGate};
 pub use self::hooks::{AfterHandshakeOutcome, NodeId, SyncHooks, SyncHooksList};
 pub use self::host::SpaceHost;
 #[cfg(feature = "reticulum")]

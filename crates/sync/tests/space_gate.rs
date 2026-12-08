@@ -524,6 +524,33 @@ async fn the_host_holds_only_so_many_sessions_at_its_doors() {
     assert_eq!(a.status().refused_at_door, CAP as u64, "the doors it cut");
 }
 
+/// D71: a dialler the other end keeps refusing dials less often each time.
+/// Control: one whose gate holds the wait at its first step keeps its pace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dialler_refused_at_the_door_backs_off() {
+    // D, of Q, accepts only Q. A dialler of P accepts both and dials D.
+    let mut refused = Vec::new();
+    let mut worlds = Vec::new();
+    for ceiling in [None, Some(Duration::from_secs(5))] {
+        let mut world = world(&[KEY_D, KEY_B]).await;
+        let mut dialler = gate(offer(P_AB, B, public(KEY_B)), &[1, 5]);
+        if let Some(ceiling) = ceiling {
+            dialler = dialler.with_redial_ceiling(ceiling);
+        }
+        world.ends[0].join(Some(Arc::new(gate(offer(Q_D, D, public(KEY_D)), &[5])))).await;
+        world.ends[1].join(Some(Arc::new(dialler))).await;
+        world.ends[1].dial(KEY_D);
+        worlds.push(world);
+    }
+    // Dials at 0 s and 10 s when backing off; at 0, 5, 10 and 15 s when not.
+    tokio::time::sleep(Duration::from_secs(18)).await;
+    for world in &worlds {
+        refused.push(world.ends[0].status().refused_at_door);
+    }
+    assert_eq!(refused[0], 2, "backing off: {refused:?}");
+    assert!(refused[1] >= 3, "holding its pace: {refused:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_gated_ends_converge_over_loopback_iroh() {
     let mut carriers = Vec::new();

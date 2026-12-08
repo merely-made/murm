@@ -23,9 +23,14 @@
 //! The lane judges its live sessions again after every door it runs, and
 //! when the app asks ([`JoinedSpace::rejudge`](crate::JoinedSpace::rejudge)),
 //! closing each session whose peer the gate no longer admits (D67).
+//!
+//! A dialler the door did not admit, short of its own gate's refusal,
+//! dials again, waiting twice as long each time up to the gate's
+//! [`redial_ceiling`](SpaceGate::redial_ceiling) (D71).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use transport::PeerID;
 use transport::directory::{
@@ -35,6 +40,10 @@ use transport::directory::{
 use super::lane_key;
 
 const GATED_DOMAIN: &[u8] = b"murm/sync/gated-lane/v1\0";
+
+/// The longest wait between dials after a door that did not admit, unless
+/// the gate says otherwise.
+pub const REDIAL_CEILING: Duration = Duration::from_secs(600);
 
 /// The key a gated space is named by on the wire.
 pub(crate) fn gated_lane_key(lane: &[u8]) -> [u8; 32] {
@@ -59,6 +68,18 @@ pub trait SpaceGate: Send + Sync + 'static {
     fn limits(&self) -> DoorLimits {
         DoorLimits::default()
     }
+    /// The longest a dialler waits to dial again after a door that did not
+    /// admit it. Each such door doubles the wait up to this.
+    fn redial_ceiling(&self) -> Duration {
+        REDIAL_CEILING
+    }
+}
+
+/// The wait after one more door that did not admit: doubled, up to the
+/// gate's ceiling, never shorter than it was.
+pub(crate) fn backed_off(gate: Option<&dyn SpaceGate>, wait: Duration) -> Duration {
+    let ceiling = gate.map_or(wait, SpaceGate::redial_ceiling);
+    wait.saturating_mul(2).min(ceiling.max(wait))
 }
 
 type Rule = Box<dyn Fn(&Uuid, &[u8; 32]) -> bool + Send + Sync>;
@@ -84,6 +105,7 @@ pub struct DocumentGate {
     offer: Provider,
     proof: Option<ProofJudge>,
     limits: DoorLimits,
+    redial_ceiling: Duration,
     admitted: Mutex<HashMap<PeerID, Admission>>,
 }
 
@@ -116,6 +138,7 @@ impl DocumentGate {
             offer: Box::new(offer),
             proof: None,
             limits: DoorLimits::default(),
+            redial_ceiling: REDIAL_CEILING,
             admitted: Mutex::new(HashMap::new()),
         }
     }
@@ -134,6 +157,13 @@ impl DocumentGate {
     #[must_use]
     pub fn with_limits(mut self, limits: DoorLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// Dial again after a door that did not admit at most this far apart.
+    #[must_use]
+    pub fn with_redial_ceiling(mut self, ceiling: Duration) -> Self {
+        self.redial_ceiling = ceiling;
         self
     }
 
@@ -211,6 +241,10 @@ impl SpaceGate for DocumentGate {
 
     fn limits(&self) -> DoorLimits {
         self.limits
+    }
+
+    fn redial_ceiling(&self) -> Duration {
+        self.redial_ceiling
     }
 }
 
