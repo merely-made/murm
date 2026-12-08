@@ -275,6 +275,10 @@ impl IrohOverlay {
     /// The space host and this overlay's gossip neighbours as its peer
     /// source: what [`JoinedSpace::join`] takes. `None` without gossip.
     ///
+    /// Keep the overlay while a space uses these peers. Its address book and
+    /// discovery are what gossip finds neighbours through: once it is
+    /// dropped, sessions already running go on, but no new peer is found.
+    ///
     /// [`JoinedSpace::join`]: crate::JoinedSpace::join
     pub fn space_parts(&self) -> Option<(SpaceHost, GossipPeers)> {
         let gossip = self.gossip.clone()?;

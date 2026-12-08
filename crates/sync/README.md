@@ -31,8 +31,9 @@ handle is gone. Dropping a `JoinedSpace` aborts at once.
 
 The host binds an `IrohTransport` and mounts `overlay::IrohOverlay` on it
 (address book, mDNS, discovery, gossip from `murm-overlay`); `space_parts()`
-gives its space host and its gossip neighbours. Dropping the overlay leaves
-the carrier up. The domain supplies an operation store and an admission
+gives its space host and its gossip neighbours. Keep the overlay while a
+space uses them: dropping it leaves the carrier and running sessions up, but
+gossip finds no new peers. The domain supplies an operation store and an admission
 callback. Stickleback in Eidetic retains validated history, causal
 processing, retention and group encryption. `GroupKeySync` connects its
 receiver capability to a joined space without passing the lane's signing
