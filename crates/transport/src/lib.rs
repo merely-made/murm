@@ -63,6 +63,8 @@ mod iroh_carrier;
 /// The iroh carrier: binds its own endpoint (murm_under_p2mere A2).
 #[cfg(feature = "iroh")]
 pub mod iroh_transport;
+#[cfg(feature = "directory")]
+pub mod directory;
 pub mod memory;
 /// An encrypted session layer that composes *over* a carrier's stream, rather
 /// than being a carrier itself. See the module docs for the layering.

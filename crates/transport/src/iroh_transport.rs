@@ -82,6 +82,9 @@ impl std::fmt::Debug for IrohTransport {
     }
 }
 
+/// The name a published address carries for this carrier.
+pub const CARRIER_NAME: &str = "iroh";
+
 impl IrohTransport {
     /// Start a builder from a throwaway keypair, for tests and probes.
     #[cfg(any(test, feature = "test-identity"))]
@@ -346,6 +349,26 @@ impl Transport for IrohTransport {
 
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<IrohStream>, TransportError> {
         self.accept_observed(alpn).await.map(|(session, _)| session)
+    }
+
+    /// An `iroh` address is the peer's endpoint ticket.
+    async fn learn_address(
+        &self,
+        peer: PeerID,
+        carrier: &str,
+        endpoint: &str,
+    ) -> Result<bool, TransportError> {
+        if carrier != CARRIER_NAME {
+            return Ok(false);
+        }
+        let (named, addr) = crate::iroh_carrier::parse_ticket(endpoint)?;
+        if named != peer {
+            return Err(TransportError::Backend(
+                "the address names another peer".into(),
+            ));
+        }
+        self.add_peer(addr).await?;
+        Ok(true)
     }
 
     async fn connect_session(

@@ -261,6 +261,9 @@ async fn accept_loop(
     }
 }
 
+/// The name a published address carries for this carrier.
+pub const CARRIER_NAME: &str = "i2p";
+
 impl Transport for I2pTransport {
     fn carrier_context(&self) -> IngressContext {
         i2p_context()
@@ -290,6 +293,23 @@ impl Transport for I2pTransport {
             None,
             i2p_context(),
         ))
+    }
+
+    /// An `i2p` address is the peer's ticket.
+    async fn learn_address(
+        &self,
+        peer: PeerID,
+        carrier: &str,
+        endpoint: &str,
+    ) -> Result<bool, TransportError> {
+        if carrier != CARRIER_NAME {
+            return Ok(false);
+        }
+        if parse_ticket(endpoint)?.0 != peer {
+            return Err(backend("address", "the address names another peer"));
+        }
+        self.add_peer_ticket(endpoint)?;
+        Ok(true)
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<Inbound, TransportError> {

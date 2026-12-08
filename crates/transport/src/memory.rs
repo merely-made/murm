@@ -17,9 +17,9 @@
 //! Test-fixture quality, not production. Optimized for clarity and test
 //! ergonomics, not performance or pairwise-scale correctness. Specifically:
 //!
-//! - Only **paired** peers can talk: `MemoryTransport::pair(node_a, node_b)`
-//!   yields two transports that connect to each other; arbitrary
-//!   3+-peer meshes are out of scope.
+//! - Only peers built together can talk: `MemoryTransport::pair(node_a,
+//!   node_b)` yields two transports that connect to each other, and
+//!   `MemoryTransport::mesh` any number that all do.
 //! - Buffer size for each `DuplexStream` is 64 KiB. Large messages may
 //!   hit backpressure — fine for tests, not modeled for production.
 //! - No simulated network failures, latency, or reordering.
@@ -48,7 +48,7 @@
 //! // both streams are open and connected
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use tokio::io::{DuplexStream, duplex};
@@ -63,9 +63,16 @@ const DUPLEX_BUF: usize = 64 * 1024;
 /// `Sender` clones; the `Receiver` is wrapped in [`TokioMutex`] so a single
 /// active `accept()` call has exclusive access.
 struct PerAlpnChannel {
-    tx: mpsc::UnboundedSender<DuplexStream>,
-    rx: Arc<TokioMutex<mpsc::UnboundedReceiver<DuplexStream>>>,
+    tx: mpsc::UnboundedSender<Arrival>,
+    rx: Arc<TokioMutex<mpsc::UnboundedReceiver<Arrival>>>,
 }
+
+/// A stream and the node that opened it.
+type Arrival = (PeerID, DuplexStream);
+
+/// The name a published address carries for this carrier.
+pub const CARRIER_NAME: &str = "memory";
+const ADDRESS_PREFIX: &str = "memory:";
 
 impl Clone for PerAlpnChannel {
     fn clone(&self) -> Self {
@@ -92,17 +99,17 @@ fn get_or_create_channel(map: &ChannelMap, alpn: &Alpn) -> PerAlpnChannel {
         .clone()
 }
 
-/// Test-fixture in-process [`Transport`] connecting two paired peers.
+/// Test-fixture in-process [`Transport`] connecting peers built together.
 ///
-/// Construct with [`MemoryTransport::pair`].
+/// Construct with [`MemoryTransport::pair`] or [`MemoryTransport::mesh`].
 pub struct MemoryTransport {
     peer_id: PeerID,
-    peer_node: PeerID,
     /// Streams *arriving at this transport* (used by `accept`).
     incoming: ChannelMap,
-    /// Streams *being sent to the peer* (used by `connect`). The `Arc` is
-    /// cloned from the peer's `incoming` map.
-    peer_incoming: ChannelMap,
+    /// Each other node's `incoming` map (used by `connect`).
+    routes: HashMap<PeerID, ChannelMap>,
+    /// The peers whose published address this transport took.
+    learned: Mutex<HashSet<PeerID>>,
 }
 
 impl MemoryTransport {
@@ -113,21 +120,57 @@ impl MemoryTransport {
     pub fn pair(node_a: PeerID, node_b: PeerID) -> (MemoryTransport, MemoryTransport) {
         let a_incoming: ChannelMap = Arc::new(Mutex::new(HashMap::new()));
         let b_incoming: ChannelMap = Arc::new(Mutex::new(HashMap::new()));
-
-        let a = MemoryTransport {
-            peer_id: node_a,
-            peer_node: node_b,
-            incoming: Arc::clone(&a_incoming),
-            peer_incoming: Arc::clone(&b_incoming),
-        };
-        let b = MemoryTransport {
-            peer_id: node_b,
-            peer_node: node_a,
-            incoming: b_incoming,
-            peer_incoming: a_incoming,
-        };
+        let a = Self::node(node_a, &a_incoming, [(node_b, Arc::clone(&b_incoming))]);
+        let b = Self::node(node_b, &b_incoming, [(node_a, Arc::clone(&a_incoming))]);
         (a, b)
     }
+
+    /// Create transports that can each connect to every other, in the order
+    /// of `nodes`, which should all differ.
+    pub fn mesh(nodes: &[PeerID]) -> Vec<MemoryTransport> {
+        let inboxes: Vec<ChannelMap> = nodes.iter().map(|_| ChannelMap::default()).collect();
+        let others = |own: usize| {
+            let all = nodes.iter().copied().zip(inboxes.iter().cloned());
+            all.enumerate()
+                .filter(move |(index, _)| *index != own)
+                .map(|(_, route)| route)
+        };
+        let node = |(index, id): (usize, &PeerID)| Self::node(*id, &inboxes[index], others(index));
+        nodes.iter().enumerate().map(node).collect()
+    }
+
+    fn node(
+        peer_id: PeerID,
+        incoming: &ChannelMap,
+        routes: impl IntoIterator<Item = (PeerID, ChannelMap)>,
+    ) -> Self {
+        Self {
+            peer_id,
+            incoming: Arc::clone(incoming),
+            routes: routes.into_iter().collect(),
+            learned: Mutex::default(),
+        }
+    }
+
+    /// This node's address, for a peer's [`Transport::learn_address`] under
+    /// [`CARRIER_NAME`].
+    pub fn address(&self) -> String {
+        address_of(self.peer_id)
+    }
+
+    /// Whether this transport took a published address for `peer`.
+    ///
+    /// # Panics
+    ///
+    /// Never: the set's lock is only held for an insert or a lookup.
+    pub fn knows_address(&self, peer: PeerID) -> bool {
+        self.learned.lock().unwrap().contains(&peer)
+    }
+}
+
+fn address_of(peer: PeerID) -> String {
+    let hex: String = peer.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{ADDRESS_PREFIX}{hex}")
 }
 
 impl Transport for MemoryTransport {
@@ -142,16 +185,34 @@ impl Transport for MemoryTransport {
     }
 
     async fn connect(&self, peer: PeerID, alpn: Alpn) -> Result<DuplexStream, TransportError> {
-        if peer != self.peer_node {
-            return Err(TransportError::ConnectionRefused);
-        }
+        let route = self.routes.get(&peer);
+        let route = route.ok_or(TransportError::ConnectionRefused)?;
         let (peer_end, my_end) = duplex(DUPLEX_BUF);
-        let channel = get_or_create_channel(&self.peer_incoming, &alpn);
+        let channel = get_or_create_channel(route, &alpn);
         channel
             .tx
-            .send(peer_end)
+            .send((self.peer_id, peer_end))
             .map_err(|_| TransportError::Closed)?;
         Ok(my_end)
+    }
+
+    /// A `memory` address is `memory:` and the peer's key in hex.
+    async fn learn_address(
+        &self,
+        peer: PeerID,
+        carrier: &str,
+        endpoint: &str,
+    ) -> Result<bool, TransportError> {
+        if carrier != CARRIER_NAME {
+            return Ok(false);
+        }
+        if endpoint != address_of(peer) {
+            return Err(TransportError::Backend(
+                "the address names another peer".into(),
+            ));
+        }
+        self.learned.lock().unwrap().insert(peer);
+        Ok(true)
     }
 
     async fn connect_session(
@@ -172,14 +233,14 @@ impl Transport for MemoryTransport {
     async fn accept(&self, alpn: Alpn) -> Result<AcceptedSession<DuplexStream>, TransportError> {
         let channel = get_or_create_channel(&self.incoming, &alpn);
         let mut rx = channel.rx.lock().await;
-        let stream = rx.recv().await.ok_or(TransportError::Closed)?;
-        // The fixture is a *pair*, so the counterparty is known by
+        let (from, stream) = rx.recv().await.ok_or(TransportError::Closed)?;
+        // The fixture built every node, so the counterparty is known by
         // construction — this is knowledge the fixture genuinely has, not a
         // claim read off the wire.
         Ok(AcceptedSession::new(
             stream,
             alpn,
-            Some(self.peer_node),
+            Some(from),
             IngressContext::memory(),
         ))
     }

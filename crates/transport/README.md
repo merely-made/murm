@@ -22,11 +22,12 @@ their contents are re-exported at the crate root, so a caller writes
 
 | Source | Contents |
 | --- | --- |
-| `transport` | The `Transport` trait |
+| `transport` | The `Transport` trait; `learn_address` hands a carrier an address a peer published for it (iroh and I2P read their tickets, the memory fixture `memory:<hex>`, the rest take none) |
 | `accepted` | `AcceptedSession<S>`, `IngressContext`, `IngressInterfaceId`, `TransportKind`, `RateClass` |
 | `OutboundSession<S>` | Outbound stream with honest initiator authentication, shared-link facts and the same `IngressContext` an accepted session carries |
 | `iroh_transport` (feature `iroh`) | `IrohTransport`, `IrohTransportBuilder`, `AddressSigner`, `ConnectionOutcome`, `NetworkId`, `network::salted_alpn`; root re-exports `IrohStream`, `BindIps`, `parse_ticket` and `RelayUrl` |
-| `memory` | `MemoryTransport::pair(a, b)`, the in-process test fixture |
+| `memory` | `MemoryTransport::pair(a, b)` and `MemoryTransport::mesh(nodes)`, the in-process test fixture |
+| `directory` (feature) | `route` / `route_of` (an author key to its device), `dial`, `admit` / `admit_of` (an accepted session's carrier key to its device), `ListedDevice`, `PublishedAddress`, `Refused`, over insigne's `Directory` of verified persona and device documents (`dramatis/design_docs/2026-12-04_persona_document_plan.md`, D44 to D46) |
 | `peer_id` | `PeerID` (newtype over `Ed25519PublicKey`; `from_public_key`, `public_key`, `to_bytes`, `from_bytes`) |
 | `alpn` | `Alpn`, a hash-friendly protocol-name newtype |
 | `blobs` | `BlobStore`, `BlobHash`, `BlobError` |
@@ -196,6 +197,7 @@ so a bare `cargo test -p mere-transport` skips it.
 | `iroh-blobs`, `iroh-tickets` | Content-addressed storage; pasteable `EndpointAddr` tickets. |
 | `tokio` | Stream I/O, the accept plumbing, `endpoint_addr`'s discovery wait. |
 | `retinue`, `snow`, `hkdf`, `sha2`, `notochord` | Optional, per the features above. |
+| `insigne` (feature `directory`) | The directory of verified persona and device documents. |
 
 ## Consumers
 

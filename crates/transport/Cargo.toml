@@ -40,6 +40,9 @@ test-identity = []
 # What `murm_sync::SyncLane` needs of this crate: the security gate and
 # Noise. It composes with whichever carriers the host enables.
 sync-lane = ["noise"]
+# Dialing an author and admitting a carrier from a directory of verified
+# persona documents (dramatis persona document plan, D45).
+directory = ["dep:insigne"]
 # Host-owned SAM STREAM sessions. I2P destinations are routing aliases, not
 # Personae identities; callers still authenticate application streams.
 i2p = ["dep:truchman", "dep:hkdf", "dep:sha2", "dep:x25519-dalek"]
@@ -87,6 +90,8 @@ zeroize = "1"
 # Mark's from-scratch RNS stack; `hkdf`/`sha2` derive its identity from the seed.
 retinue = { workspace = true, optional = true }
 notochord = { workspace = true, optional = true }
+# The directory of verified persona and device documents (`directory`).
+insigne = { workspace = true, features = ["document"], optional = true }
 hkdf = { workspace = true, optional = true }
 # The anonymous I2P destination's X25519 half (opt-in with `i2p`).
 x25519-dalek = { version = "3", optional = true }

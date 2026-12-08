@@ -106,6 +106,22 @@ pub trait Transport: Send + Sync {
         }
     }
 
+    /// Take an address `peer` published for the carrier named `carrier`, in
+    /// that carrier's own text, so a dial by [`PeerID`] resolves. Whether
+    /// the name was this carrier's and the address was taken.
+    ///
+    /// A carrier refuses an address that names another peer. The default
+    /// takes none.
+    fn learn_address(
+        &self,
+        peer: PeerID,
+        carrier: &str,
+        endpoint: &str,
+    ) -> impl Future<Output = Result<bool, TransportError>> + Send {
+        let _ = (peer, carrier, endpoint);
+        async { Ok(false) }
+    }
+
     /// Accept a single incoming session for a specific protocol.
     ///
     /// Returns once a peer connects on the given ALPN, with the stream and the
