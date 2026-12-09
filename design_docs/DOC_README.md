@@ -21,9 +21,10 @@ The sole canonical index for `design_docs/` (core §6 of
   carrier. Twelve decisions, phases A1 to A4 and B1 to B4.
 - [2026-12-09_layer_map_plan.md](2026-12-09_layer_map_plan.md): the stack's
   jobs and who does each, with Murm as the glue; one live-push path per link,
-  identity across layers, relays compared; phases Noise, Mux, Relay, LXMF and
-  Cable. Supersedes the carriers-under-iroh plan (archived 2026-12-09), whose
-  D1, D2 and D4 it reopens as questions.
+  identity across layers, relays compared; phases Noise, Mux, Once, Legs,
+  Relay crate, Relay, LXMF, Cable and BLE, and a work order for an agent
+  building them. Two decisions (D1, D2), five open questions. Supersedes the
+  carriers-under-iroh plan (archived 2026-12-09), whose D3 it carries.
 
 ## Plans still in Retinue
 

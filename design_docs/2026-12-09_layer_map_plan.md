@@ -156,6 +156,113 @@ A `Transport` over BLE L2CAP connection-oriented channels, with libp2p Noise and
 
 **Commons (waits on questions 3 and 4)** gets done-conditions when answered.
 
+## Work order
+
+For an agent building the phases above with Mark out of the loop. The steps are a route found by reading the code at `e531f0d`, not a ruling. Where the code disagrees with a step, the code wins and the difference goes into Findings.
+
+### Rules
+
+- Read `DOC_README.md`, `DOC_POLICY.md` and this plan first, and this plan again before each phase.
+- Push to `main`. Open no pull request. Put no AI attribution in a commit or a file (`CLAUDE.md`).
+- Each phase lands as its own commits, with its tests. After each: a Progress line here, Findings for what the code taught, and run evidence in `archive_docs/receipts/2026-12-09_layer_map_plan_receipts.md` (policy §8).
+- The commit hooks are `house line-ceiling` (600 lines a source file), `cargo clippy --workspace --all-targets` and `house convergence`. `house` installs with `cargo install --git https://github.com/merely-made/eidetic house`. No `Cargo.lock` is tracked.
+- Carrier tests sit behind features. murm-sync's are `reticulum` and `i2p`; each crate's `Cargo.toml` lists its own. A phase is not done on the default features alone.
+- gemot, isocosm, turnstone and retinue follow Murm's `main` by git. A change they need is a commit in their repository, pushed to their `main`, in the order the phase gives.
+- Stop and ask Mark, leaving the tree as it builds, when: a step needs an open question answered; a done-condition cannot be met as written; a change would alter a wire format this plan does not name; a new dependency fails `house convergence` or `deny.toml`.
+- Answer no open question. Questions 3 and 4 hold Commons, 5 holds discovery on the stream carriers, 6 holds the key BLE and Reticulum bind, 7 holds the relay's cross-carrier rule.
+- A design choice a step leaves open is written here as *Mine, to be judged* before the code that rests on it.
+
+### Order
+
+| Step | Phase | Needs | Why here |
+| --- | --- | --- | --- |
+| 1 | Relay crate | nothing | frees the relay from code that is about to go |
+| 2 | Cable | step 1; gemot and isocosm commits | removes `SessionLane`, a Noise caller, before Noise changes |
+| 3 | Noise | nothing | every later stream phase builds on the new profile |
+| 4 | Mux | step 3 | same files |
+| 5 | Once | step 4 | I2P's connection proof is what the host admits on |
+| 6 | Legs | nothing; easier after step 5 | job 5 for operations |
+| 7 | Relay | step 1; question 7 for the I2P rule | job 5 for live streams |
+| 8 | LXMF | nothing | job 3b; can run at any point |
+
+Not in this order: BLE (two radios, and question 6), Commons (questions 3 and 4), discovery on the stream carriers (question 5).
+
+### Step 1. Relay crate
+
+Read: `crates/murm/src/relay.rs`, `relay/`, `session_lane.rs:95-140`, `crates/murm/Cargo.toml` features; gemot `crates/gemot/src/moot/relay/` and `crates/gemot/Cargo.toml:33-51`.
+
+- Add a workspace member `crates/relay`, package `murm-relay`, with a feature `i2p` in place of `relay-i2p`. Move `relay.rs`, `relay/` and the `Admission` and `Credentials` structs into it. The protocol names and the bytes on the wire stay as they are.
+- `crates/murm` takes `Admission` and `Credentials` from `murm-relay` for `SessionLane` until step 2 removes it. Its `relay` and `relay-i2p` features go.
+- In gemot, `murm::relay::*`, `murm::relay::i2p::*` and `murm::{Admission, Credentials}` become `murm_relay` paths, and the features `relay-pool-native` and `relay-pool-i2p` name the new crate.
+
+### Step 2. Cable
+
+Read: `crates/comms/Cargo.toml:24,32,40`, `comms/src/murm_adapter.rs`, `comms/src/pane.rs:133-135,248-257`, `comms/src/model.rs:19-29`; gemot `crates/commons/src/chat/tests.rs`; isocosm `crates/isonetry/src/campaign_secrets.rs`.
+
+- gemot: give `chat/tests.rs` fixtures of its own in place of `CabalId`, `CabalKey` and `CabalKeyring`. Stop if a test depends on cabal behaviour and not only on borrowed key types.
+- isocosm: `CampaignSecretMembership::capture` takes the channel, members and revision directly, and `campaign-murm` drops `dep:murm`. What supplies a campaign's audience once cabals are gone is isocosm's question: change no field or name beyond that, and record the question in isocosm's own plan. Stop if any caller builds the membership from a running cabal.
+- Murm: delete `crates/murm`, `comms/src/murm_adapter.rs`, the `murm-adapter` feature and its dependency, the workspace member, the two `crates/murm` exceptions in `line-ceiling.toml`, and the `crates/murm` row in `README.md`. `ProtocolKind::Murm` and the pane's `cabal_ticket` go too; turnstone's `ports/graphshell` builds the comms model, so check it builds and commit there if it does not.
+- `mere/cable/v1` lives on as an example name in doc comments and tests in `crates/transport` (`alpn.rs:15`, `lib.rs:23,146-163`, `accepted.rs:265-313`, `reticulum_transport.rs:36`). Rename those to a protocol that still exists.
+- `GossipPeers` (`crates/sync/src/space/peers.rs:108`) stays: gossip keeps supplying neighbours.
+- The deleting commit names the gemot and isocosm commits that came off the crate.
+
+### Step 3. Noise
+
+Read: carriers_under_iroh D3 in `archive_docs/2026-12-09/`; libp2p's Noise spec (`github.com/libp2p/specs`, `noise/README.md`); `crates/transport/src/noise.rs`, `noise/{facts,keys,stream}.rs`, `security.rs`, `notochord.rs`.
+
+- The suite becomes `Noise_XX_25519_ChaChaPoly_SHA256` (`noise.rs:104`), with 2-byte big-endian length framing and the `NoiseHandshakePayload` in messages two and three: the identity key, and its signature over `noise-libp2p-static-key:` followed by the Noise static key. Take the field encodings from the spec, not from this line.
+- The handshake hash still goes out to Notochord, and `NOISE_PROFILE_VERSION` moves.
+- The protocol name sent after the handshake stays Murm's own frame.
+- The reference test goes in `testing/transport-conformance`, which is its own workspace, so libp2p-noise stays out of Murm's dependency graph. It dials our responder and answers our initiator.
+- No peer speaks both profiles (policy §3). The BLAKE2b code goes in the same phase.
+
+### Step 4. Mux
+
+Read: the `yamux` crate (`https://crates.io/crates/yamux`); `crates/transport/src/i2p_transport.rs`; `noise.rs:380-472`.
+
+- One connection per peer: SAM stream, then Noise, then yamux. `connect(peer, alpn)` opens a yamux stream on the live connection, or dials one first. Each stream's first frame names its protocol, as a stream's does today.
+- The accept side drives yamux per connection and routes each inbound stream to its protocol's queue, as `I2pTransport` routes SAM streams today (`i2p_transport.rs:234-260`).
+- A session's proved peer comes from its connection's handshake. Setup budgets count connections.
+- `NoiseListener` gets the same, and its `parked` list goes.
+- *Mine, to be judged:* yamux's window sizes on a `Constrained` link.
+
+### Step 5. Once
+
+Read: `crates/transport/src/security.rs:45-52,551-570`; `crates/sync/src/sync_lane/spaces.rs:146-213`; `crates/sync/src/space/host.rs:56-175`.
+
+- The gate's native mode takes any stream that carries its own security evidence, not only `IrohStream`. A `NoiseStream` supplies it from the facts its handshake produced.
+- `SpaceHost::native` takes any carrier whose streams do. Keeping a connection open until the dialer closes stays an iroh matter (`host.rs:60`).
+- A carrier that reports no proved peer cannot be given to `SpaceHost::native`. Make that a compile error if the types allow, a refusal at construction if not.
+- `space_converge`'s I2P hosts move to the native path (`tests/space_converge.rs:219-221`). Reticulum's stay on Noise.
+
+### Step 6. Legs
+
+Read: `crates/sync/src/space/host.rs`, `space/lane.rs`, `space/peers.rs`, `joined_space.rs`; murm_under_p2mere D42 to D45.
+
+- `lane.rs` is at the line ceiling. Split it before adding to it.
+- Write the design here first, as *Mine, to be judged*: how a host is built from several carriers; how a dial picks one when a peer has routes on two; what a `SpacePeer` and a `PeerEvent` say about which carrier a route is on.
+- Every carrier in one host proves the same key. A host given two keys refuses to build.
+- Which carrier a doubly reachable peer keeps follows `IngressContext` facts (rate, metered) under a setting, never a carrier's name.
+- The test is a fourth case in `tests/space_converge.rs`: iroh only, both, Reticulum only.
+
+### Step 7. Relay
+
+Read: `crates/relay/src/session.rs` (after step 1), `channel.rs`, `pump.rs`, `budget.rs`; the Relays compared table above.
+
+- `RelayService` takes a carrier for the entry leg and one for the target leg, in place of one `Arc<IrohTransport>` (`session.rs:158`). Budgets and grants do not change.
+- Land the iroh and Reticulum bridge first, with its test.
+- Leave `relay/i2p.rs` as it is until question 7 is answered. Today it keeps the I2P-only rule by being separate. Folding it in changes its two protocol names, and gemot's `i2p_offer.rs` with them.
+
+### Step 8. LXMF
+
+Read: `crates/comms/src/adapter.rs:68-104`, `misfin_adapter.rs` as the pattern, `model.rs` (`ProtocolKind::Lxmf` exists); retinue `crates/outrider/src/lib.rs` and `apps/signalman` for how an app drives it; `crates/outrider/oracle/interop_direct_send.py` and `interop_direct_receive.py` for a stock round trip.
+
+- A feature `lxmf-adapter` in `mere-comms`, opt-in like `misfin-adapter`. outrider is under the Reticulum License (`retinue/crates/outrider/LICENSE`), so the default build must not pull it.
+- One conversation per correspondent, keyed by LXMF destination. History belongs to the app, as the model's `Lxmf` kind says: the adapter is handed a store, as `MisfinAdapter` is handed a `MailboxStore`.
+- `delivery_status` comes from an LXMF delivery proof. A carrier taking the packet is not delivery (`adapter.rs:88-91`).
+- Keep outrider's types out of the adapter's public surface. Which Reticulum stack Signalman runs on is not ruled, and the adapter must not settle it.
+- The stock round trip follows outrider's oracle scripts. Retinue's oracle pins move only by its signed-fetch rule; do not move them.
+
 ## Decisions
 
 carriers_under_iroh D3 stands and is cited from there.
@@ -224,6 +331,7 @@ Verified against source on 2026-12-09 at `e531f0d`, with gemot `c278d10`, isocos
 2026-12-09: plan filed; carriers_under_iroh archived, D3 carried, D1, D2 and D4 reopened.
 2026-12-09: layer_map D1 ruled: BLE and I2P stay stream carriers on Transport.
 2026-12-09: corrected against source at `e531f0d`. Jobs 1 and 5 restated; phases Once, Legs and Relay crate added; Cable moved behind Relay crate; layer_map D2 recorded; questions 5 to 7 added.
+2026-12-09: Work order added: rules, an order for eight phases, and steps for each.
 
 ## Risks
 
