@@ -292,11 +292,20 @@ Not ruled. Each goes to Mark.
 
 1. Answered as layer_map D1.
 2. Answered as layer_map D2. Who uses the crate is checked (Findings).
-3. **Reopens carriers_under_iroh D4.** Is there a public commons: Kademlia, and maybe gossipsub, as an opt-in libp2p swarm on IP beside the glue? Never for private spaces, which keep p2panda topic discovery and invitation routes.
-4. If there is a commons, is its key one per device under its own label, or one per session?
-5. Does private topic discovery run on the stream carriers? D1 keeps the overlay on iroh, so on I2P, BLE and Reticulum a space finds peers by invitation routes and announces only. p2panda's discovery protocol runs over any sink and stream (`retinue/design_docs/2026-11-25_repository_layers_plan.md` D8), so it could be one more `PeerSource` over `Transport`. Two conditions if so (Findings): `share_nodes_with_common_topics` on, and an address book per exposure class, so a session on an anonymous link never carries clearnet routes. Recommended: yes, after Mux, refused on narrowband links.
-6. Which key does a radio carrier bind? Refines persona document D72 for BLE and Reticulum. D72 gives each graph a carrier key and did not take one endpoint for all graphs. On a radio a key per graph costs an advert, or a retinue endpoint, per graph. The other way: one key per device on the outer link, listed in no document, with the graph's carrier key proven inside the session. Recommended: on BLE the device key, fresh at each start, since BLE is one hop and nothing dials it by key. On Reticulum the device key for now, which is what the carrier does today, and a key per graph as the target: a Reticulum identity rides every invitation's `rns:` hint, so one per device links that device's graphs to anyone holding two invitations. The target needs retinue to hold several identities on one endpoint, an announce switch per destination, and the native Reticulum profile proving the graph's key (Findings).
-7. Is what the other side learns about you a fifth carrier fact? Refines murm_under_p2mere D5, which ruled four. Today it is `CarrierClass::resolution()` in murm-holder, read only there. The Relay phase's I2P-only rule and question 5's address book both need it. Recommended: yes, on `IngressContext`, with holder reading it from there.
+3. **Reopens carriers_under_iroh D4.** Is there a public commons, and built from what? D4 said no DHT, partly because carriers beneath iroh would let p2panda's discovery reach them; D1 undid that reason. Three answers:
+   - None. Public spaces and releases are found as now: the overlay on iroh, announces on Reticulum.
+   - A commons from what the stack holds: an iroh endpoint apart from any graph's, under the commons key, running the overlay's discovery and gossip for public topics only. *Mine, to be judged.*
+   - A libp2p swarm on IP with Kademlia and maybe gossipsub. Over the second answer it buys libp2p's own population and costs a second network stack; a lookup shows its key to every node on the path.
+
+   Never for private spaces, which keep p2panda topic discovery and invitation routes. Recommended: none until something needs public finding at a size the address book cannot hold, then the second.
+4. Which key reads and serves public things? It stands whatever question 3's answer, since a reader on iroh shows relays and holders the key its endpoint binds today. One per device under its own label, or one per session? Recommended: a fresh key per session to read, and a stable key per device under a commons label to serve.
+5. Does private topic discovery run on the stream carriers? D1 keeps the overlay on iroh. Off iroh, a member of a gated space is already found through documents: a device document publishes an address per carrier and the directory hands it to the carrier (Findings). What discovery would add there is a way for two connected peers to learn they share another space, and peer sampling. The cost is real: the overlay's address type holds only iroh addresses, each carrier needs an address book of its own so an anonymous link never carries clearnet routes, and `share_nodes_with_common_topics` must be on (Findings). Recommended: no, until a space off iroh needs peers its documents do not name.
+6. Which key does a radio carrier bind? Refines persona document D72 for BLE and Reticulum. D72 gives each graph a carrier key and did not take one endpoint for all graphs. In Noise XX the responder shows its key before it knows which graph the dialer wants, so one listening point shows one key. The stack already separates the address a link shows from the key proven inside it, in three places (Findings). Two answers per carrier:
+   - A device alias outside: an unassociated key no document lists, with the graph's carrier key proving itself at the door by signing the channel (Notochord's `BoundChannelApplicationProof`). One advert, one endpoint. Anyone who can dial the device, or who holds two of its invitations, can tell the graphs share a device.
+   - A key per graph outside, as D72 has it on iroh. Unlinkable. On Reticulum it works today wherever each graph can have its own endpoint and interface (TCP), and not on one shared radio, since a retinue endpoint holds one identity.
+
+   Recommended: BLE, the device alias, fresh at each start. Reticulum, a key per graph where each graph has its own interface, and the device alias on a shared radio, as a setting per graph. The door learns to admit on the proof either way.
+7. Is what the other side learns about you a fifth carrier fact? Refines murm_under_p2mere D5, which ruled four. Today it is `CarrierClass::resolution()` in murm-holder, read only there. Its one firm reader would be the Relay phase's rule, which otherwise rests on the owner declaring each leg. holder keeps its own list either way, since three of its classes have no `Transport` (Findings). Recommended: yes, reported by `Transport::carrier_context()`, so a relay refuses by what the carrier says of itself.
 
 ## Findings
 
@@ -326,12 +335,25 @@ Verified against source on 2026-12-09 at `e531f0d`, with gemot `c278d10`, isocos
 - What a peer learns is `Resolution`, set by `CarrierClass::resolution()` (`crates/holder/src/pool.rs:24-31,62-68`). `IngressContext` has no such field (`crates/transport/src/accepted.rs:92-108`).
 - D72 is a key per graph on each device, and names what it did not take: "one label for all graphs, with the graphs' hosts sharing one endpoint" (`dramatis/design_docs/2026-12-04_persona_document_plan.md`, D72).
 
+Looked into for questions 3 to 7 on 2026-12-09, at the same commits.
+
+- carriers_under_iroh D4 gave as a reason that "with carriers beneath iroh, p2panda's discovery reaches them without a DHT" (`archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, D4). Its not-taken list holds "Kademlia for public logs only".
+- On iroh, public things are found through the overlay: a random walk from bootstrap nodes (`crates/overlay/src/discovery/actors/walker.rs:37-39`), gossip starting from address-book peers tagged with the topic (`crates/sync/src/overlay/host.rs:231`), and resolve asking who is tagged (`crates/resolve/src/p2panda.rs:7-12`).
+- The overlay's `TransportAddress` has one variant, `Iroh` (`crates/overlay/src/addrs.rs:600-611`), so the discovery protocol's node list can carry iroh addresses only.
+- A device document publishes an address per carrier, and the directory hands each to `Transport::learn_address` before a dial (`crates/transport/src/directory.rs:14-19,38-47,121`). iroh, I2P and memory implement it (`iroh_transport.rs:355`, `i2p_transport.rs:299`, `memory.rs:200`); Reticulum takes routes.
+- Three places already separate a link's address from the key proven inside: an anonymous I2P destination comes from an `UnassociatedKeypair` and shares no bytes with any identity (`crates/transport/src/i2p/anonymous.rs:7-13,40`); `SpacePeer` holds the carrier's peer and the key to prove apart (`crates/sync/src/space/peers.rs:29-38`); Notochord's `SecureIdentityPolicy::BoundChannelApplicationProof` accepts a subject's signature over the channel binding without the channel key deriving from the subject (`dramatis/crates/notochord/src/facts.rs:264-280`).
+- `ReticulumTransport::builder_for` takes any custodied key, an unassociated one included (`crates/transport/src/reticulum_transport.rs:145-150`).
+- The door admits only when the transport proved a carrier key that exactly one verified document lists (`crates/transport/src/directory.rs:14-19`). An unlisted outer key therefore needs the door to take a proof by the listed key.
+- Personal graphs bind iroh only (`graphshell/host/ports/mere-resident/src/sync/personal_sync_host.rs:415-416`). mere-cli binds iroh, I2P and Reticulum from one derived key (`graphshell/host/ports/mere-cli/src/carriers.rs:72-102`).
+- `Transport::carrier_context()` reports a carrier's facts before any session exists (`crates/transport/src/transport.rs:63-74`). holder's `CarrierClass` also names `NoiseTcp`, `Onion` and `InProcess`, which have no `Transport`.
+
 ## Progress
 
 2026-12-09: plan filed; carriers_under_iroh archived, D3 carried, D1, D2 and D4 reopened.
 2026-12-09: layer_map D1 ruled: BLE and I2P stay stream carriers on Transport.
 2026-12-09: corrected against source at `e531f0d`. Jobs 1 and 5 restated; phases Once, Legs and Relay crate added; Cable moved behind Relay crate; layer_map D2 recorded; questions 5 to 7 added.
 2026-12-09: Work order added: rules, an order for eight phases, and steps for each.
+2026-12-09: questions 3 to 7 looked into and restated with their options; recommendations on 3 and 5 changed to not now.
 
 ## Risks
 
