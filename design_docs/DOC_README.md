@@ -19,6 +19,10 @@ The sole canonical index for `design_docs/` (core §6 of
   — audit and plan for Murm owning the iroh endpoint, with p2mere-net moving
   from endpoint authority to a tenant, then one session layer over every
   carrier. Twelve decisions, phases A1 to A4 and B1 to B4.
+- [2026-12-09_carriers_under_iroh_plan.md](2026-12-09_carriers_under_iroh_plan.md):
+  BLE and Murm's own I2P carrier as iroh custom transports, Reticulum kept
+  on `Transport`, the remaining Noise on libp2p's spec, and no DHT. Four
+  decisions; phases BLE, I2P and Noise.
 
 ## Plans still in Retinue
 
