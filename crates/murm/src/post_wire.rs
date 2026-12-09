@@ -229,6 +229,24 @@ pub(crate) fn build_header(
     (header, body_bytes)
 }
 
+/// [`build_header`], signed by `writer` wherever its key is.
+pub(crate) fn writer_header(
+    writer: &stickleback::Writer,
+    cabal_id: [u8; 32],
+    seq_num: u32,
+    backlink: Option<PostId>,
+    links: &[PostId],
+    kind: &PostKind,
+) -> Result<(Header<CabalExt>, Vec<u8>), stickleback::SigningRefusal> {
+    let (extensions, body_bytes) = decompose(cabal_id, links, kind);
+    let builder = Header::builder()
+        .body(&body_bytes)
+        .seq_num(seq_num)
+        .backlink(backlink.map(|id| Hash::from(*id.as_bytes())));
+    let header = writer.header(builder, extensions)?;
+    Ok((header, body_bytes))
+}
+
 /// Recover the *signed* header (+ body bytes) for an existing [`Post`].
 ///
 /// Decodes the bytes the post carries rather than rebuilding them: since

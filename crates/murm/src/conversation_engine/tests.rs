@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use super::*;
+use crate::sign_post;
 use identity::InMemoryProvider;
 use p2panda_core::prune::PruneFlag;
 use p2panda_core::{Body, Header, SigningKey};

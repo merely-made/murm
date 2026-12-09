@@ -10,16 +10,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
-use identity::{Ed25519Keypair, Ed25519PublicKey, IdentityProvider};
+use identity::{Ed25519PublicKey, IdentityProvider};
 use p2panda_core::Operation;
-use stickleback::{DropImportReport, DropLimits, MunimentStore, ProcessOutcome};
+use stickleback::{DropImportReport, DropLimits, MunimentStore, ProcessOutcome, Writer};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::{
     CabalCheckpointAuthority, CabalExt, CabalId, CabalKey, CabalKeyEpoch, CabalKeyring,
     ChannelName, ConversationBackend, ConversationStorage, ConversationStore, InfoEntry, MurmError,
     Post, PostId, PostKind, hash_cabal_id, hash_post, operation_to_post, post_to_operation,
-    sign_post,
+    sign_post_as,
 };
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -61,7 +61,7 @@ pub struct ConversationEngine {
 }
 
 struct ConversationSession {
-    keypair: Ed25519Keypair,
+    writer: Writer,
     keyring: CabalKeyring,
     store: ConversationStore<ConversationBackend>,
     author_head: AsyncMutex<(u32, Option<PostId>)>,
@@ -92,10 +92,11 @@ impl ConversationEngine {
             return Ok(id);
         }
 
-        let keypair = self.identity.derive_keypair(&conversation_key)?;
+        // Signed where the identity keeps the key (dramatis persona document D92).
+        let writer = Writer::derived(Arc::clone(&self.identity), &conversation_key)?;
         let backend = ConversationBackend::open(&self.storage, id)?;
         let session = Arc::new(ConversationSession {
-            keypair,
+            writer,
             keyring: CabalKeyring::from_cabal_key(
                 CabalId::new(id),
                 &CabalKey::new(conversation_key),
@@ -147,7 +148,9 @@ impl ConversationEngine {
         &self,
         conversation_id: &[u8; 32],
     ) -> Result<Ed25519PublicKey, MurmError> {
-        Ok(self.session(conversation_id)?.keypair.public_key())
+        let writer = self.session(conversation_id)?.writer.public_key();
+        Ed25519PublicKey::from_bytes(&writer)
+            .map_err(|_| stickleback::SigningRefusal::InvalidWriter.into())
     }
 
     /// Clone the cabal's shared key-epoch history and drop protector.
@@ -322,7 +325,7 @@ impl ConversationEngine {
         let mut head = session.author_head.lock().await;
         let operations = session.store.operations().await?;
         let entries = session.store.causal_entries(&operations)?;
-        let author = session.keypair.public_key().to_bytes();
+        let author = session.writer.public_key();
         let (seq_num, backlink) = stickleback::author_head(&entries, author, &0)?;
         let next_seq = seq_num
             .checked_add(1)
@@ -348,14 +351,14 @@ impl ConversationEngine {
                 .map(PostId::new)
                 .collect()
         };
-        let post = sign_post(
-            &session.keypair,
+        let post = sign_post_as(
+            &session.writer,
             *conversation_id,
             seq_num,
             backlink.map(PostId::new),
             parents,
             kind,
-        );
+        )?;
         let operation = post_to_operation(&post)?;
         let outcome = session.store.accept(&operation).await?;
         let post_id = PostId::new(*operation.hash.as_bytes());
@@ -407,7 +410,7 @@ impl ConversationEngine {
                 .then_with(|| left.hash.as_bytes().cmp(right.hash.as_bytes()))
         });
 
-        let local_author = session.keypair.public_key().to_bytes();
+        let local_author = session.writer.public_key();
         let mut local_head = (0, None);
         let mut rebuilt = BTreeMap::new();
         for operation in operations {
@@ -513,7 +516,7 @@ impl ConversationEngine {
             return Ok(post_id);
         }
 
-        if *operation.header.verifying_key.as_bytes() == session.keypair.public_key().to_bytes() {
+        if *operation.header.verifying_key.as_bytes() == session.writer.public_key() {
             let mut head = session.author_head.lock().await;
             if operation.header.seq_num >= head.0 {
                 *head = (

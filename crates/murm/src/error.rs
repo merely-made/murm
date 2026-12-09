@@ -50,4 +50,7 @@ pub enum MurmError {
     /// Backend-specific error.
     #[error("backend error: {0}")]
     Backend(String),
+    /// The author's key did not sign.
+    #[error(transparent)]
+    Signing(#[from] stickleback::SigningRefusal),
 }

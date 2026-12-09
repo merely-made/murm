@@ -29,10 +29,11 @@ async fn gossiping(carrier: IrohTransportBuilder<'static>) -> IrohOverlay {
 async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
     tokio::time::timeout(Duration::from_secs(45), async {
         let group = GroupSessionId([0x47; 32]);
-        let alice = InMemoryProvider::from_seed([0xa1; 32]);
-        let bob = InMemoryProvider::from_seed([0xb2; 32]);
-        let a_lane = GroupKeyLane::for_identity(MemoryBackend::new(), group, &alice).unwrap();
-        let b_lane = GroupKeyLane::for_identity(MemoryBackend::new(), group, &bob).unwrap();
+        let alice = Arc::new(InMemoryProvider::from_seed([0xa1; 32]));
+        let bob = Arc::new(InMemoryProvider::from_seed([0xb2; 32]));
+        let a_lane =
+            GroupKeyLane::for_identity(MemoryBackend::new(), group, alice.clone()).unwrap();
+        let b_lane = GroupKeyLane::for_identity(MemoryBackend::new(), group, bob.clone()).unwrap();
         let (mut a_session, a_prekey) = GroupSession::new(group, &alice).unwrap();
         let (mut b_session, b_prekey) = GroupSession::new(group, &bob).unwrap();
         a_session.register_prekey(&b_prekey).unwrap();

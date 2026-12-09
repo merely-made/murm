@@ -82,7 +82,7 @@ pub use crate::gossip_sync::SyncedCabal;
 pub use crate::key_epoch::{CABAL_DROP_SUITE, CabalKeyEpoch, CabalKeyring, CabalKeyringError};
 pub use crate::post::{ChannelName, InfoEntry, Post, PostId, PostKind};
 pub use crate::post_hash::hash_cabal_id;
-pub use crate::post_sign::{sign_post, verify_post};
+pub use crate::post_sign::{sign_post, sign_post_as, verify_post};
 pub use crate::post_wire::{
     CabalExt, decode_post, encode_post, operation_id, operation_to_post, post_to_operation,
 };
@@ -197,17 +197,14 @@ impl<T: Transport> Murm<T> {
         Ok(CabalHandle::new(cabal_id, Arc::clone(&self.conversation)))
     }
 
-    /// Compute the per-cabal keypair for a given cabal key.
-    ///
-    /// The identity provider derives the key with the cabal secret as scope.
-    ///
-    /// The returned keypair signs cabal posts authored by this user. The
-    /// master secret never leaves the identity provider.
-    pub fn derive_cabal_keypair(
+    /// This user's author key in a cabal: the public half of the key the
+    /// identity provider derives with the cabal secret as scope. The key
+    /// signs where the provider keeps it (dramatis persona document D92).
+    pub fn cabal_author_key(
         &self,
         cabal_key: &CabalKey,
-    ) -> Result<identity::Ed25519Keypair, MurmError> {
-        Ok(self.identity.derive_keypair(cabal_key.as_bytes())?)
+    ) -> Result<identity::Ed25519PublicKey, MurmError> {
+        Ok(self.identity.derived_public_key(cabal_key.as_bytes())?)
     }
 }
 
@@ -772,20 +769,20 @@ mod tests {
     }
 
     #[test]
-    fn derive_cabal_keypair_uses_identity_provider() {
+    fn cabal_author_key_uses_identity_provider() {
         let murm = make_murm();
         let cabal_key = CabalKey::new([1; 32]);
 
         // Two derivations from the same key produce equal public keys
         // (deterministic).
-        let kp1 = murm.derive_cabal_keypair(&cabal_key).unwrap();
-        let kp2 = murm.derive_cabal_keypair(&cabal_key).unwrap();
-        assert_eq!(kp1.public_key().to_bytes(), kp2.public_key().to_bytes());
+        let kp1 = murm.cabal_author_key(&cabal_key).unwrap();
+        let kp2 = murm.cabal_author_key(&cabal_key).unwrap();
+        assert_eq!(kp1.to_bytes(), kp2.to_bytes());
 
-        // Different cabal key → different derived keypair.
+        // Different cabal key → different derived key.
         let other = CabalKey::new([2; 32]);
-        let kp3 = murm.derive_cabal_keypair(&other).unwrap();
-        assert_ne!(kp1.public_key().to_bytes(), kp3.public_key().to_bytes());
+        let kp3 = murm.cabal_author_key(&other).unwrap();
+        assert_ne!(kp1.to_bytes(), kp3.to_bytes());
     }
 
     #[test]

@@ -17,12 +17,12 @@
 //! per-author log position (`seq_num`/`backlink`), links, and payload kind.
 //! [`verify_post`] checks an existing `Post`'s signature against its `author`.
 
-use identity::Ed25519Keypair;
+use identity::{Ed25519Keypair, Ed25519PublicKey};
 use p2panda_core::{Hash, Header, Signature, SigningKey, VerifyingKey};
 
 use crate::post_wire::CabalExt;
 
-use crate::post_wire::{build_header, decompose, from_p2_sig};
+use crate::post_wire::{build_header, decompose, from_p2_sig, writer_header};
 use crate::{Post, PostId, PostKind};
 
 /// Sign a new [`Post`] in the given cabal with the given per-cabal keypair.
@@ -55,6 +55,36 @@ pub fn sign_post(
         signature: from_p2_sig(&signature),
         header: header.encode(),
     }
+}
+
+/// [`sign_post`], signed by `writer` wherever its key is (dramatis persona
+/// document D92).
+///
+/// # Errors
+///
+/// [`stickleback::SigningRefusal`]: the writer's key did not sign.
+pub fn sign_post_as(
+    writer: &stickleback::Writer,
+    cabal_id: [u8; 32],
+    seq_num: u32,
+    backlink: Option<PostId>,
+    links: Vec<PostId>,
+    kind: PostKind,
+) -> Result<Post, stickleback::SigningRefusal> {
+    let author = Ed25519PublicKey::from_bytes(&writer.public_key())
+        .map_err(|_| stickleback::SigningRefusal::InvalidWriter)?;
+    let (header, _body) = writer_header(writer, cabal_id, seq_num, backlink, &links, &kind)?;
+    let signature: Signature = header.signature;
+    Ok(Post {
+        author,
+        cabal_id,
+        seq_num,
+        backlink,
+        links,
+        kind,
+        signature: from_p2_sig(&signature),
+        header: header.encode(),
+    })
 }
 
 /// Verify a post's signature.
