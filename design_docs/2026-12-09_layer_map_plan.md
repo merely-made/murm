@@ -1,6 +1,6 @@
 # Layer map: Murm as the glue
 
-**Status (2026-12-09):** plan. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1, D2 and D4 are open again as questions 1 and 3 (policy §11.2: a contradicting answer goes back as a question). Nothing built.
+**Status (2026-12-09):** plan. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 is open again as question 3 (policy §11.2: a contradicting answer goes back as a question). One decision ruled; nothing built.
 
 2026-12-09 · Mark
 
@@ -14,7 +14,7 @@ So this map starts from the jobs the stack does, names who does each one today, 
 
 | Job | Owner | State |
 | --- | --- | --- |
-| 1. Reach a known device over whatever link exists | `mere-transport` `Transport`: iroh, Reticulum, I2P, WebRTC, memory. Dial by author through the directory, documents at the door | built; BLE missing (question 1) |
+| 1. Reach a known device over whatever link exists | `mere-transport` `Transport`: iroh, Reticulum, I2P, WebRTC, memory. Dial by author through the directory, documents at the door | built; BLE missing (D1) |
 | 2. Keep a space in sync, catch-up and live | `murm-sync`: `StreamSync` catch-up and live mode over any `Transport`; peers from a `PeerSource` (murm_under_p2mere D42); relay with dedup (D44) | built since B4 |
 | 3. Messages that survive offline gaps | a space's log: catch-up covers gaps, an always-on member covers peers never online together | built |
 | 3b. Talk to Reticulum's own users (Sideband, NomadNet, MeshChat) | LXMF through retinue and outrider, reached through `mere-comms` | adapter not written |
@@ -37,7 +37,7 @@ carrier layer   mere-transport: Transport
                   |-- iroh            QUIC, its relays, hole punching, blobs
                   |-- Reticulum       retinue, LoRa and fast interfaces
                   |-- I2P             emissary via murm-i2p       \
-                  |-- BLE             new (question 1)             } stream carriers:
+                  |-- BLE             new (D1)             } stream carriers:
                   |-- Noise on TCP    noise+tcp://                 }  libp2p Noise + yamux
                   |-- WebRTC          murm-webrtc                 /
                   `-- memory
@@ -110,17 +110,40 @@ iroh's relay already covers reachability on IP. A libp2p relay would need libp2p
 
 - Done when: `crates/murm` (cabals, `gossip_sync.rs`, `mere/cable/v1`) and `mere-comms`' `murm-adapter` are gone, and every consumer outside Murm builds on main.
 
-**BLE and I2P placement (waits on question 1)** and **Commons (waits on questions 3 and 4)** get done-conditions when answered.
+**BLE. A stream carrier on `Transport` (D1)**
+
+A `Transport` over BLE L2CAP connection-oriented channels, with libp2p Noise and yamux, written without reading iroh-ble-transport's AGPL source.
+
+- Done when: two hosts with no IP open a secured session over BLE alone, and `StreamSync` converges a space over it, catch-up and live.
+- Done when: several ALPNs share one L2CAP channel and one handshake.
+- Done when: the BLE carrier reports carrier facts (murm_under_p2mere D5).
+
+**I2P. Stays a stream carrier (D1)**
+
+`I2pTransport` stays on SAM STREAM through emissary; the Mux phase gives it one handshake per peer. truchman needs no datagram sessions.
+
+- Done when: the Mux phase's I2P done-condition holds.
+
+**Commons (waits on questions 3 and 4)** gets done-conditions when answered.
 
 ## Decisions
 
-None yet. carriers_under_iroh D3 stands and is cited from there.
+carriers_under_iroh D3 stands and is cited from there.
+
+### layer_map D1. BLE and I2P stay stream carriers on Transport
+
+Question: Should BLE and I2P go beneath iroh, or stay stream carriers on Transport? Mark (2026-12-09): **"Stream carriers on Transport"**.
+
+- BLE and I2P are `Transport` carriers with libp2p Noise and yamux. iroh blobs and the overlay do not reach them; spaces sync over them through `StreamSync`.
+- Not taken: both beneath iroh (carriers_under_iroh D1 and D2); BLE beneath iroh with I2P not.
+
+Links: area transport · replaces carriers_under_iroh D1, carriers_under_iroh D2 · governs BLE, I2P, Mux · summary BLE and I2P are stream carriers on Transport with libp2p Noise and yamux
 
 ## Open questions
 
 Not ruled. Each goes to Mark.
 
-1. **Reopens carriers_under_iroh D1 and D2.** Do BLE and I2P go beneath iroh as custom transports, or stay stream carriers on `Transport` with libp2p Noise and yamux? Recommended: stream carriers. I2P keeps anonymity structural, needs no SAM datagrams in truchman, and runs no QUIC timers through tunnels. BLE L2CAP channels are already reliable, so QUIC on them doubles reliability, and iroh's custom-transport API is unstable. The cost: iroh blobs and the overlay do not reach BLE or I2P directly; spaces still sync over them through `StreamSync`.
+1. Answered as layer_map D1.
 2. May the conversation crate and `murm-adapter` be deleted? Murm's plans name Inker (D33), Turnstone's peer probes (D34) and Moot's co-op adapter (D35) near this code; whether they use the crate is not checked.
 3. **Reopens carriers_under_iroh D4.** Is there a public commons: Kademlia, and maybe gossipsub, as an opt-in libp2p swarm on IP beside the glue? Never for private spaces, which keep p2panda topic discovery and invitation routes.
 4. If there is a commons, is its key one per device under its own label, or one per session?
@@ -141,6 +164,7 @@ Verified against source on 2026-12-09 at `cd52462`.
 ## Progress
 
 2026-12-09: plan filed; carriers_under_iroh archived, D3 carried, D1, D2 and D4 reopened.
+2026-12-09: layer_map D1 ruled: BLE and I2P stay stream carriers on Transport.
 
 ## Risks
 
