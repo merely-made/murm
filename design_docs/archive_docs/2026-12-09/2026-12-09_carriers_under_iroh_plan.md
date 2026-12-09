@@ -1,6 +1,6 @@
 # Carriers under iroh: plan
 
-**Status (2026-12-09):** plan. Four decisions ruled (D1 to D4); nothing built.
+**Status (2026-12-09):** superseded by `design_docs/2026-12-09_layer_map_plan.md`. D3 carries over there; D1, D2 and D4 are reopened there as questions. Nothing was built.
 
 2026-12-09 · Mark
 
