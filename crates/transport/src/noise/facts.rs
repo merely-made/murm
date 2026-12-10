@@ -8,12 +8,15 @@
 
 use crate::{Alpn, PeerID};
 
-/// Internal Noise XX/BLAKE2b profile with the Mere Ed25519 identity proof.
-pub const NOISE_PROFILE: &[u8] = b"mere/noise-xx-25519-chachapoly-blake2b-ed25519";
-/// Version of the profile's framing, identity proof and protocol declaration.
-pub const NOISE_PROFILE_VERSION: u16 = 1;
+/// libp2p's Noise profile (`Noise_XX_25519_ChaChaPoly_SHA256` with its
+/// handshake payload), proving Ed25519 identities.
+pub const NOISE_PROFILE: &[u8] = b"mere/noise-libp2p-xx-25519-chachapoly-sha256-ed25519";
+/// Version of the profile's suite, framing, identity payload and protocol
+/// declaration. Version 1 was Murm's own profile before libp2p's, which no
+/// peer speaks any longer.
+pub const NOISE_PROFILE_VERSION: u16 = 2;
 
-/// Facts produced only after the remote Ed25519 session proof verifies.
+/// Facts produced only after the remote Ed25519 handshake payload verifies.
 ///
 /// Participants are always ordered by their handshake roles, so both ends
 /// derive the same common binding. The hash identifies this handshake, not a
@@ -22,7 +25,7 @@ pub const NOISE_PROFILE_VERSION: u16 = 1;
 pub struct NoiseHandshakeFacts {
     pub(super) initiator: PeerID,
     pub(super) responder: PeerID,
-    pub(super) handshake_hash: [u8; 64],
+    pub(super) handshake_hash: [u8; 32],
     pub(super) local_is_initiator: bool,
 }
 
@@ -35,8 +38,8 @@ impl NoiseHandshakeFacts {
     pub fn version(&self) -> u16 {
         NOISE_PROFILE_VERSION
     }
-    /// Noise's BLAKE2b handshake hash, after all three XX messages.
-    pub fn handshake_hash(&self) -> &[u8; 64] {
+    /// Noise's SHA-256 handshake hash, after all three XX messages.
+    pub fn handshake_hash(&self) -> &[u8; 32] {
         &self.handshake_hash
     }
     /// The proven initiator's Ed25519 identity.

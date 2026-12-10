@@ -25,8 +25,11 @@ reticulum = ["dep:retinue", "dep:hkdf", "dep:sha2"]
 # a stream a carrier already opened. Off by default. It is not an alternative
 # to the iroh lane -- iroh stays the byte plane, and Noise composes over it for
 # an application identity distinct from the carrier's. Iroh already encrypts
-# through its relays. Noise also stands alone over plain TCP.
-noise = ["dep:snow", "dep:hkdf", "dep:sha2"]
+# through its relays. Noise also stands alone over plain TCP. It speaks
+# libp2p's Noise spec (carriers_under_iroh D3). `sha2` digests the native
+# iroh binding the shared security gate reports; tokio's `net` is for
+# `NoiseListener`, and came only through iroh before.
+noise = ["dep:snow", "dep:sha2", "tokio/net"]
 # Conversion from this crate's acceptance record into the notochord
 # layer's carrier facts. The dependency runs in this direction on purpose:
 # `notochord` stays carrier-neutral and never learns about iroh or retinue,
@@ -61,7 +64,9 @@ identity.workspace = true
 truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main", optional = true }
 # `time` paces `endpoint_addr`'s brief wait for iroh's interface discovery.
 tokio = { version = "1", features = ["io-util", "sync", "rt", "macros", "time"] }
-snow = { version = "0.10", optional = true }
+# Only the backends libp2p's suite uses, `Noise_XX_25519_ChaChaPoly_SHA256`:
+# no other suite can be built.
+snow = { version = "0.10", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom"], optional = true }
 thiserror = "2"
 tracing = { version = "0.1", optional = true }
 # iroh 1.0 wraps quinn QUIC. The 1.0.3 floor matters: 1.0.2 exact-pinned

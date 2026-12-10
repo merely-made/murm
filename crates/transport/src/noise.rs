@@ -44,40 +44,45 @@
 //! independent of the carrier key. The remote carrier endpoint still knows
 //! which endpoint it reached; this separation does not hide that network path.
 //!
-//! ## Two things this layer defines, because Noise does not
+//! ## libp2p's Noise spec
 //!
-//! **Framing.** Noise messages are discrete and capped at 65535 bytes; a
-//! stream has no message boundaries. The specification leaves the
-//! reconciliation to the application, so [`stream`] defines a 2-byte big-endian
-//! length prefix, the conventional choice. Ours to make: both ends are this
-//! code. It is not licence to guess another protocol's framing.
+//! The handshake is libp2p's (`libp2p/specs`, `noise/README.md`), so a peer
+//! built on rust-libp2p's `libp2p-noise` completes it with this code
+//! (carriers_under_iroh D3; the reference test is in
+//! `testing/transport-conformance`). Every detail below is the spec's:
 //!
-//! **Identity.** Noise proves an X25519 static key; Mere's [`PeerID`] is an
-//! Ed25519 key. So each side sends an identity proof as its first transport
-//! message, signing this session's handshake hash. See [`keys`].
+//! - **The suite** ([`NOISE_PARAMS`]) is `Noise_XX_25519_ChaChaPoly_SHA256`,
+//!   with an empty prologue. `XX` is the mutual-unknown pattern: neither side
+//!   needs the other's key in advance, both transmit theirs encrypted during
+//!   the handshake, and both end up holding the other's proven static key.
+//! - **Framing** ([`stream`]): every Noise message, handshake and transport
+//!   alike, follows a 2-byte big-endian length.
+//! - **Identity**: Noise proves an X25519 static key; Mere's [`PeerID`] is an
+//!   Ed25519 key. Messages two and three carry a `NoiseHandshakePayload`, the
+//!   sender's Ed25519 key and its signature over the sender's static key;
+//!   message one carries nothing. See [`payload`].
 //!
-//! ## The suite
+//! Each session makes a fresh static key, which the spec permits and
+//! rust-libp2p does; only the Ed25519 identity lasts.
 //!
-//! [`NOISE_PARAMS`]: `Noise_XX_25519_ChaChaPoly_BLAKE2b`. `XX` is the
-//! mutual-unknown pattern: neither side needs the other's key in advance, both
-//! transmit theirs encrypted during the handshake, and both end up holding the
-//! other's proven static key. The caller must check the intended peer or
-//! explicitly establish and persist a trust-on-first-use decision; XX does not
-//! perform either policy operation by itself.
+//! The caller must still check the intended peer or explicitly establish and
+//! persist a trust-on-first-use decision; XX does not perform either policy
+//! operation by itself.
 //!
-//! ## On BLAKE2b, since our stack is BLAKE3
+//! What follows the handshake is Murm's own: the initiator declares its
+//! protocol as the first message inside the session ([`secure_initiator`]),
+//! where libp2p would run multistream-select.
 //!
-//! The hash is part of the suite name and is **not negotiated**, so both ends
-//! must use BLAKE2b or they simply do not interoperate. BLAKE3 is not in the
-//! Noise specification and `snow` does not offer it. This is not a gap to
-//! close: the two hashes do different jobs. BLAKE3 is our *content addressing*
-//! choice, which is ours precisely because it never appears on a wire. BLAKE2b
-//! here is *wire description*, which is the peer's to dictate. Unifying them
-//! would mean either breaking interoperability or letting a foreign protocol
-//! choose our content-addressing hash.
+//! ## On SHA-256, since our stack is BLAKE3
+//!
+//! The hash is part of the suite name and is **not negotiated**: libp2p's spec
+//! names one suite, and both ends use it or they do not interoperate. BLAKE3
+//! is our *content addressing* choice, which is ours precisely because it
+//! never appears on a wire. SHA-256 here is *wire description*, which the spec
+//! dictates.
 
 mod facts;
-mod keys;
+mod payload;
 mod stream;
 
 #[cfg(test)]
@@ -86,28 +91,74 @@ mod tests;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use snow::Builder;
+use snow::{Builder, HandshakeState};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
+use zeroize::Zeroize;
 
 use identity::Ed25519Keypair;
 
 use crate::{AcceptedSession, Alpn, IngressContext, PeerID, TransportError};
 
 pub use facts::{NOISE_PROFILE, NOISE_PROFILE_VERSION, NoiseHandshakeFacts, NoiseSessionFacts};
-pub use keys::ProofError;
+pub use payload::ProofError;
 pub use stream::NoiseStream;
 
-/// The Noise suite this layer speaks. Not negotiated: a peer built against a
-/// different suite cannot complete a handshake, by design.
-pub const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2b";
+/// The Noise suite this layer speaks, libp2p's only one. Not negotiated: a
+/// peer built against a different suite cannot complete a handshake, by
+/// design.
+pub const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 
 fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
     TransportError::Backend(format!("noise: {context}: {error}"))
 }
 
-/// Run the Noise `XX` handshake over `inner`, then exchange identity proofs.
+/// Write one handshake message carrying `payload`.
+async fn send_message<S>(
+    state: &mut HandshakeState,
+    inner: &mut S,
+    payload: &[u8],
+    scratch: &mut [u8],
+) -> Result<(), TransportError>
+where
+    S: AsyncWrite + Unpin,
+{
+    let written = state
+        .write_message(payload, scratch)
+        .map_err(|e| backend("handshake write", e))?;
+    stream::write_frame(inner, &scratch[..written])
+        .await
+        .map_err(|e| backend("frame write", e))
+}
+
+/// Read one handshake message, returning the payload it carried.
+async fn receive_message<S>(
+    state: &mut HandshakeState,
+    inner: &mut S,
+    scratch: &mut [u8],
+) -> Result<Vec<u8>, TransportError>
+where
+    S: AsyncRead + Unpin,
+{
+    let frame = stream::read_frame_limited(inner, scratch.len())
+        .await
+        .map_err(|e| backend("frame read", e))?;
+    let read = state
+        .read_message(&frame, scratch)
+        .map_err(|e| backend("handshake read", e))?;
+    Ok(scratch[..read].to_vec())
+}
+
+/// Check a peer's payload against the static key its message just proved.
+fn verify_payload(state: &HandshakeState, theirs: &[u8]) -> Result<PeerID, TransportError> {
+    let remote_static = state
+        .get_remote_static()
+        .ok_or_else(|| backend("peer identity", "no static key after its message"))?;
+    payload::verify(theirs, remote_static).map_err(|e| backend("peer identity", e))
+}
+
+/// Run libp2p's Noise `XX` handshake over `inner`.
 ///
 /// This is the composable core: `inner` is any byte stream, so the same call
 /// secures an iroh stream, a TCP socket, or a Reticulum link.
@@ -122,6 +173,11 @@ fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
 ///
 /// The returned stream is encrypted and the returned [`PeerID`] is proven, not
 /// claimed.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity.
 pub async fn handshake<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -134,11 +190,16 @@ where
     Ok((stream, facts.peer()))
 }
 
-/// Run the existing wire-compatible handshake and retain its verified binding.
+/// Run the handshake and retain its verified binding.
 ///
-/// Unlike a raw static public key, the handshake hash is fresh per connection.
+/// The handshake hash is fresh per connection, as the static keys are.
 /// Both roles receive the same role-ordered participant identities and hash.
 /// Expected-peer checks and authorization remain the caller's responsibility.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity.
 pub async fn handshake_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -160,74 +221,60 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let params = NOISE_PARAMS.parse().map_err(|e| backend("params", e))?;
-    let secret = keys::derive_static_secret(identity);
+    let builder = Builder::new(params);
+    // A static key made for this session alone: the identity key vouches for
+    // it, so it need not last, and the spec permits one per session.
+    let mut local = builder
+        .generate_keypair()
+        .map_err(|e| backend("static key", e))?;
+    let built = builder
+        .local_private_key(&local.private)
+        .and_then(|builder| {
+            if initiator {
+                builder.build_initiator()
+            } else {
+                builder.build_responder()
+            }
+        });
+    local.private.zeroize();
+    let mut state = built.map_err(|e| backend("build", e))?;
+    let ours = payload::encode(identity, &local.public);
 
-    let mut state = {
-        let builder = Builder::new(params)
-            .local_private_key(&secret)
-            .map_err(|e| backend("static key", e))?;
-        if initiator {
-            builder.build_initiator()
-        } else {
-            builder.build_responder()
-        }
-        .map_err(|e| backend("build", e))?
-    };
-
+    // XX is three messages: -> e; <- e, ee, s, es; -> s, se. The second and
+    // third carry their sender's payload, each checked as soon as it arrives,
+    // and the first carries none.
     let mut scratch = vec![0u8; max_message];
-
-    // XX is three messages: -> e, <- e ee s es, -> s se.
-    while !state.is_handshake_finished() {
-        if state.is_my_turn() {
-            let written = state
-                .write_message(&[], &mut scratch)
-                .map_err(|e| backend("handshake write", e))?;
-            stream::write_frame(&mut inner, &scratch[..written])
-                .await
-                .map_err(|e| backend("frame write", e))?;
-        } else {
-            let frame = stream::read_frame_limited(&mut inner, max_message)
-                .await
-                .map_err(|e| backend("frame read", e))?;
-            state
-                .read_message(&frame, &mut scratch)
-                .map_err(|e| backend("handshake read", e))?;
+    let peer = if initiator {
+        send_message(&mut state, &mut inner, &[], &mut scratch).await?;
+        let theirs = receive_message(&mut state, &mut inner, &mut scratch).await?;
+        let peer = verify_payload(&state, &theirs)?;
+        send_message(&mut state, &mut inner, &ours, &mut scratch).await?;
+        peer
+    } else {
+        let first = receive_message(&mut state, &mut inner, &mut scratch).await?;
+        if !first.is_empty() {
+            return Err(backend(
+                "handshake read",
+                "the first message carries a payload",
+            ));
         }
-    }
+        send_message(&mut state, &mut inner, &ours, &mut scratch).await?;
+        let theirs = receive_message(&mut state, &mut inner, &mut scratch).await?;
+        verify_payload(&state, &theirs)?
+    };
     drop(scratch);
 
-    // Both sides derive the same hash, and only a peer that completed this
-    // handshake can sign it.
-    let handshake_hash: [u8; 64] = state
+    // Both sides derive the same hash, which names this handshake alone.
+    let handshake_hash: [u8; 32] = state
         .get_handshake_hash()
         .try_into()
-        .map_err(|_| backend("handshake hash", "unexpected BLAKE2b hash length"))?;
+        .map_err(|_| backend("handshake hash", "unexpected SHA-256 hash length"))?;
     let session = state
         .into_transport_mode()
         .map_err(|e| backend("transport mode", e))?;
     // The setup I/O adapter enforces its small frame cap before allocation.
     // The completed stream keeps the original application frame budget.
-    let mut stream = NoiseStream::new(inner, session);
-
-    // The proof rides the encrypted session, so an observer never learns which
-    // identities are talking. The initiator writes first to avoid a deadlock.
-    let proof = keys::build_proof(identity, &handshake_hash);
-    if initiator {
-        write_len_prefixed(&mut stream, &proof)
-            .await
-            .map_err(|e| backend("proof write", e))?;
-    }
-    let theirs = read_len_prefixed(&mut stream, keys::PROOF_LEN)
-        .await
-        .map_err(|e| backend("proof read", e))?;
-    if !initiator {
-        write_len_prefixed(&mut stream, &proof)
-            .await
-            .map_err(|e| backend("proof write", e))?;
-    }
-
-    let peer =
-        keys::verify_proof(&theirs, &handshake_hash).map_err(|e| backend("peer identity", e))?;
+    let stream = NoiseStream::new(inner, session);
 
     let local = PeerID::from_public_key(identity.public_key());
     let (initiator_peer, responder_peer) = if initiator {
@@ -252,6 +299,12 @@ where
 /// the bytes go; this adds the second handshake inside. Over iroh that means
 /// the carrier already selected its ALPN. `alpn` here is a second, encrypted
 /// declaration, so an opaque outer protocol may carry another inner service.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity, or
+/// the protocol declaration cannot be written.
 pub async fn secure_initiator<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -266,8 +319,14 @@ where
 
 /// [`secure_initiator`] retaining verified handshake and protocol facts.
 ///
-/// The wire is unchanged. This adapter output can be bound to admission while
+/// The wire is [`secure_initiator`]'s. This adapter output can be bound to admission while
 /// leaving the original carrier authentication and shared link untouched.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity, or
+/// the protocol declaration cannot be written.
 pub async fn secure_initiator_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -292,6 +351,12 @@ where
 }
 
 /// The responder half of [`secure_initiator`], returning the protocol asked for.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity, or
+/// the protocol declaration is missing or over 512 bytes.
 pub async fn secure_responder<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -304,6 +369,12 @@ where
 }
 
 /// [`secure_responder`] retaining verified handshake and protocol facts.
+///
+/// # Errors
+/// [`TransportError::Backend`] when the stream fails, a handshake message is
+/// malformed or over the size limit, or the peer's payload does not prove its
+/// identity, or
+/// the protocol declaration is missing or over 512 bytes.
 pub async fn secure_responder_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -325,6 +396,9 @@ where
 }
 
 /// Open a standalone Noise session over TCP: connect, handshake, announce.
+///
+/// # Errors
+/// As [`secure_initiator`], and when the TCP connection fails.
 pub async fn connect_to(
     identity: &Ed25519Keypair,
     addr: SocketAddr,
@@ -337,6 +411,9 @@ pub async fn connect_to(
 }
 
 /// Accept one standalone TCP session, returning the ALPN the peer asked for.
+///
+/// # Errors
+/// As [`secure_responder`], and when the TCP accept fails.
 pub async fn accept_from(
     identity: &Ed25519Keypair,
     listener: &TcpListener,
@@ -352,7 +429,7 @@ pub async fn accept_from(
 ///
 /// The Noise framing below carries whole messages, but a byte-stream reader
 /// still needs to know where one logical message ends, so short control
-/// messages (the ALPN, the identity proof) carry their own length.
+/// messages (the ALPN) carry their own length.
 pub(crate) async fn write_len_prefixed<S>(stream: &mut S, message: &[u8]) -> std::io::Result<()>
 where
     S: AsyncWrite + Unpin,
@@ -402,6 +479,9 @@ pub struct NoiseListener {
 
 impl NoiseListener {
     /// Bind a standalone Noise listener on `addr`, proving `identity`.
+    ///
+    /// # Errors
+    /// [`TransportError::Backend`] when `addr` cannot be bound.
     pub async fn bind(identity: Ed25519Keypair, addr: SocketAddr) -> Result<Self, TransportError> {
         let listener = TcpListener::bind(addr)
             .await
@@ -420,6 +500,9 @@ impl NoiseListener {
     }
 
     /// The address actually bound, which matters when binding port 0.
+    ///
+    /// # Errors
+    /// [`TransportError::Backend`] when the socket has no local address.
     pub fn local_addr(&self) -> Result<SocketAddr, TransportError> {
         self.listener
             .local_addr()
@@ -427,6 +510,9 @@ impl NoiseListener {
     }
 
     /// Connect to a peer at a known address.
+    ///
+    /// # Errors
+    /// As [`connect_to`].
     pub async fn connect_addr(
         &self,
         addr: SocketAddr,
@@ -437,6 +523,9 @@ impl NoiseListener {
 
     /// Accept the next session for `alpn`, parking any other ALPN's session
     /// for a later caller rather than dropping it.
+    ///
+    /// # Errors
+    /// As [`accept_from`], for any session accepted while waiting.
     pub async fn accept_alpn(
         &self,
         alpn: &Alpn,
@@ -464,7 +553,7 @@ impl NoiseListener {
         Ok(AcceptedSession::new(
             stream,
             alpn.clone(),
-            // Proven by the identity proof, never taken from application bytes.
+            // Proven by the handshake payload, never taken from application bytes.
             Some(peer),
             IngressContext::noise(),
         ))

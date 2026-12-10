@@ -43,7 +43,7 @@ use crate::{Alpn, PeerID};
 /// A mode chosen by the service owner before any untrusted bytes are read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecurityMode {
-    /// The internal Noise XX/Ed25519 profile.
+    /// libp2p's Noise profile, proving Ed25519 identities (`crate::noise`).
     Noise,
     /// Backend-proved native confidentiality, authentication and channel binding.
     Native,
@@ -55,7 +55,7 @@ pub enum SecurityMode {
 ///
 /// Frame size bounds each encoded body before allocation; byte/frame and I/O
 /// operation budgets are cumulative across security and admission. Noise has
-/// exactly three handshake steps and one remote Ed25519 proof verification.
+/// exactly three handshake messages and one remote Ed25519 signature check.
 #[derive(Clone, Debug)]
 pub struct SetupLimits {
     /// One absolute deadline, starting at reservation, including establishment.

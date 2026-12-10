@@ -6,18 +6,13 @@
 
 //! A byte stream over a completed Noise session.
 //!
-//! ## Framing, and why it is ours to choose
+//! ## Framing, as libp2p's Noise spec has it
 //!
 //! Noise messages are **discrete and capped at 65535 bytes**; TCP is a byte
-//! stream with no message boundaries. Something has to reconcile them, and the
-//! Noise specification deliberately does not: framing is left to the
-//! application.
-//!
-//! So this carrier defines it, and the choice is the conventional one: a
-//! **2-byte big-endian length prefix** ahead of each Noise message, exactly as
-//! libp2p-noise does. That is a legitimate decision *for our own carrier*,
-//! where both ends are this code. It is emphatically not licence to guess
-//! another protocol's framing.
+//! stream with no message boundaries. The Noise specification leaves the
+//! reconciliation to the application, and libp2p's Noise spec settles it
+//! ("Wire Format"): a **2-byte big-endian length** ahead of each Noise
+//! message, handshake and transport messages alike.
 //!
 //! ## The plaintext budget
 //!
@@ -33,7 +28,7 @@ use std::task::{Context, Poll};
 use snow::TransportState;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
-/// The largest Noise message, per the specification.
+/// The largest Noise message, per the Noise and libp2p specifications.
 pub(super) const MAX_MESSAGE: usize = 65535;
 /// Payload budget once the 16-byte AEAD tag is accounted for.
 pub(super) const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;

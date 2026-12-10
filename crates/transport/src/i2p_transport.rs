@@ -252,7 +252,7 @@ async fn accept_loop(
                 let _ = route.try_send(AcceptedSession::new(
                     stream,
                     alpn,
-                    // Proven by the Noise identity proof, never by the destination.
+                    // Proven by the Noise handshake payload, never by the destination.
                     Some(facts.peer()),
                     i2p_context(),
                 ));

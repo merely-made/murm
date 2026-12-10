@@ -199,6 +199,25 @@ portably without downloading OpenRQ or requiring Java. The retained
 `results/foundation-20261011.json` is historical TC0 evidence; the later
 `results/independent-20261011.json` reports TC1's compiled source and corpus.
 
+## Noise reference
+
+`tests/noise_libp2p.rs` checks `transport::noise` against rust-libp2p's
+libp2p-noise 0.47.0, the reference for libp2p's Noise spec
+(carriers_under_iroh D3). It is a Cargo test on dev-dependencies, not a runner
+case, so `cargo run` and its receipts are unchanged; libp2p crates stay in this
+workspace and out of Murm's.
+
+```sh
+cargo test --locked --test noise_libp2p
+```
+
+libp2p-noise dials Murm's responder, and Murm's initiator dials libp2p-noise,
+over an in-memory pipe through libp2p-noise's connection-upgrade traits. In
+each, both handshakes complete, each side proves the Ed25519 identity the other
+expects, Murm's protocol declaration crosses as application bytes, and
+150,000 bytes cross each way, more than one Noise message from either
+implementation. No multistream-select runs.
+
 ## Bounded profile and remaining scope
 
 The composition adapter accepts nonempty objects up to 64 KiB, symbols up to

@@ -15,7 +15,9 @@ use tokio::net::TcpListener;
 use identity::Ed25519Keypair;
 
 use super::*;
-use crate::{Alpn, IrohTransport, Transport, TransportKind};
+#[cfg(feature = "iroh")]
+use crate::{IrohTransport, Transport};
+use crate::{Alpn, TransportKind};
 
 fn keypair(seed: u8) -> Ed25519Keypair {
     Ed25519Keypair::from_seed([seed; 32])
@@ -99,8 +101,6 @@ async fn retaining_facts_preserves_both_legacy_wire_roles() {
 #[tokio::test]
 async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts() {
     use crate::{AcceptedSession, IngressContext, IngressInterfaceId, OutboundSession};
-    use identity::InMemoryProvider;
-    use notochord::{NetworkId, ProfileRef, RequestedAction, SessionHello, TrafficClass};
 
     let (server, client) = (keypair(44), keypair(45));
     let outer = Alpn::new("mere/secure-carrier/v1");
@@ -144,6 +144,27 @@ async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts()
         responder.carrier.protocol,
         responder.secure_channel.protocol
     );
+    assert_eq!(responder.secure_channel.profile, NOISE_PROFILE);
+    assert_eq!(responder.secure_channel.version, NOISE_PROFILE_VERSION);
+    assert_eq!(
+        responder.secure_channel.handshake_hash.len(),
+        32,
+        "the binding is the SHA-256 handshake hash"
+    );
+    assert!(responder.secure_channel.is_valid());
+
+    assert_every_binding_field_is_signed(&initiator, &responder);
+}
+
+/// A hello signed over one session's binding verifies there, and fails once
+/// any one field of the binding changes.
+#[cfg(feature = "notochord")]
+fn assert_every_binding_field_is_signed(
+    initiator: &notochord::SecureProofBinding,
+    responder: &notochord::SecureProofBinding,
+) {
+    use identity::InMemoryProvider;
+    use notochord::{NetworkId, ProfileRef, RequestedAction, SessionHello, TrafficClass};
 
     let hello = SessionHello::issue_secure(
         &InMemoryProvider::from_seed([45; 32]),
@@ -159,11 +180,11 @@ async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts()
         },
         TrafficClass::Interactive,
         [41; 32],
-        &initiator,
+        initiator,
         Vec::new(),
     )
     .unwrap();
-    assert!(hello.verify_secure_proof(&responder));
+    assert!(hello.verify_secure_proof(responder));
 
     let mut changed = responder.clone();
     changed.secure_channel.handshake_hash[0] ^= 1;
@@ -198,7 +219,7 @@ async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts()
         !hello.verify_secure_proof(&changed),
         "another Reticulum link cannot reuse the proof"
     );
-    let mut changed = responder;
+    let mut changed = responder.clone();
     changed.secure_channel.version += 1;
     assert!(
         !hello.verify_secure_proof(&changed),
@@ -242,7 +263,7 @@ async fn a_session_is_encrypted_and_both_peers_are_proven() {
 
 #[tokio::test]
 async fn the_peer_id_is_the_ed25519_identity_not_the_noise_key() {
-    // The whole point of the identity proof: a completed handshake yields a
+    // The whole point of the handshake payload: a completed handshake yields a
     // Mere PeerID, not merely an X25519 key.
     let (server_keys, client_keys) = (keypair(3), keypair(4));
     let (listener, addr) = listener().await;
@@ -266,6 +287,46 @@ async fn the_peer_id_is_the_ed25519_identity_not_the_noise_key() {
         server.await.unwrap(),
         PeerID::from_public_key(client_keys.public_key())
     );
+}
+
+#[tokio::test]
+async fn each_session_makes_a_fresh_static_key() {
+    // The static key is made per handshake, not derived from the identity:
+    // the same two identities show different static keys each time.
+    let (server, client) = (keypair(46), keypair(47));
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let (initiator, responder) = tokio::join!(
+            handshake(&client, client_stream, true),
+            handshake(&server, server_stream, false),
+        );
+        let (initiator, _) = initiator.unwrap();
+        let (responder, _) = responder.unwrap();
+        seen.push(initiator.peer_static_key().unwrap().to_vec());
+        seen.push(responder.peer_static_key().unwrap().to_vec());
+    }
+    assert_ne!(seen[0], seen[2], "the responder's static key is fresh");
+    assert_ne!(seen[1], seen[3], "the initiator's static key is fresh");
+}
+
+#[tokio::test]
+async fn a_first_message_with_a_payload_is_refused() {
+    // libp2p's spec keeps message one empty; libp2p-noise refuses otherwise,
+    // and so does this responder.
+    let (mut raw, stream) = tokio::io::duplex(4096);
+    let responder = tokio::spawn(async move { handshake(&keypair(48), stream, false).await });
+    let mut state = snow::Builder::new(NOISE_PARAMS.parse().unwrap())
+        .local_private_key(&[7u8; 32])
+        .unwrap()
+        .build_initiator()
+        .unwrap();
+    let mut message = vec![0u8; 128];
+    let written = state.write_message(b"early", &mut message).unwrap();
+    super::stream::write_frame(&mut raw, &message[..written])
+        .await
+        .unwrap();
+    assert!(responder.await.unwrap().is_err());
 }
 
 #[tokio::test]
@@ -332,7 +393,7 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
                     Ok(n) => n,
                 };
                 seen += n;
-                // The XX handshake and the proof exchange come first; corrupt
+                // The XX handshake and the protocol declaration come first; corrupt
                 // only once real data is flowing.
                 if seen > 400 {
                     buf[n / 2] ^= 0xFF;
@@ -416,6 +477,7 @@ async fn a_listener_hands_out_the_alpn_it_was_asked_for() {
 /// separate: iroh proves the *carrier* identity that routing depends on, and
 /// Noise proves an *application* identity that iroh never saw. A peer learns
 /// who is speaking without that being the same fact as which node it reached.
+#[cfg(feature = "iroh")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn noise_over_an_iroh_stream_layers_a_second_identity() {
     let alpn = Alpn::new("mere/noise-over-iroh/v1");

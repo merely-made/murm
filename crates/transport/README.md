@@ -91,9 +91,18 @@ nothing. With the
 `reticulum` feature the crate re-exports `retinue`, for drivers of
 `attach_packet_interface`.
 
-The Noise `*_with_facts` APIs preserve the existing wire while exposing the
-verified role-ordered Ed25519 participants, exact profile/version and fresh
-handshake hash. The secure variants also retain the authenticated inner
+Noise speaks libp2p's Noise spec (`libp2p/specs`, `noise/README.md`):
+`Noise_XX_25519_ChaChaPoly_SHA256`, 2-byte big-endian length framing, and a
+`NoiseHandshakePayload` in handshake messages two and three carrying the
+sender's Ed25519 key and its signature over `noise-libp2p-static-key:` and the
+Noise static key, made fresh for each session. rust-libp2p's libp2p-noise
+completes the handshake with it in both roles
+(`testing/transport-conformance/tests/noise_libp2p.rs`). After the handshake
+the initiator declares its protocol inside the session, Murm's own frame: no
+multistream-select runs. The `*_with_facts` APIs also expose the
+verified role-ordered Ed25519 participants, exact profile/version
+(`mere/noise-libp2p-xx-25519-chachapoly-sha256-ed25519`, 2) and the fresh
+32-byte handshake hash. The secure variants also retain the authenticated inner
 protocol. With both `noise` and `notochord`,
 `NoiseSessionFacts::secure_channel_facts()` supplies the shared admission
 vocabulary; the original carrier facts stay separate and unchanged. Noise
@@ -104,8 +113,8 @@ admission remain the service owner's responsibility.
 
 The `security` module (`noise` feature) adds exact owner-selected profiles:
 `ServiceSecurityPolicy::noise`, `native`, or explicit `public_plaintext`.
-There is no opportunistic negotiation or fallback. Noise requires the existing
-XX/Ed25519 wire, checks the expected peer when configured, and verifies the
+There is no opportunistic negotiation or fallback. Noise requires libp2p's
+Noise profile above, checks the expected peer when configured, and verifies the
 independent inner protocol. Plaintext produces no secure-channel facts or
 authenticated peer. Services disclosing bearer invitations or privileged
 object references require a confidential profile.

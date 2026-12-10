@@ -20,6 +20,19 @@ serde_json = "1"
 sha2 = "0.11"
 toml = "0.9"
 
+# libp2p-noise is the reference for Murm's Noise handshake (carriers_under_iroh
+# D3). It and the crates that drive it stay here, outside Murm's workspace, so
+# no libp2p crate enters Murm's dependency graph. `tests/noise_libp2p.rs`.
+[dev-dependencies]
+futures = "0.3"
+identity = { package = "personae", git = "https://github.com/merely-made/dramatis.git", branch = "main" }
+libp2p-core = "0.44"
+libp2p-identity = { version = "0.3", features = ["ed25519"] }
+libp2p-noise = "=0.47.0"
+tokio = { version = "1", features = ["io-util", "macros", "rt"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+transport = { package = "mere-transport", path = "../../crates/transport", default-features = false, features = ["noise"] }
+
 [workspace.package]
 rust-version = "1.97.1"
 
