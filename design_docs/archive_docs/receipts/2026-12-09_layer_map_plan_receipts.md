@@ -545,3 +545,71 @@ Who outside Murm names its readers and servers, by `grep -rln <name> --include=*
 | `murm_resolve`, `murm-resolve` | 4, all in gemot's `crates/site-host`: `Cargo.toml`, `src/lib.rs`, `src/release_address.rs`, `tests/release_address.rs` |
 
 Where each host binds its endpoints, by `grep -rn "builder_for\|builder_from_seed_ref\|IrohTransport::builder(\|IrohOverlay::builder\|OverlayHost::bind\|UnassociatedKeypair"` in each clone, each hit outside tests read to its key's source (Findings).
+
+## 2026-12-10: step 8, LXMF
+
+Commits: murm `455d49d` (plan: the design), `1c252fc` (`deny.toml`: a clarify entry for outrider, alone, which Mark has not ruled on), `7c7c6d8` (the adapter, its tests, the stock example and script), then this plan's landing commit. The design and this record are on `main`. `1c252fc` and `7c7c6d8` sit on the branch `held/lxmf-adapter` until question 9 is ruled. No other repository changed; retinue did not change, and no oracle pin moved or was added.
+
+Host: as for steps 1 to 7, a container whose kernel has no IPv6, 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. No `Cargo.lock` tracked or committed. `mere-comms` gained three optional dependencies behind `lxmf-adapter`: `outrider` 0.3.0 from retinue's `main` by git (resolved at `89ebbc0`, the checkout Murm's `retinue` resolves to), `retinue` from the workspace, and tokio. Its dev tokio gained `rt-multi-thread` and `time`. It gained one test target, `lxmf_outrider`, and one example, `lxmf_stock`, both behind the feature.
+
+Baselines: murm `314eecb`, whose code is step 9's `4db4f91` (the commits between are documents), run before the change. gemot `5410f54` in its working tree, against the Murm tree with one `--config patch` per Murm package as in step 4.
+
+The step was built by an agent that a restart of the build host's session cut off after its third commit. The review that followed ran every Murm row below and the stock round trip again on the committed tree, and the After column is those runs. The baseline rows for `mere-comms`, stock runs 1 to 4 and the gemot rows are the agent's, read from its logs; its gemot run was written within a minute of its last commit.
+
+### Murm
+
+| Command | Baseline `314eecb` | After `7c7c6d8` |
+| --- | --- | --- |
+| `cargo test -p mere-comms` | lib 28 passed; doc 1 passed | the same |
+| `cargo test -p mere-comms --features misfin-adapter` | lib 32 passed; doc 1 passed | the same |
+| `cargo test -p mere-comms --features misfin-adapter,test-support` | | lib 32 passed; doc 1 passed |
+| `cargo test -p mere-comms --features lxmf-adapter` | no such feature | lib 36 passed; `lxmf_outrider` 4 passed; doc 1 passed |
+| `cargo test -p mere-comms --all-features` | lib 32 passed; doc 1 passed | lib 40 passed; `lxmf_outrider` 4 passed; doc 1 passed |
+| `cargo check --workspace --all-features --all-targets` | | exit 0 |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings |
+| `cargo clippy -p mere-comms --all-targets` | | 3 warnings, at `comms.rs:170,183,194`, a file the step did not touch |
+| `cargo clippy -p mere-comms --features lxmf-adapter --all-targets` | | the same 3; none in `lxmf_adapter.rs`, the files under `lxmf_adapter/`, `tests/lxmf_outrider.rs` or `examples/lxmf_stock.rs` |
+| `house line-ceiling` on every tracked `.rs` | | exit 0; the largest new file is `lxmf_adapter/outrider_carrier.rs`, 399 lines |
+| `house convergence` | | `bans ok`, exit 0 |
+| `cargo deny --workspace --all-features check licenses` | 1 error, `mock_instant` 0.6.1 `0BSD` | the same one; outrider passes through its entry |
+| `cargo deny --workspace --all-features check -D unmatched-skip bans` | | `bans ok` |
+
+The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `lxmf_outrider::a_message_round_trips_between_two_carriers_with_its_proofs` | two `OutriderCarrier`s over an in-process interface pair exchange a message each way through `LxmfAdapter`; each sender reads `ProtocolAcknowledged` and the receiver `ReceivedDirect`; the receiver shows the same id, title and content under the display name the sender's announce carried; the signed object each side keeps is the same bytes |
+| `lxmf_outrider::a_message_from_a_sender_not_yet_heard_is_shown_once_it_announces` | with the sender's announce kept from the recipient, its message is proved (`ProtocolAcknowledged` at the sender) and the recipient's history stays empty; once the announce is let through, the message is recorded, once |
+| `lxmf_outrider::a_stamp_the_recipient_asks_is_minted_and_a_message_without_it_is_dropped` | a message to a recipient asking cost 6 arrives; one sent by outrider's `send_direct` with no stamp is proved and not recorded; a sender given one stamp try against cost 16 fails as `Backend`, and neither side records |
+| `lxmf_outrider::a_send_to_a_correspondent_never_heard_fails_and_records_nothing` | with `announce_wait` at 500 ms, a send to a destination never heard fails as `Backend`; the history and the conversation list stay empty |
+| eight unit tests in `lxmf_adapter::tests`, on a scripted carrier | a proved send is `ProtocolAcknowledged`; an unproved one is `Unknown`; a failed send records nothing; received messages group by correspondent and record once; a message for another destination is not recorded; a key that is not 16 bytes of hex is `NotFound`; an empty draft is not sent; `Comms` qualifies LXMF conversations by this identity's destination |
+
+### Stock LXMF
+
+Stock is the Python reference, `lxmf` 1.3.2 on `rns` 1.6.2, installed into a virtualenv outside the repository with `pip` from PyPI. These are not the wheels retinue's signed fetch verifies, and retinue's `oracle/requirements.txt` was neither read from nor written. Command, from the repository root: `<venv>/bin/python -I crates/comms/oracle/lxmf_stock_round_trip.py`. The script starts `cargo run -p mere-comms --features lxmf-adapter --example lxmf_stock`, a debug build, and runs stock in its own process as a TCP client of the example's listener on loopback. Both sides keep RNS 1.6.2's network stamp rules, and both delivery destinations ask and enforce a stamp cost of 8.
+
+| Run | Script | Result |
+| --- | --- | --- |
+| 1 | told the adapter whom to write as soon as stock's destination existed | FAIL: of ten checks, `stock's signature check passed` failed; stock had not heard the adapter's announce and marked the message unverified (Findings). Stock to adapter passed |
+| 2 | waits for stock to hear the adapter's announce first | PASS, 14 lines |
+| 3, 4 | adds `stock found its stamp valid at cost 8` | PASS, 15 lines each; stock heard the adapter after 41.1 s in run 4, and the whole run took 50.7 s |
+| 5, by review, on `7c7c6d8` | as committed | PASS, exit 0; stock heard the adapter after 21.3 s; the adapter's message `36a0cc0e…` settled at 42.5 s with stamp value 8.46; stock's message `9205d6ef…` was DELIVERED at 48.3 s |
+
+What a passing run shows, by line of its output:
+
+| Direction | Lines |
+| --- | --- |
+| Adapter to stock | `stock received the adapter's message`; `stock read its title and content`; `stock and the adapter agree on its id`; `stock's signature check passed`; `stock found its stamp valid at cost 8`; `the adapter reports stock's proof as ProtocolAcknowledged` |
+| Stock to adapter | `stock sent direct` (method 2); `stock records it DELIVERED, on the adapter's proof` (state 8); `the adapter shows the same id`; `the adapter shows its title and content`; `the adapter reports it ReceivedDirect` |
+
+### gemot
+
+gemot does not take `mere-comms`, so the step cannot reach it; it was run all the same.
+
+| Command | Baseline: gemot `5410f54` on murm `314eecb` (step 9's after run) | After: on the step 8 tree |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 28 passed, 3 ignored | 28 passed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+| `cargo check --workspace --all-targets` | exit 0 | exit 0 |
+
+Not run: the other Murm packages' tests, since the step touches `crates/comms`, `deny.toml` and documents alone and no other Murm package takes `mere-comms`; the workspace check and clippy cover them for the build. turnstone, graphshell and retinue's signalman, which take `mere-comms` with no feature on, were read at the `/tmp/rev` reference clones and not built (Findings). No stock app (Sideband, NomadNet, MeshChat) was run: stock here is the `LXMF` Python package those apps are built on. No radio was used. Opportunistic and propagated delivery were not tried, since the adapter leaves them out. The round trip was not run against wheels from retinue's signed fetch.
