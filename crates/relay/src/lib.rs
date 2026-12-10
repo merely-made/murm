@@ -4,16 +4,21 @@
 //! Bounded application stream relays over existing admitted Murm transports.
 //!
 //! Hosts inject live authorization, registered routes and a shared device
-//! budget. This module owns neither membership nor group keys. It makes no
+//! budget. This crate owns neither membership nor group keys. It makes no
 //! host-location privacy claim: the I2P acceptance gate remains separate.
+//!
+//! Every leg admits a peer with an [`Admission`] and dials with
+//! [`Credentials`], under Notochord's secure v2 admission.
 
+mod admission;
 mod budget;
 mod channel;
-#[cfg(feature = "relay-i2p")]
+#[cfg(feature = "i2p")]
 pub mod i2p;
 mod pump;
 mod session;
 
+pub use admission::{Admission, Credentials};
 pub use budget::{DeviceBudget, DeviceLimits, DeviceStats, FlowLimits};
 pub use session::{RelayChannel, RelayGrant, RelayRequest, RelayService, RelayTarget};
 

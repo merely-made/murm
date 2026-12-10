@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/murm", "crates/murm-i2p", "crates/holder", "crates/resolve", "crates/comms", "crates/sync", "crates/overlay", "crates/transport", "crates/webrtc-carrier", "crates/ocapn"]
+members = ["crates/murm", "crates/relay", "crates/murm-i2p", "crates/holder", "crates/resolve", "crates/comms", "crates/sync", "crates/overlay", "crates/transport", "crates/webrtc-carrier", "crates/ocapn"]
 
 [workspace.package]
 version = "0.0.1"
@@ -12,6 +12,7 @@ repository = "https://github.com/merely-made/murm"
 [workspace.dependencies]
 murm-sync = { version = "0.0.1", path = "crates/sync" }
 murm-overlay = { version = ">=0.0.1", path = "crates/overlay" }
+murm-relay = { version = "0.0.1", path = "crates/relay" }
 transport = { package = "mere-transport", version = "0.0.2", path = "crates/transport" }
 retinue = { version = ">=0.3.0", git = "https://github.com/merely-made/retinue.git", branch = "main" }
 blake3 = "1"

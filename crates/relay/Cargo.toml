@@ -1,0 +1,33 @@
+[package]
+rust-version = "1.97.1"
+name = "murm-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bounded application stream relays over admitted Murm carriers, with the admission and credentials they take."
+documentation = "https://docs.rs/murm-relay"
+keywords = ["p2p", "relay", "iroh", "i2p"]
+categories = ["network-programming"]
+
+[features]
+default = []
+# The I2P-only relay profile (`murm_relay::i2p`): both legs on injected SAM
+# sessions, Noise inside each stream.
+i2p = ["transport/i2p"]
+
+[dependencies]
+identity.workspace = true
+insigne.workspace = true
+notochord = { workspace = true, features = ["tokio"] }
+# The native relay rides iroh; every leg sets up through the shared security
+# gate (Noise and native iroh) and admits through Notochord secure v2.
+transport = { workspace = true, features = ["iroh", "noise", "notochord"] }
+tokio = { version = "1", features = ["io-util", "macros", "sync", "time"] }
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt", "time"] }
+
+[lints]
+workspace = true

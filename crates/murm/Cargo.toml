@@ -19,10 +19,9 @@ default = []
 # The point-to-point session lane: owner-gated inbound sessions carrying posts
 # (Notochord N2), set up through the transport's shared security gate with
 # secure v2 admission. Off by default because the ordinary peer runtime is
-# topic-shaped; this is what a bearer without a gossip overlay needs.
-session-lane = ["dep:notochord", "dep:insigne", "transport/notochord", "transport/noise"]
-relay = ["session-lane"]
-relay-i2p = ["relay", "transport/i2p"]
+# topic-shaped; this is what a bearer without a gossip overlay needs. Its
+# `Admission` and `Credentials` are `murm-relay`'s.
+session-lane = ["dep:murm-relay", "dep:notochord", "transport/notochord", "transport/noise"]
 
 [dependencies]
 murm-sync.workspace = true
@@ -32,7 +31,7 @@ muniment = { workspace = true, features = ["redb"] }
 stickleback = { workspace = true }
 transport.workspace = true
 notochord = { workspace = true, features = ["tokio"], optional = true }
-insigne = { workspace = true, optional = true }
+murm-relay = { workspace = true, optional = true }
 blake3 = "1.5"
 hex = "0.4"
 async-trait = "0.1"

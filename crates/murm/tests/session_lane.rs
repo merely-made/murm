@@ -24,10 +24,8 @@ use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider};
 use insigne::delegation::{
     CapabilityScope, DelegationCertificate, DelegationParent, SignedDelegationCertificate,
 };
-use murm::{
-    Admission, CabalKey, ConversationEngine, Credentials, MurmError, Post, SessionLane,
-    SessionOutcome,
-};
+use murm::{CabalKey, ConversationEngine, MurmError, Post, SessionLane, SessionOutcome};
+use murm_relay::{Admission, Credentials};
 use notochord::{
     DenyReason, LocalNetworkPolicy, NetworkId, ProfileRef, RequestedAction, RevocationLedger,
     SecureIdentityPolicy, ServiceAccess, ServiceRule, TrafficClass, TrustedRoot,

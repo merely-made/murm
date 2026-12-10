@@ -39,12 +39,10 @@
 use std::sync::Arc;
 
 use identity::{Ed25519Keypair, IdentityProvider};
-use insigne::delegation::SignedDelegationCertificate;
+use murm_relay::{Admission, Credentials};
 use notochord::{
-    AdmittedPrincipal, DenyReason, FrameError, LocalNetworkPolicy, NetworkId, ProfileRef,
-    ProofBinding, RequestedAction, RevocationLedger, SecureIdentityPolicy, SessionFacts,
-    SessionHello, SessionReply, TrafficClass, admit_session_secure, initiate_session,
-    read_frame_or_eof, write_frame,
+    AdmittedPrincipal, DenyReason, FrameError, ProofBinding, SessionFacts, SessionHello,
+    SessionReply, admit_session_secure, initiate_session, read_frame_or_eof, write_frame,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use transport::security::{
@@ -94,47 +92,6 @@ fn framing(error: FrameError) -> MurmError {
 
 fn backend(error: impl std::fmt::Display) -> MurmError {
     MurmError::Backend(error.to_string())
-}
-
-/// Everything the owner's rule needs to decide one session.
-///
-/// Bundled because these always travel together, and a service that serves
-/// many sessions builds it once per accept loop rather than threading five
-/// arguments through every call. Carrier facts are not here: they come off
-/// the accepted session, never from the caller.
-pub struct Admission<'a> {
-    /// The owner's local policy.
-    pub policy: &'a LocalNetworkPolicy,
-    /// Revocations this node has folded.
-    pub ledger: &'a RevocationLedger,
-    /// How the channel's proved key must relate to the hello's subject. The
-    /// owner selects it; nothing a peer sends can.
-    pub identity: SecureIdentityPolicy,
-    /// The caller's clock, in milliseconds.
-    pub now_ms: u64,
-    /// Live sessions already admitted under this action's rule.
-    pub active_sessions: u32,
-}
-
-/// Who is pushing, and under what invitation.
-///
-/// The lane issues the hello once the channel exists, because a v2 proof signs
-/// that channel's binding; a hello made in advance would have nothing to sign.
-pub struct Credentials<'a, I: IdentityProvider> {
-    /// The subject's custody provider; no key is kept here.
-    pub identity: &'a I,
-    /// The invited network.
-    pub network: NetworkId,
-    /// The requested profile.
-    pub profile: ProfileRef,
-    /// The service action asked for.
-    pub action: RequestedAction,
-    /// The traffic class asked for.
-    pub class: TrafficClass,
-    /// A fresh admission nonce.
-    pub nonce: [u8; 32],
-    /// The invitation chain, sent only inside the secured channel.
-    pub delegations: Vec<SignedDelegationCertificate>,
 }
 
 /// What the gate hands back: the bounded stream, the channel's verified facts,

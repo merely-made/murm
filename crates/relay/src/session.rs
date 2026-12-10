@@ -97,6 +97,9 @@ impl RelayChannel {
     }
 
     /// Connect and complete secure admission to a registered recipient host.
+    ///
+    /// # Errors
+    /// `Setup` on carrier, security or setup-budget failure; `Unauthorized` when refused.
     pub async fn connect<I: IdentityProvider>(
         &self,
         carrier: &IrohTransport,
@@ -126,6 +129,9 @@ impl RelayChannel {
 
     /// Accept an independently admitted recipient channel; the target still
     /// authenticates the final requester through the inner encrypted session.
+    ///
+    /// # Errors
+    /// `Setup` on security or setup-budget failure; `Unauthorized` when the rule refuses.
     pub async fn accept(
         &self,
         accepted: AcceptedSession<IrohStream>,
@@ -137,6 +143,9 @@ impl RelayChannel {
     }
 
     /// Open a relay stream. No application bytes are sent until its route is accepted.
+    ///
+    /// # Errors
+    /// As [`Self::connect`], and `Unauthorized` when the relay refuses the route.
     pub async fn open<I: IdentityProvider>(
         &self,
         carrier: &IrohTransport,
@@ -163,6 +172,9 @@ pub struct RelayService {
 
 impl RelayService {
     /// Register the complete allow-list and inject the host's shared resources.
+    ///
+    /// # Errors
+    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or over-256 target list.
     pub fn new(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
@@ -189,6 +201,10 @@ impl RelayService {
 
     /// Admit, resolve a registered target and forward opaque bytes. The owner
     /// must refresh the authorization view; failure/expiry cancels active work.
+    ///
+    /// # Errors
+    /// Refuses failed setup, unavailable authority/target, exhausted limits and
+    /// interrupted forwarding.
     pub async fn serve<I, F>(
         &self,
         accepted: AcceptedSession<IrohStream>,

@@ -15,6 +15,7 @@ APIs and licences are unchanged.
 | `murm-i2p` | [crates/murm-i2p](crates/murm-i2p) | An embedded emissary I2P router for Murm hosts, handing out its SAMv3 bridge. |
 | `murm-resolve` | [crates/resolve](crates/resolve) | Resolves a `knot://` release-log address to a verified edition chain over any enabled carrier. |
 | `murm-holder` | [crates/holder](crates/holder) | Release-log holders: acquire and retain verified editions, acknowledge custody, select pools. |
+| `murm-relay` | [crates/relay](crates/relay) | Bounded application stream relays over admitted carriers, native iroh and, with feature `i2p`, I2P-only; with the `Admission` and `Credentials` they take. |
 | `murm` | [crates/murm](crates/murm) | Direct peer-to-peer conversation service. |
 | `mere-comms` | [crates/comms](crates/comms) | The portable comms model, with opt-in Misfin and Murm adapters. |
 | `murm-ocapn` | [crates/ocapn](crates/ocapn) | Bounded two-party CapTP sessions on already admitted ordered streams. |

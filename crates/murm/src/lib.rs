@@ -62,8 +62,6 @@ mod post;
 mod post_hash;
 mod post_sign;
 mod post_wire;
-#[cfg(feature = "relay")]
-pub mod relay;
 #[cfg(feature = "session-lane")]
 mod session_lane;
 
@@ -87,9 +85,7 @@ pub use crate::post_wire::{
     CabalExt, decode_post, encode_post, operation_id, operation_to_post, post_to_operation,
 };
 #[cfg(feature = "session-lane")]
-pub use crate::session_lane::{
-    Admission, Credentials, MAX_POST_FRAME, SessionLane, SessionOutcome,
-};
+pub use crate::session_lane::{MAX_POST_FRAME, SessionLane, SessionOutcome};
 
 // Re-export key types from the layers we sit on, so consumers don't all
 // need direct dependencies on the lower crates.

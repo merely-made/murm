@@ -92,6 +92,9 @@ struct DeviceInner {
 
 impl DeviceBudget {
     /// Create an owner allowance. Cloning never resets accounting.
+    ///
+    /// # Errors
+    /// `InvalidLimits` when more than 256 sessions or pending setups are asked for.
     pub fn new(limits: DeviceLimits) -> Result<Self, RelayError> {
         if limits.max_sessions > 256 || limits.max_pending > 256 {
             return Err(RelayError::InvalidLimits);
