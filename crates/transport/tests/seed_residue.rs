@@ -33,7 +33,7 @@ use std::pin::Pin;
 
 use residue::*;
 use transport::iroh_transport::{DEFAULT_KEEP_ALIVE, DEFAULT_MAX_IDLE_TIMEOUT};
-use transport::{IrohTransport, Transport};
+use transport::{BindIps, IrohTransport, Transport};
 
 const RUNS: usize = 5;
 
@@ -82,13 +82,19 @@ struct NoHook;
 
 impl iroh::endpoint::EndpointHooks for NoHook {}
 
+/// The IPv6 bind as `IrohTransport` asks for it: required only where this
+/// host has IPv6 on loopback.
+fn v6_bind() -> iroh::endpoint::BindOpts {
+    iroh::endpoint::BindOpts::default().set_is_required(BindIps::LOOPBACK.v6_available())
+}
+
 /// iroh alone, at its defaults.
 async fn iroh_alone(seed: &'static [u8; 32]) {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(iroh::SecretKey::from_bytes(seed))
         .bind_addr(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
         .unwrap()
-        .bind_addr(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+        .bind_addr_with_opts(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0), v6_bind())
         .unwrap()
         .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
         .bind()
@@ -116,7 +122,7 @@ fn bind_iroh_like(
             .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
             .bind_addr(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .unwrap()
-            .bind_addr(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+            .bind_addr_with_opts(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0), v6_bind())
             .unwrap()
             .bind(),
     )

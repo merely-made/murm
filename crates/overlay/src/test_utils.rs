@@ -168,6 +168,12 @@ const TEST_PORTS: std::ops::Range<u16> = 20000..32768;
 
 fn test_port(address: IpAddr, rng: &mut ChaCha20Rng) -> u16 {
     let start = rng.random_range(TEST_PORTS);
+    // No IPv6 on this host: the carrier binds IPv4 alone and reads no port.
+    if let IpAddr::V6(ip) = address
+        && !carrier::ipv6_available(ip)
+    {
+        return 0;
+    }
     (start..TEST_PORTS.end)
         .chain(TEST_PORTS.start..start)
         .find(|&port| UdpSocket::bind((address, port)).is_ok())

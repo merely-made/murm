@@ -5,7 +5,7 @@
 //! It binds the way upstream's endpoint actor did, so the overlay's tests run against the same
 //! endpoint shape. It is also the smallest example of what a host implements.
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -13,7 +13,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
-use iroh::endpoint::{ConnectOptions, Connection, Incoming, QuicTransportConfig, presets};
+use iroh::endpoint::{
+    BindOpts, ConnectOptions, Connection, Incoming, QuicTransportConfig, presets,
+};
 use iroh::protocol::DynProtocolHandler;
 use p2panda_core::SigningKey;
 use tokio::sync::broadcast;
@@ -34,6 +36,12 @@ const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Maximum inactivity before a connection times out, as upstream binds.
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether this host can open a UDP socket at `ip`, on a port the system
+/// chooses. False where the kernel has no IPv6 or the address is not assigned.
+pub(super) fn ipv6_available(ip: Ipv6Addr) -> bool {
+    UdpSocket::bind(SocketAddrV6::new(ip, 0, 0, 0)).is_ok()
+}
 
 /// Where the test carrier binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,12 +112,11 @@ impl TestCarrier {
             .portmapper_config(portmapper)
             .bind_addr(SocketAddrV4::new(config.bind_ip_v4, config.bind_port_v4))
             .expect("valid IPv4 bind address")
-            .bind_addr(SocketAddrV6::new(
-                config.bind_ip_v6,
-                config.bind_port_v6,
-                0,
-                0,
-            ))
+            // A host with no IPv6 binds IPv4 alone, as `IrohTransport` does.
+            .bind_addr_with_opts(
+                SocketAddrV6::new(config.bind_ip_v6, config.bind_port_v6, 0, 0),
+                BindOpts::default().set_is_required(ipv6_available(config.bind_ip_v6)),
+            )
             .expect("valid IPv6 bind address")
             .bind()
             .await

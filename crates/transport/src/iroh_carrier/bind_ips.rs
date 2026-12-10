@@ -11,7 +11,7 @@
 //! executable that listens on TCP off loopback or whose socket hears the LAN
 //! (long-runs D12), and every test build is a new executable.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6, UdpSocket};
 
 /// The addresses the endpoint binds its IPv4 and IPv6 sockets to, port chosen
 /// by the system.
@@ -39,6 +39,15 @@ impl BindIps {
     /// Whether both sockets stay on this machine.
     pub fn is_loopback(&self) -> bool {
         self.v4.is_loopback() && self.v6.is_loopback()
+    }
+
+    /// Whether this host can open a UDP socket at the IPv6 address, on a
+    /// port the system chooses. False where the kernel has no IPv6 (some
+    /// containers, a host started with it off) or the address is not
+    /// assigned. The endpoint then binds IPv4 alone; with it true the IPv6
+    /// socket is required, so a fixed port in use still fails the bind.
+    pub fn v6_available(&self) -> bool {
+        UdpSocket::bind(SocketAddrV6::new(self.v6, 0, 0, 0)).is_ok()
     }
 }
 

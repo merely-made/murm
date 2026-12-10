@@ -11,6 +11,7 @@ use std::net::{SocketAddr, UdpSocket};
 
 use super::tests::make_inputs;
 use super::*;
+use crate::BindIps;
 
 /// A UDP port free on loopback right now.
 fn free_port() -> u16 {
@@ -44,7 +45,11 @@ async fn a_fixed_port_is_the_listen_port_on_both_families() {
     let transport = bind_on(51, Some(port)).await.expect("bind");
     let sockets = transport.bound_sockets();
     assert!(sockets.iter().any(SocketAddr::is_ipv4));
-    assert!(sockets.iter().any(SocketAddr::is_ipv6));
+    // IPv6 exactly where this host has it; without it the bind is IPv4 alone.
+    assert_eq!(
+        sockets.iter().any(SocketAddr::is_ipv6),
+        BindIps::LOOPBACK.v6_available()
+    );
     assert_eq!(ports(&transport), BTreeSet::from([port]));
     let addr = transport.endpoint_addr().await.unwrap();
     let advertised: BTreeSet<u16> = addr.ip_addrs().map(SocketAddr::port).collect();
@@ -55,7 +60,8 @@ async fn a_fixed_port_is_the_listen_port_on_both_families() {
 async fn no_port_still_lets_the_system_choose() {
     let transport = bind_on(52, None).await.expect("bind");
     assert!(!ports(&transport).contains(&0));
-    assert_eq!(ports(&transport).len(), 2, "one port per family");
+    let families = 1 + usize::from(BindIps::LOOPBACK.v6_available());
+    assert_eq!(ports(&transport).len(), families, "one port per family");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -74,7 +80,7 @@ async fn a_restart_on_the_same_port_keeps_the_address() {
             Err(error) if std::time::Instant::now() < deadline => {
                 tracing::debug!(?error, "rebind raced socket release; retrying");
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
+            },
             Err(error) => panic!("rebind: {error:?}"),
         }
     };

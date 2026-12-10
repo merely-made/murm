@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use iroh::address_lookup::AddressLookupBuilder;
 use iroh::address_lookup::memory::MemoryLookup;
-use iroh::endpoint::{EndpointHooks, PortmapperConfig, QuicTransportConfig, presets};
+use iroh::endpoint::{BindOpts, EndpointHooks, PortmapperConfig, QuicTransportConfig, presets};
 
 use super::IrohTransport;
 use super::network::{DEFAULT_NETWORK_ID, NetworkId, salted_alpn};
@@ -161,7 +161,8 @@ impl<'a> IrohTransportBuilder<'a> {
     /// A fixed UDP port for both the IPv4 and the IPv6 socket, so the
     /// listen address survives a restart. `None` (the default) and `Some(0)`
     /// let the system choose. A port already in use fails the bind with a
-    /// [`TransportError::Backend`] naming it; there is no fallback.
+    /// [`TransportError::Backend`] naming it; there is no fallback. A host
+    /// with no IPv6 binds the IPv4 socket alone ([`BindIps::v6_available`]).
     pub fn bind_port(mut self, port: Option<u16>) -> Self {
         self.bind_port = port;
         self
@@ -354,7 +355,12 @@ impl KeyedBind {
             .portmapper_config(portmapper(bind))
             .bind_addr(SocketAddrV4::new(bind.v4, port.unwrap_or(0)))
             .map_err(invalid)?
-            .bind_addr(SocketAddrV6::new(bind.v6, port.unwrap_or(0), 0, 0))
+            // Required only where this host has IPv6 at that address
+            // (`BindIps::v6_available`); iroh skips a bind that is not.
+            .bind_addr_with_opts(
+                SocketAddrV6::new(bind.v6, port.unwrap_or(0), 0, 0),
+                BindOpts::default().set_is_required(bind.v6_available()),
+            )
             .map_err(invalid)?;
         for step in steps {
             endpoint = step(endpoint);
