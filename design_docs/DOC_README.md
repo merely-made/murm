@@ -19,6 +19,10 @@ The sole canonical index for `design_docs/` (core §6 of
   from git. Run the untouched baseline the same way first.
 - Where there is no IPv6, every test that binds an iroh endpoint fails with
   `Failed to bind sockets`. Compare against the baseline before blaming a change.
+- Before deleting or renaming a Murm package, search every repository that
+  takes Murm by git for a `[patch]` entry naming it, under any source URL.
+  Cargo refuses a patch whose source holds no package of that name, so a
+  stale entry stops that repository resolving once Murm's `main` moves.
 
 ## Active docs
 

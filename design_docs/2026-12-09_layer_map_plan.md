@@ -1,6 +1,6 @@
 # Layer map: Murm as the glue
 
-**Status (2026-12-10):** in progress. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled, no question open. Corrected on 2026-12-09 against source at `e531f0d` (Findings, second block). Step 1, Relay crate, landed on 2026-12-10; its second done-condition is shown only for the gemot tests that bind no iroh endpoint (Progress).
+**Status (2026-12-10):** in progress. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled, no question open. Corrected on 2026-12-09 against source at `e531f0d` (Findings, second block). Step 1, Relay crate, landed on 2026-12-10; its second done-condition is shown only for the gemot tests that bind no iroh endpoint (Progress). Step 2, Cable, landed on 2026-12-10; its fourth done-condition is shown for isocosm short of feature `family-net`, which does not build against graphshell's `main` before or after the step (Findings).
 
 2026-12-09 · Mark
 
@@ -49,7 +49,7 @@ beside          no public commons for now (D3); public things are read under
 
 ## One live-push path per link
 
-iroh has two today. `JoinedSpace` pushes live through `StreamSync` live mode and D44 relay on every carrier, iroh included. Murm's conversation crate also broadcasts posts over iroh-gossip (`crates/murm/src/gossip_sync.rs`, 496 lines).
+iroh had two until 2026-12-10. `JoinedSpace` pushes live through `StreamSync` live mode and D44 relay on every carrier, iroh included. Murm's conversation crate also broadcast posts over iroh-gossip (`crates/murm/src/gossip_sync.rs`, 496 lines); step 2 deleted it.
 
 The path is `StreamSync` live mode with D44 relay, on every carrier. iroh-gossip stays on iroh only as a `PeerSource` (`GossipPeers`, `crates/sync/src/space/peers.rs`), supplying neighbours, not carrying operations. The second path goes with the conversation crate (D2). Mark (2026-12-09): **"so, the cable stuff in murm, we definitely don't need that."** and **"like lxmf would be plenty"**.
 
@@ -434,6 +434,16 @@ Learned building step 1 on 2026-12-10, at murm `a5618e8` and gemot `0bb0923`.
 - That SAM scenario takes about 14 s of its 15 s timeout on a 4-core host, and under the parallel test runner it and `worker_shutdown_drains_a_stalled_secure_setup` fail on gemot `c278d10` as well. Run gemot's relay tests with `--test-threads=1`.
 - gemot's `main` does not resolve until `murm-relay` is on Murm's `main`. Push Murm first.
 
+Learned building step 2 on 2026-12-10, at murm `2f2d2cc`, gemot `5410f54`, isocosm `155ec8e`, turnstone `0730a2b`, graphshell `141ceff` and retinue `b1c47b3`.
+
+- gemot took the crate for one test. `identical_signed_ciphertext_survives_native_drop_and_reticulum_tcp` used `CabalKeyring` only as the `DropProtector` of a protected drop (`crates/commons/src/chat/tests/exchange.rs:162`); no gemot test depended on cabal behaviour.
+- isocosm's `verify_current` took `&CabalMembership` as well as `capture` did (`crates/isonetry/src/campaign_secrets.rs`), so both now take the channel, members and revision; the step named only `capture`. Nothing outside that module's tests calls either, so no caller builds the membership from a running cabal. What supplies the audience is recorded as a question in `isocosm/design_docs/2026-10-28_session_network_plan.md`.
+- isocosm's root manifest also named `murm` under `[patch."https://github.com/merely-made/retinue.git"]`. Cargo refuses a patch whose source holds no package of that name ("patch location ... does not contain packages matching"), so the entry went in isocosm's commit; left, it would stop isocosm resolving once Murm's `main` loses the package. gemot's unused workspace entry for `murm` went too.
+- isocosm's `cargo check --workspace --all-features --all-targets` stops in `crates/isonetry/src/family_network/invited.rs` before and after the step: graphshell-host's `InvitationTerms` has no `salt` and `Invitation::hello` takes an `InvitationParty` (graphshell `8e7640e`). `isocosm-genet` needs `family-net`, so isocosm's default workspace build is red on graphshell's `main` whatever Murm holds. Every other workspace member checks with every other feature and all targets, against Murm's `main` and against the new tree.
+- After `SessionLane`, `murm-relay`'s `Admission` and `Credentials` are used by its own relay code and by gemot's relay pools only; nothing in turnstone, graphshell or retinue names them. Inside Murm, the workspace entries `murm-relay` and `proofs` had no user but `crates/murm`.
+- Outside the plan's list, `mere/cable/v1` or the crate was also named in `crates/transport`'s `memory.rs`, `transport.rs`, `blobs.rs`, the second ALPN comment in `reticulum_transport.rs`, `reticulum_transport/tests.rs` and its README, and in murm-sync's `joined_space.rs` (`JoinedSpace<CabalExt>`) and `sync_lane.rs` ("Murm's session lane"). All now name what remains. The root README's and `CLAUDE.md`'s "conversations" still hold through `mere-comms`, and `source-import.json` records an import; they stay.
+- turnstone, graphshell and retinue use no `ProtocolKind::Murm`, `cabal_ticket` or `set_identity` on their `main`. The `/tmp/rev` reference clones were behind `main` (turnstone `9da9d54`, graphshell `845fa3d`), so the checks ran on fresh clones.
+
 ## Progress
 
 2026-12-09: plan filed; carriers_under_iroh archived, D3 carried, D1, D2 and D4 reopened.
@@ -443,6 +453,7 @@ Learned building step 1 on 2026-12-10, at murm `a5618e8` and gemot `0bb0923`.
 2026-12-09: questions 3 to 7 looked into and restated with their options; recommendations on 3 and 5 changed to not now.
 2026-12-09: layer_map D3 to D7 ruled. Phases Radio keys and Reading key added, with steps 9 and 10; Commons is not built.
 2026-12-10: Relay crate (step 1) landed: `crates/relay`, package `murm-relay`, holds the relay, `Admission` and `Credentials`, feature `i2p`; `crates/murm` lost `relay` and `relay-i2p` (murm `a5618e8`), and gemot's relay pools take `murm-relay` (gemot `0bb0923`). gemot's relay host, three relay test modules and `relay-pool` example build; 25 relay tests and the example's 5 pass, and the three that bind an iroh endpoint fail here exactly as on the untouched baseline (no IPv6). They want a run on a host with IPv6 before this done-condition is shown in full.
+2026-12-10: Cable (step 2) landed: `crates/murm`, `mere-comms`' `murm-adapter`, `ProtocolKind::Murm` and the pane's `cabal_ticket` are gone (murm `2f2d2cc`), after gemot's commons tests took a drop protector of their own (gemot `5410f54`) and isocosm's campaign secret audiences took their values directly (isocosm `155ec8e`). gemot, turnstone's `ports/graphshell`, graphshell's `mere-moot` and retinue's signalman build against the new tree; isocosm does but for `family-net`, which fails the same before the step (Findings). 87 tests went with the code: 81 in `crates/murm`, 6 in `murm_adapter.rs`.
 
 ## Risks
 
