@@ -123,6 +123,8 @@ D44 relays between the sessions of one lane, and a `SpaceHost` holds one carrier
 
 - Done when: a crate `murm-relay` holds `relay/`, `Admission` and `Credentials`, with the wire protocol names unchanged, and `crates/murm` has no `relay` or `relay-i2p` feature.
 - Done when: gemot's relay host, its three relay test modules and its `relay-pool` example build and pass against `murm-relay`.
+- *Mine, to be judged:* the crate is flat. `crates/relay/src/lib.rs` is the old `relay.rs`, the six files of `relay/` sit beside it unchanged, and `Admission` and `Credentials` live in `admission.rs`, exported at the root. So `murm::relay::X` becomes `murm_relay::X`, `murm::relay::i2p::X` becomes `murm_relay::i2p::X`, and `murm::{Admission, Credentials}` becomes `murm_relay::{Admission, Credentials}`.
+- *Mine, to be judged:* `murm` does not re-export `Admission` and `Credentials`. A caller of `SessionLane` names them from `murm_relay`; the only one is `crates/murm/tests/session_lane.rs`, and step 2 deletes the crate (policy §3).
 
 **Relay. Murm's relay across carriers**
 
