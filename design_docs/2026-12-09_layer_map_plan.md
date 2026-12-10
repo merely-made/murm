@@ -1,6 +1,6 @@
 # Layer map: Murm as the glue
 
-**Status (2026-12-10):** in progress. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled, no question open. Corrected on 2026-12-09 against source at `e531f0d` (Findings, second block). Step 1, Relay crate, landed on 2026-12-10; its second done-condition is shown only for the gemot tests that bind no iroh endpoint (Progress). Step 2, Cable, landed on 2026-12-10; its fourth done-condition is shown for isocosm short of feature `family-net`, which does not build against graphshell's `main` before or after the step (Findings). Step 3, Noise, landed on 2026-12-10; libp2p-noise completes the handshake with Murm's in both roles, and the tests that bind an iroh endpoint fail here as before it (no IPv6). Step 4, Mux, landed on 2026-12-10; its second done-condition holds in `NoiseListener` as written, but the `noise+tcp://` lane murm-sync, murm-holder and murm-resolve run is not `NoiseListener` and keeps one handshake per TCP connection (Findings).
+**Status (2026-12-10):** in progress. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled; question 8 open, blocking no step. Corrected on 2026-12-09 against source at `e531f0d` (Findings, second block). Step 1, Relay crate, landed on 2026-12-10; its second done-condition is shown only for the gemot tests that bind no iroh endpoint (Progress). Step 2, Cable, landed on 2026-12-10; its fourth done-condition is shown for isocosm short of feature `family-net`, which does not build against graphshell's `main` before or after the step (Findings). Step 3, Noise, landed on 2026-12-10; libp2p-noise completes the handshake with Murm's in both roles, and the tests that bind an iroh endpoint fail here as before it (no IPv6). Step 4, Mux, landed on 2026-12-10; its second done-condition holds in `NoiseListener` as written, but the `noise+tcp://` lane murm-sync, murm-holder and murm-resolve run is not `NoiseListener` and keeps one handshake per TCP connection (Findings).
 
 2026-12-09 · Mark
 
@@ -205,7 +205,7 @@ For an agent building the phases above with Mark out of the loop. The steps are 
 - Carrier tests sit behind features. murm-sync's are `reticulum` and `i2p`; each crate's `Cargo.toml` lists its own. A phase is not done on the default features alone.
 - gemot, isocosm, turnstone and retinue follow Murm's `main` by git. A change they need is a commit in their repository, pushed to their `main`, in the order the phase gives.
 - Stop and ask Mark, leaving the tree as it builds, when: a step needs an open question answered; a done-condition cannot be met as written; a change would alter a wire format this plan does not name; a new dependency fails `house convergence` or `deny.toml`.
-- No question is open as of 2026-12-09. Answer none that comes up: a new one stops the work.
+- Question 8 is open as of 2026-12-10 and no step rests on it. Answer none that comes up: a new one stops the work that rests on it.
 - A design choice a step leaves open is written here as *Mine, to be judged* before the code that rests on it.
 
 ### Order
@@ -395,7 +395,14 @@ Links: area transport · refines murm_under_p2mere D5 · governs Relay, BLE · s
 
 ## Open questions
 
-None open. Questions 1 to 7 are answered as layer_map D1 to D7, in order.
+Questions 1 to 7 are answered as layer_map D1 to D7, in order. One is open, and goes to Mark. It blocks no step.
+
+8. Does Noise over TCP become a carrier on `Transport`? Step 4 found this plan wrong about the route (Findings): a `noise+tcp://` hint is dialled by `SyncLane::dial_noise_tcp` over a socket the caller owns, with one handshake and one sync session per TCP connection. Nothing in Murm, gemot, isocosm, turnstone, graphshell, mere, inker or knot-editor uses `NoiseListener`, which now holds the mux, and none of them serves a `noise+tcp://` socket (grep at each `main` on 2026-12-10). Three answers:
+   - Leave it. A hint dial fetches once and closes, so a connection per fetch costs the one handshake it would pay anyway. `NoiseListener` stays as the tested Noise then yamux stack that BLE is built from.
+   - A TCP carrier on `Transport`, built from `NoiseListener` and an address book, with murm-holder, murm-resolve and the sync lane dialling through it. A space host could then run over plain TCP and the relay could bridge to it. It changes the bytes on a `noise+tcp://` hint, since yamux follows the handshake, so whoever serves one changes with it.
+   - Delete `NoiseListener` and keep the mux for I2P and BLE.
+
+   Recommended: leave it until something wants a second protocol on a TCP hint or a space over plain TCP, then the second. *Mine, to be judged.*
 
 ## Findings
 
