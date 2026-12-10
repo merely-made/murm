@@ -297,3 +297,64 @@ Every process's baseline runs read `[256, 4232, 10776]` and its transport runs `
 
 Not run: isocosm, turnstone, graphshell and knot-editor were not built against the change. None names `BindIps`' fields; graphshell passes `BindIps::WILDCARD` and `BindIps::LOOPBACK`.
 
+## 2026-12-10: step 5, Once
+
+Commits: murm `a78a190` (plan: five choices), `0c12e6a` (plan: a reused stream id is refused), `c04e676` (the change), then this plan's landing commit. No other repository changed.
+
+Host: as for steps 1 to 4, a container whose kernel has no IPv6, 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. No `Cargo.lock` tracked or committed; no dependency was added. yamux was read at 0.14.1's source on crates.io (`src/connection.rs`, `src/connection/stream.rs`, `src/frame.rs`, `src/frame/header.rs`).
+
+Baselines: murm `c11644a` (no code change to `a78a190`) in the working tree, every Murm command below run by one script before and after. gemot `5410f54` in its working tree, against each Murm tree with one `--config patch` per Murm package as in step 4; `cargo metadata --all-features` showed `mere-transport`, `murm-overlay`, `murm-relay` and `murm-sync` from the local path.
+
+### Murm
+
+| Command | Baseline `c11644a` | After `c04e676` |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 132 passed; `both_ways` 1 passed, 1 ignored; `notochord` 3 passed; `unassociated_key` 3 passed; `seed_residue` passes in this run; doc 3 ignored | lib 139 passed; `both_ways`, `notochord` and `unassociated_key` the same; `seed_residue` fails in this run (below); doc 1 passed, 3 ignored, and 2 compile-fail passed |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 41 passed, 1 failed, 1 ignored; `carrier_facts` 2; `group_key` 1; `live_sync` 3; `space_converge` 5; `space_gate` 11; `space_join` 3; `stream_sync` 10; `sync_lane` 8 (all passed); `seed_residue` passes; doc 0 | the same, but `space_converge` 6 passed and doc 1 compile-fail passed |
+| `cargo test -p murm-overlay --no-fail-fast` | lib 36 passed, 1 ignored; 1 passed; 5 passed | the same |
+| `cargo test -p murm-relay --features i2p` | 6 passed | 6 passed |
+| `cargo test -p murm-holder --features reticulum` | 8 passed | 8 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | 9 passed | 9 passed |
+| `cargo test -p mere-transport --no-default-features --features noise --lib` | 52 passed | 52 passed |
+| `cargo check --workspace --all-features --all-targets` | | exit 0 |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings, at the same files in the same counts |
+| `cargo clippy -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --all-targets`, and with `--features i2p-transport` and `--no-default-features --features noise` | | no warning in `mux/ids.rs`, `mux/ids/`, `mux/native.rs`, `mux/native/`, `mux/connection.rs`, `mux/stream.rs`, `security/native.rs` or `noise/facts.rs`; `security.rs` and `iroh_carrier/native_security.rs` show only the warnings the workspace run shows there before and after |
+| `house line-ceiling` on every tracked and new `.rs` | | exit 0 |
+| `house convergence`, and with `--manifest crates/retained-repair/Cargo.toml` | | `bans ok`, exit 0; exit 0 with no output |
+| `cargo fmt --all -- --check` | | four files, none touched in this step |
+
+murm-sync's one failure is `overlay::tests::live_rule::both_sides_dialling_at_once_stays_connected_while_the_link_delivers`, before and after: its control never came, as in the receipts above. A sorted diff of the `FAILED` lines is empty for every command but mere-transport's, where after adds `seed residue: FAILED iroh transport: the transport's own blocks {(false, 3216)}`.
+
+The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `space_converge::a_line_converges_over_i2p` | done-condition 1: three `SpaceHost::native` hosts on `I2pTransport` converge on prior history and on an operation relayed through Bo, with one connection setup on each side of each link (Bo's accept gate 2 established and 2 admitted, each dialler's dial gate 1 and 1) |
+| `space_converge::a_carrier_that_proves_no_peer_cannot_take_the_native_path` | done-condition 2, at compile time: `ReticulumTransport` and `MemoryTransport` do not meet `SpaceHost::native`'s bound, `I2pTransport` and `IrohTransport` do, and Reticulum's carrier builds a `SpaceHost::noise`; `a_line_converges_over_reticulum` still converges through Noise |
+| doc test on `SpaceHost::native` (`space/host.rs:188`) | done-condition 2: `SpaceHost::native` on a `MemoryTransport` does not compile (E0277, `DuplexStream: NativeSecured`) |
+| `mux::native::tests::a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stream` | done-condition 3: on both ends of three streams of one connection, two opened by its dialler and one by its acceptor, the binding is SHA-256 over the profile, the connection's handshake hash, the stream id and the protocol, spelled out apart from the code; the opener is the initiator; another connection's first stream has the same id and another binding; the gate admits each stream on its facts and refuses a wrong protocol or peer; Notochord takes the binding as the secure channel's hash under `MUX_STREAM_PROFILE`, the carrier's initiator equals the secure initiator, and a hello signed for one stream verifies on it and not on another of the connection |
+| two compile-fail doc tests in `security/native.rs` | a caller can neither build `NativeChannelFacts` (E0451) nor implement `NativeSecured` (E0277, `Plain: Sealed`) |
+| `mux::ids::tests::a_reused_stream_id_is_refused_and_out_of_order_ids_are_not` | a peer writing yamux frames by hand over a real Noise connection opens 3, then 1, and both reach the queue; once both ends are done with 1, a stream under 1 is reset and never queued, and 5 is taken next |
+| five unit tests in `mux::ids::tests` | ids taken once in order and out of order, a range split from its middle, the other side's ids and 0 refused, the smallest unseen ids forgotten past the cap, and a jump to `u32::MAX` keeping only the cap |
+
+The mux tests ran five times in a row and `space_converge` three, with no failure. As checks that the tests can fail: with the driver's id check taken out, the reused-id test fails, its id not reset within 5 s; and naming `I2pTransport` or `IrohTransport` in `space_converge`'s probe fails to build (E0283). Both were reverted before the commit. The compile-fail doc tests' errors were read with `--nocapture`.
+
+### seed_residue, mere-transport
+
+The test binary of each build was copied out and the two were run alternately, as processes, from `crates/transport`. A process fails when the freed 3,216-byte block holds the seed in all five of its transport runs; every failure below is that block.
+
+| Build | Processes, alternate runs | Failed | Through `cargo test`, in a row | Failed |
+| --- | --- | --- | --- | --- |
+| `c11644a` | 35 | 13 | 8 | 2 |
+| `c04e676` | 35 | 18 | 8, and the full run | 4, and the full run |
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `c11644a` | After: on murm `c04e676` |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 28 passed, 3 ignored | 28 passed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+
+yamux is not in gemot's graph, and gemot names none of the items whose bounds widened.
+
+Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.
