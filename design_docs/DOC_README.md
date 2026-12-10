@@ -47,9 +47,9 @@ The sole canonical index for `design_docs/` (core §6 of
   jobs and who does each, with Murm as the glue; one live-push path per link,
   identity across layers, relays compared; phases Noise, Mux, Once, Legs,
   Relay crate, Relay, LXMF, Cable, BLE, Radio keys and Reading key, and a
-  work order for an agent building them. Seven decisions (D1 to D7), no open
-  question. Supersedes the carriers-under-iroh plan (archived 2026-12-09),
-  whose D3 it carries.
+  work order for an agent building them. Seven decisions (D1 to D7), one open
+  question (8, Noise over TCP as a carrier). Supersedes the carriers-under-iroh
+  plan (archived 2026-12-09), whose D3 it carries.
 
 ## Plans still in Retinue
 
