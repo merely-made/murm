@@ -410,3 +410,69 @@ The new tests:
 | `cargo check --workspace --all-targets` | | exit 0 |
 
 Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.
+
+## 2026-12-10: step 7, Relay
+
+Commits: murm `264dbb2` (plan: the design), `bf651a7` (a carrier per relay leg, and the bridge), `7e277ee` (the fact and the rule), then this plan's landing commit. No other repository changed.
+
+Host: as for steps 1 to 6, a container whose kernel has no IPv6, 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. No `Cargo.lock` tracked or committed; no dependency was added. `murm-relay` gained two features for its carrier tests, `reticulum` and `i2p-transport`, and `mere-transport` with `test-identity` as a dev-dependency.
+
+Baselines: murm `59564d4`, whose code is step 6's `5081248` (the commits between are documents), from step 6's after run (`after6`), by the same script (`after7`). gemot `5410f54` in its working tree, against each Murm tree with one `--config patch` per Murm package as in step 4; `cargo metadata --all-features` showed `mere-transport`, `murm-overlay`, `murm-relay` and `murm-sync` from the local path.
+
+### Murm
+
+| Command | Baseline `59564d4` | After `7e277ee` |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 139 passed; `both_ways` 1 passed, 1 ignored; `notochord` 3 passed; `unassociated_key` 3 passed; `seed_residue` passes in this run; doc 1 passed, 3 ignored, 2 compile-fail passed | lib 140 passed; `seed_residue` fails in this run (below); the rest the same |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 44 passed, 1 failed, 1 ignored; `carrier_facts` 2; `group_key` 1; `live_sync` 3; `space_converge` 7; `space_gate` 11; `space_join` 3; `space_legs` 4; `stream_sync` 10; `sync_lane` 8 (all passed); `seed_residue` passes; doc 1 compile-fail passed | the same |
+| `cargo test -p murm-overlay --no-fail-fast` | lib 36 passed, 1 ignored; 1 passed; 5 passed | the same |
+| `cargo test -p murm-relay --features i2p` | 6 passed | lib 7 passed; `rule` 4 passed; `bridge` and `i2p_rule` 0, behind their features |
+| `cargo test -p murm-relay --features reticulum,i2p-transport` | | lib 7 passed; `bridge` 1 passed (0.47 s); `i2p_rule` 1 passed; `rule` 4 passed |
+| `cargo test -p murm-holder --features reticulum` | 8 passed | 8 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | 9 passed | 9 passed |
+| `cargo test -p mere-transport --no-default-features --features noise --lib` | 52 passed | 53 passed |
+| `cargo check --workspace --all-features --all-targets` | | exit 0 |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings, at the same files in the same counts; the same at `bf651a7` |
+| `cargo clippy -p murm-relay --features reticulum,i2p-transport --all-targets`, `cargo clippy -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --all-targets` | | no warning in `crates/relay`, `crates/holder`, `accepted.rs` or `i2p_transport.rs`; in `reticulum_transport.rs` and its builder only the three warnings they show before the change, at shifted lines |
+| `house line-ceiling` on every tracked and new `.rs` | | exit 0, at `bf651a7` and `7e277ee` |
+| `house convergence`, and with `--manifest crates/retained-repair/Cargo.toml` | | `bans ok`, exit 0; exit 0 |
+| `cargo fmt --all -- --check` | | the same four files as before; `transport/src/lib.rs`'s difference is its module order, which predates the step, and the one line the step added there is formatted |
+
+murm-sync's one failure is `overlay::tests::live_rule::both_sides_dialling_at_once_stays_connected_while_the_link_delivers`, before and after. A sorted diff of the `FAILED` lines is empty for every command but mere-transport's, where after has `seed_residue` failing on the 3,216-byte block.
+
+### seed_residue, mere-transport
+
+Run six times in a row through `cargo test --test seed_residue` with the full run's features, on each tree; every failure is the 3,216-byte block.
+
+| Tree | Runs | Failed |
+| --- | --- | --- |
+| `crates/transport` at `59564d4` | 6 | 3 |
+| `crates/transport` at `7e277ee` | 6 | 3, and the full run |
+
+The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `bridge::a_live_stream_bridges_an_iroh_host_and_a_reticulum_host_through_one_holding_both` | done-condition 1: Ada on iroh alone opens a route through Bo, one host on iroh and Reticulum over TCP with one key, to Cyd on Reticulum alone; Bo's relay takes Ada on iroh's proof and dials Cyd with Noise inside the link; Cyd admits Bo, its carrier proving no peer; Ada and Cyd run Noise end to end and 3,031 bytes go each way; the flow ends cleanly when both sides close, and the budget's slots and setups return to zero |
+| `i2p_rule::a_relay_with_a_leg_on_i2p_refuses_a_clearnet_leg_unless_its_owner_allows_it` | done-condition 2: two `I2pTransport`s on the scripted SAM bridge report `Hidden` and an iroh carrier `NetworkAddress`; I2P in and iroh out, and iroh in and I2P out, refuse to build (`HiddenToAddress`), and build with the owner's allowance; I2P to I2P builds on two carriers and on one (`RelayService::new`), and I2P beside an in-process leg builds |
+| `rule::a_relay_builds_its_legs_only_where_the_rule_or_its_owner_allows` | done-condition 3: for every pair of the four values a leg's carrier can report, `bridge` refuses exactly the pairs some value of each unknown could make `Hidden` beside `NetworkAddress`, and builds every pair with the allowance; the memory carrier reports `Hidden` |
+| `rule::a_flow_reads_the_entry_sessions_report_before_it_dials_the_target` | done-condition 3, per flow: a carrier that reports `MeshPseudonym` but whose session reports `Hidden`, beside a target leg that reports `NetworkAddress`, builds; its flow is refused before the target is dialled, and the target sees no session |
+| `rule::a_flow_reads_the_target_sessions_report_after_it_dials` | done-condition 3, per flow: a target carrier that reports `MeshPseudonym` and whose session reports `NetworkAddress`, beside an entry leg that reports `Hidden`, builds; the flow dials the target and is refused before its ready frame |
+| `rule::the_owners_allowance_lets_the_same_flow_through` | the first per-flow case with `allow_hidden_to_address(true)` carries a stream end to end over Noise legs on both sides |
+| `leg::tests::a_hidden_leg_does_not_bridge_to_an_address_and_unknown_passes_as_neither` | the rule over all sixteen pairs, against what the unknowns could be, and its symmetry |
+| `accepted::tests::each_context_reports_what_the_other_side_learns_or_nothing`, and assertions added to `reticulum_transport::tests` and `i2p_transport_tests` | done-condition 3, per carrier: iroh and Noise over TCP `NetworkAddress`, memory and in-process `Hidden`, WebRTC, bare and a Reticulum record no value; Reticulum over TCP `NetworkAddress` on `carrier_context()`, the outbound session and the accepted one, Reticulum on packet interfaces alone `MeshPseudonym`; I2P `Hidden` on `carrier_context()` and every session |
+
+Every relay test ran five more times in a row with no failure. As checks that the tests can fail: with Bo's Reticulum leg given another key, the bridge test fails at Cyd's admission (`Unauthorized`) and Ada's open (`Setup`); with the per-flow check before the dial taken out, the entry-session test fails; with the check after the dial taken out, the target-session test fails. Each was reverted before the commit.
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `59564d4` | After: on murm `7e277ee` |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 28 passed, 3 ignored | 28 passed, 3 ignored; the same at `bf651a7` |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed; the same at `bf651a7` |
+| `cargo check --workspace --all-targets` | exit 0 | exit 0 |
+| `cargo check --workspace --all-targets --all-features` | | exit 0 |
+
+A first form of `bf651a7`, with `RelayChannel::open` generic over its carrier, failed gemot's relay tests to build at `crates/gemot/src/moot/relay/tests/native/processes.rs:263-265` (Findings); the committed form keeps iroh's types there.
+
+Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.

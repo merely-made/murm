@@ -32,6 +32,11 @@ The sole canonical index for `design_docs/` (core §6 of
 - Test sweeps across many feature sets fill the disk through `incremental`
   caches. Run them with `CARGO_INCREMENTAL=0`; an existing
   `target/build/debug/incremental` is a cache and can be deleted.
+- Before widening a public parameter from a concrete carrier (`&IrohTransport`)
+  to a generic one (`&C`), search the repositories that take Murm for callers
+  that pass an `&Arc<..>`: deref coercion reaches a concrete type and not a
+  generic parameter, so those callers stop building (layer map plan, Findings,
+  step 7).
 - Before deleting or renaming a Murm package, search every repository that
   takes Murm by git for a `[patch]` entry naming it, under any source URL.
   Cargo refuses a patch whose source holds no package of that name, so a
