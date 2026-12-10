@@ -4,14 +4,17 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! I2P as a [`Transport`]: SAM streams carrying a [`noise`](crate::noise)
-//! session, so a peer is a proven [`PeerID`] rather than an I2P destination.
+//! I2P as a [`Transport`]: one SAM stream per peer carrying a
+//! [`noise`](crate::noise) session and [yamux](crate::mux), so a peer is a
+//! proven [`PeerID`] rather than an I2P destination.
 //!
 //! An I2P destination is a routing alias ([`crate::i2p`]); it never becomes an
-//! identity here. Each stream runs the Noise `XX` handshake with this
-//! transport's carrier key and declares its ALPN inside the session, so
-//! `accept` reports the initiator Noise proved and `connect` refuses a
-//! responder that is not the peer it dialled.
+//! identity here. A connection runs the Noise `XX` handshake once, with this
+//! transport's carrier key, and each yamux stream on it declares its ALPN, so
+//! `accept` reports the initiator the connection's handshake proved and
+//! `connect` refuses a responder that is not the peer it dialled.
+//! `connect` opens a stream on the live connection to the peer, or dials one
+//! first.
 //!
 //! [`NoiseListener`](crate::noise::NoiseListener) is not a `Transport` because
 //! it owns no discovery. This one does, the way iroh's tickets do: a ticket
@@ -19,22 +22,23 @@
 //! [`I2pTransport::add_peer_ticket`] learns it, so `connect` dials by `PeerID`.
 //!
 //! One task owns the session's accept (SAM asks that an accept is not
-//! repeatedly cancelled and reissued) and hands each handshaken stream to the
-//! queue for its ALPN. A handshake that stalls is dropped after
-//! [`HANDSHAKE_TIMEOUT`], so one silent peer cannot hold the door.
+//! repeatedly cancelled and reissued) and sets up each SAM stream through the
+//! accept gate, whose budgets count connections; a setup that stalls ends at
+//! [`HANDSHAKE_TIMEOUT`], so one silent peer cannot hold the door. Streams are
+//! routed to the queue for their ALPN, from any connection.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use identity::{CarrierKeypair, Ed25519Keypair};
-use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use zeroize::Zeroize;
 
-use crate::i2p::{I2pAddress, I2pSession, I2pStream};
-use crate::noise::{NoiseStream, secure_initiator_with_facts, secure_responder_with_facts};
+use crate::i2p::{I2pAddress, I2pSession};
+use crate::mux::{Mux, MuxStream, Queues, Turns, queues};
+use crate::security::{SetupLimits, SetupStats};
 use crate::{
     AcceptedSession, Alpn, IngressContext, OutboundSession, PeerID, RateClass, Transport,
     TransportError,
@@ -42,15 +46,14 @@ use crate::{
 
 /// The prefix of an I2P peer ticket.
 pub const TICKET_PREFIX: &str = "mi2p1.";
-/// How long an inbound stream may take to finish its Noise handshake.
+/// How long a connection may take to finish its Noise handshake and declare
+/// yamux, and a stream to name its protocol.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long `connect` keeps retrying a destination that is not yet reachable:
 /// a newly published service takes a while to reach the dialler's router.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);
-/// Inbound sessions held for an ALPN before more are refused.
-const QUEUE: usize = 16;
 
-type Inbound = AcceptedSession<NoiseStream<I2pStream>>;
+type Inbound = AcceptedSession<MuxStream>;
 
 fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
     TransportError::Backend(format!("i2p: {context}: {error}"))
@@ -59,42 +62,66 @@ fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
 /// A [`Transport`] over one SAM session.
 pub struct I2pTransport {
     session: I2pSession,
-    identity: Arc<Ed25519Keypair>,
     local: PeerID,
     peers: StdMutex<HashMap<PeerID, I2pAddress>>,
-    inbound: HashMap<Alpn, Arc<Mutex<mpsc::Receiver<Inbound>>>>,
+    queues: Queues,
+    mux: Arc<Mux>,
+    turns: Turns<PeerID>,
     connect_timeout: Duration,
     acceptor: Option<JoinHandle<()>>,
 }
 
 impl I2pTransport {
     /// Serve `alpns` over `session` as `key`. A session that does not publish
-    /// only dials; `accept` then refuses every ALPN.
+    /// only dials; `accept` then refuses every ALPN, and a stream the peer
+    /// opens back on a dialled connection is reset.
     pub fn new(session: I2pSession, key: &impl CarrierKeypair, alpns: Vec<Alpn>) -> Self {
         let mut seed = key.keypair().to_seed();
         let identity = Arc::new(Ed25519Keypair::from_seed(seed));
         seed.zeroize();
-        let local = PeerID::from_public_key(identity.public_key());
-        let mut inbound = HashMap::new();
-        let mut routes = HashMap::new();
-        if session.profile().publishes() {
-            for alpn in alpns {
-                let (send, receive) = mpsc::channel(QUEUE);
-                routes.insert(alpn.clone(), send);
-                inbound.insert(alpn, Arc::new(Mutex::new(receive)));
-            }
-        }
-        let acceptor = (!routes.is_empty())
-            .then(|| tokio::spawn(accept_loop(session.clone(), Arc::clone(&identity), routes)));
+        let alpns = if session.profile().publishes() {
+            alpns
+        } else {
+            Vec::new()
+        };
+        let serving = !alpns.is_empty();
+        let (inbound, queues) = queues(alpns, i2p_context());
+        let limits = SetupLimits {
+            timeout: HANDSHAKE_TIMEOUT,
+            ..SetupLimits::default()
+        };
+        let mux = Mux::new(identity, inbound, Some(RateClass::Constrained), limits);
+        let acceptor =
+            serving.then(|| tokio::spawn(accept_loop(session.clone(), Arc::downgrade(&mux))));
         Self {
             session,
-            identity,
-            local,
+            local: mux.local_peer_id(),
             peers: StdMutex::new(HashMap::new()),
-            inbound,
+            queues,
+            mux,
+            turns: Turns::new(),
             connect_timeout: CONNECT_TIMEOUT,
             acceptor,
         }
+    }
+
+    /// Set up connections through fresh gates of `max_pending` setups each,
+    /// accepted and dialled, under `limits`. Connections already set up keep
+    /// running.
+    #[must_use]
+    pub fn with_setup(self, max_pending: usize, limits: SetupLimits) -> Self {
+        self.mux.set_setup(max_pending, limits);
+        self
+    }
+
+    /// Setup counters for accepted connections, one setup each.
+    pub fn accept_setup_stats(&self) -> SetupStats {
+        self.mux.accept_stats()
+    }
+
+    /// Setup counters for dialled connections, one setup each.
+    pub fn dial_setup_stats(&self) -> SetupStats {
+        self.mux.dial_stats()
     }
 
     /// How long `connect` retries an unreachable destination.
@@ -138,11 +165,15 @@ impl I2pTransport {
         Ok(peer)
     }
 
-    async fn open(
-        &self,
-        peer: PeerID,
-        alpn: &Alpn,
-    ) -> Result<NoiseStream<I2pStream>, TransportError> {
+    async fn open(&self, peer: PeerID, alpn: &Alpn) -> Result<MuxStream, TransportError> {
+        if let Some(stream) = self.mux.reuse(peer, alpn).await? {
+            return Ok(stream);
+        }
+        // A connect racing another to this peer waits for that dial.
+        let _turn = self.turns.take(peer).await;
+        if let Some(stream) = self.mux.reuse(peer, alpn).await? {
+            return Ok(stream);
+        }
         let address = self
             .peers
             .lock()
@@ -162,19 +193,13 @@ impl I2pTransport {
         .await
         .map_err(|_| backend("connect", "the destination stayed unreachable"))?
         .map_err(|error| backend("connect", error))?;
-        let (stream, facts) = timeout(
-            HANDSHAKE_TIMEOUT,
-            secure_initiator_with_facts(&self.identity, stream, alpn),
-        )
-        .await
-        .map_err(|_| backend("handshake", "timed out"))??;
-        if facts.peer() != peer {
-            return Err(backend(
-                "handshake",
-                "the destination answered as another peer",
-            ));
-        }
-        Ok(stream)
+        // The gate's deadline starts once the destination answers, as the
+        // handshake's did.
+        let handle = self
+            .mux
+            .dial(std::future::ready(Ok(stream)), Some(peer))
+            .await?;
+        self.mux.stream(&handle, alpn).await
     }
 }
 
@@ -229,35 +254,11 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-async fn accept_loop(
-    session: I2pSession,
-    identity: Arc<Ed25519Keypair>,
-    routes: HashMap<Alpn, mpsc::Sender<Inbound>>,
-) {
-    let routes = Arc::new(routes);
+async fn accept_loop(session: I2pSession, mux: Weak<Mux>) {
     while let Ok(stream) = session.accept().await {
-        let identity = Arc::clone(&identity);
-        let routes = Arc::clone(&routes);
-        tokio::spawn(async move {
-            let Ok(Ok((stream, facts))) = timeout(
-                HANDSHAKE_TIMEOUT,
-                secure_responder_with_facts(&identity, stream),
-            )
-            .await
-            else {
-                return;
-            };
-            let alpn = facts.protocol().clone();
-            if let Some(route) = routes.get(&alpn) {
-                let _ = route.try_send(AcceptedSession::new(
-                    stream,
-                    alpn,
-                    // Proven by the Noise handshake payload, never by the destination.
-                    Some(facts.peer()),
-                    i2p_context(),
-                ));
-            }
-        });
+        if !Mux::admit(&mux, stream) {
+            return;
+        }
     }
 }
 
@@ -269,7 +270,7 @@ impl Transport for I2pTransport {
         i2p_context()
     }
 
-    type Stream = NoiseStream<I2pStream>;
+    type Stream = MuxStream;
 
     fn local_peer_id(&self) -> PeerID {
         self.local
@@ -313,13 +314,7 @@ impl Transport for I2pTransport {
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<Inbound, TransportError> {
-        let queue = self
-            .inbound
-            .get(&alpn)
-            .cloned()
-            .ok_or(TransportError::AlpnNotRegistered)?;
-        let mut receive = queue.lock().await;
-        receive.recv().await.ok_or(TransportError::Closed)
+        self.queues.accept(&alpn).await
     }
 }
 

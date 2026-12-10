@@ -32,10 +32,10 @@
 //! (see [`processor_accept`](crate::processor_accept)), so a peer admitted here still cannot
 //! write an operation the domain policy refuses.
 //!
-//! Addresses for Noise over TCP are explicit input. [`NoiseListener`] is not
-//! used here: it handshakes on its own, outside the gate.
-//!
-//! [`NoiseListener`]: transport::noise::NoiseListener
+//! Addresses for Noise over TCP are explicit input. `NoiseListener`
+//! (`transport::noise`, under its `mux` feature) is not used here: it holds
+//! one connection per peer with yamux over it, set up through gates of its
+//! own, where this lane secures one TCP stream per session.
 
 use std::net::SocketAddr;
 

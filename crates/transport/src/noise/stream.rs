@@ -31,7 +31,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 /// The largest Noise message, per the Noise and libp2p specifications.
 pub(super) const MAX_MESSAGE: usize = 65535;
 /// Payload budget once the 16-byte AEAD tag is accounted for.
-pub(super) const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;
+pub(crate) const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;
 
 /// Refuse a declared frame past the setup budget before allocating its body.
 pub(super) async fn read_frame_limited<S>(stream: &mut S, maximum: usize) -> io::Result<Vec<u8>>

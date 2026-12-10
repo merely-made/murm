@@ -97,3 +97,67 @@ async fn a_destination_answering_as_another_peer_is_refused() {
     drop((client, server));
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn several_alpns_share_one_sam_stream_and_one_handshake() {
+    let fixture = SamFixture::start().await;
+    let (a, b) = (Alpn::new(ALPN), Alpn::new("mere/i2p-test-b/v1"));
+    let server = I2pTransport::new(
+        session(&fixture, true).await,
+        &UnassociatedKeypair::generate(),
+        vec![a.clone(), b.clone()],
+    );
+    let client = I2pTransport::new(
+        session(&fixture, false).await,
+        &UnassociatedKeypair::generate(),
+        vec![],
+    )
+    .with_connect_timeout(Duration::from_secs(5));
+    let peer = client.add_peer_ticket(&server.ticket().unwrap()).unwrap();
+    let before = fixture.connects();
+
+    let mut outbound = Vec::new();
+    for (index, alpn) in [&a, &b, &a].into_iter().enumerate() {
+        let mut session = client.connect_session(peer, alpn.clone()).await.unwrap();
+        // Per-stream outbound facts, as before the mux.
+        assert_eq!(&session.protocol, alpn);
+        assert_eq!(
+            session.authenticated_initiator,
+            Some(client.local_peer_id())
+        );
+        assert_eq!(session.shared_link, None);
+        assert_eq!(session.context, i2p_context());
+        session.stream.write_all(&[index as u8]).await.unwrap();
+        session.stream.flush().await.unwrap();
+        outbound.push(session.stream);
+    }
+    let mut inbound = Vec::new();
+    for alpn in [&a, &b, &a] {
+        let mut accepted = server.accept(alpn.clone()).await.unwrap();
+        // Per-stream accepted facts, as before the mux.
+        assert_eq!(&accepted.protocol, alpn);
+        assert_eq!(accepted.peer, Some(client.local_peer_id()));
+        assert_eq!(accepted.ingress, i2p_context());
+        let index = accepted.stream.read_u8().await.unwrap();
+        accepted.stream.write_all(&[index + 10]).await.unwrap();
+        accepted.stream.flush().await.unwrap();
+        inbound.push(accepted.stream);
+    }
+    for (index, stream) in outbound.iter_mut().enumerate() {
+        assert_eq!(usize::from(stream.read_u8().await.unwrap()), index + 10);
+    }
+
+    // One SAM stream, one setup on each side, one handshake.
+    assert_eq!(fixture.connects() - before, 1);
+    let (dialed, served) = (client.dial_setup_stats(), server.accept_setup_stats());
+    assert_eq!((dialed.established, dialed.admitted), (1, 1));
+    assert_eq!((served.established, served.admitted), (1, 1));
+    let hash = outbound[0].handshake().handshake_hash();
+    for stream in outbound.iter().chain(&inbound) {
+        assert_eq!(stream.handshake().handshake_hash(), hash);
+        assert_eq!(stream.handshake().initiator(), client.local_peer_id());
+        assert_eq!(stream.handshake().responder(), server.local_peer_id());
+    }
+    drop((outbound, inbound, client, server));
+    fixture.shutdown().await;
+}

@@ -27,9 +27,15 @@ reticulum = ["dep:retinue", "dep:hkdf", "dep:sha2"]
 # an application identity distinct from the carrier's. Iroh already encrypts
 # through its relays. Noise also stands alone over plain TCP. It speaks
 # libp2p's Noise spec (carriers_under_iroh D3). `sha2` digests the native
-# iroh binding the shared security gate reports; tokio's `net` is for
-# `NoiseListener`, and came only through iroh before.
+# iroh binding the shared security gate reports; tokio's `net` is for Noise
+# over TCP (`NoiseListener`, under `mux`, and this layer's tests), and came
+# only through iroh before.
 noise = ["dep:snow", "dep:sha2", "tokio/net"]
+# One connection per peer on the stream carriers: a carrier stream, one
+# Noise handshake, then yamux, with each stream naming its protocol
+# (layer_map, phase Mux). `NoiseListener` and `I2pTransport` run on it.
+# `tokio-util`'s `compat` bridges yamux's `futures` I/O to tokio's.
+mux = ["noise", "dep:yamux", "dep:tokio-util"]
 # Conversion from this crate's acceptance record into the notochord
 # layer's carrier facts. The dependency runs in this direction on purpose:
 # `notochord` stays carrier-neutral and never learns about iroh or retinue,
@@ -49,9 +55,10 @@ directory = ["dep:insigne"]
 # Host-owned SAM STREAM sessions. I2P destinations are routing aliases, not
 # Personae identities; callers still authenticate application streams.
 i2p = ["dep:truchman", "dep:hkdf", "dep:sha2", "dep:x25519-dalek"]
-# I2P as a `Transport`: SAM streams each carrying a Noise session, so peers are
-# proven `PeerID`s and graphshell-host's accept and dial take it unchanged.
-i2p-transport = ["i2p", "noise"]
+# I2P as a `Transport`: one SAM stream per peer carrying a Noise session and
+# yamux, so peers are proven `PeerID`s and graphshell-host's accept and dial
+# take it unchanged.
+i2p-transport = ["i2p", "mux"]
 
 [lib]
 name = "transport"
@@ -101,6 +108,10 @@ hkdf = { workspace = true, optional = true }
 # The anonymous I2P destination's X25519 half (opt-in with `i2p`).
 x25519-dalek = { version = "3", optional = true }
 sha2 = { workspace = true, optional = true }
+# The stream multiplexer on the stream carriers (`mux`), standalone, without
+# libp2p (layer_map, Borrowed, not adopted).
+yamux = { version = "0.14", optional = true }
+tokio-util = { version = "0.7", features = ["compat"], optional = true }
 
 # The notochord integration test imports feature-gated items; without this
 # guard a bare `cargo test -p mere-transport` fails to compile the test file.

@@ -17,8 +17,9 @@
 //!
 //! [`handshake`] is generic over `S: AsyncRead + AsyncWrite + Unpin`, which is
 //! the whole design. Hand it an iroh stream and you get Noise over iroh; hand
-//! it a TCP stream and you get the standalone case ([`NoiseListener`]); hand it
-//! a Reticulum link and you get Noise over the mesh. The layer never learns
+//! it a TCP stream and you get the standalone case (`NoiseListener`, which
+//! puts yamux over one session per peer under feature `mux`); hand it a
+//! Reticulum link and you get Noise over the mesh. The layer never learns
 //! what is underneath it.
 //!
 //! ## What composing it over iroh buys
@@ -71,7 +72,8 @@
 //!
 //! What follows the handshake is Murm's own: the initiator declares its
 //! protocol as the first message inside the session ([`secure_initiator`]),
-//! where libp2p would run multistream-select.
+//! where libp2p would run multistream-select. On the stream carriers that
+//! protocol is yamux (`crate::mux`), and each stream then declares its own.
 //!
 //! ## On SHA-256, since our stack is BLAKE3
 //!
@@ -82,27 +84,28 @@
 //! dictates.
 
 mod facts;
+#[cfg(feature = "mux")]
+mod listener;
 mod payload;
 mod stream;
 
 #[cfg(test)]
 mod tests;
 
-use std::net::SocketAddr;
-use std::sync::Arc;
-
 use snow::{Builder, HandshakeState};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
 use zeroize::Zeroize;
 
 use identity::Ed25519Keypair;
 
-use crate::{AcceptedSession, Alpn, IngressContext, PeerID, TransportError};
+use crate::{Alpn, PeerID, TransportError};
 
 pub use facts::{NOISE_PROFILE, NOISE_PROFILE_VERSION, NoiseHandshakeFacts, NoiseSessionFacts};
+#[cfg(feature = "mux")]
+pub use listener::NoiseListener;
 pub use payload::ProofError;
+#[cfg(feature = "mux")]
+pub(crate) use stream::MAX_PLAINTEXT;
 pub use stream::NoiseStream;
 
 /// The Noise suite this layer speaks, libp2p's only one. Not negotiated: a
@@ -395,36 +398,6 @@ where
     ))
 }
 
-/// Open a standalone Noise session over TCP: connect, handshake, announce.
-///
-/// # Errors
-/// As [`secure_initiator`], and when the TCP connection fails.
-pub async fn connect_to(
-    identity: &Ed25519Keypair,
-    addr: SocketAddr,
-    alpn: &Alpn,
-) -> Result<(NoiseStream<TcpStream>, PeerID), TransportError> {
-    let tcp = TcpStream::connect(addr)
-        .await
-        .map_err(|e| backend("tcp connect", e))?;
-    secure_initiator(identity, tcp, alpn).await
-}
-
-/// Accept one standalone TCP session, returning the ALPN the peer asked for.
-///
-/// # Errors
-/// As [`secure_responder`], and when the TCP accept fails.
-pub async fn accept_from(
-    identity: &Ed25519Keypair,
-    listener: &TcpListener,
-) -> Result<(NoiseStream<TcpStream>, PeerID, Alpn), TransportError> {
-    let (tcp, _from) = listener
-        .accept()
-        .await
-        .map_err(|e| backend("tcp accept", e))?;
-    secure_responder(identity, tcp).await
-}
-
 /// Write a 2-byte-length-prefixed message *inside* the encrypted session.
 ///
 /// The Noise framing below carries whole messages, but a byte-stream reader
@@ -457,105 +430,4 @@ where
     let mut message = vec![0u8; length];
     stream.read_exact(&mut message).await?;
     Ok(message)
-}
-
-/// A TCP listener that speaks Noise: the standalone deployment, for links with
-/// no carrier under them.
-///
-/// Deliberately **not** a [`Transport`](crate::Transport). A `Transport` dials
-/// by [`PeerID`] because it owns discovery, and this owns none: it dials by
-/// address, and an address has to come from somewhere else. Implementing the
-/// trait would have meant a `connect` that always fails, which is a tell that
-/// the trait is the wrong fit -- and it would have positioned Noise as a rival
-/// byte plane to iroh, which it is not. Over iroh, use [`secure_initiator`] /
-/// [`secure_responder`] on a stream the carrier opened.
-pub struct NoiseListener {
-    identity: Ed25519Keypair,
-    listener: Arc<TcpListener>,
-    local: PeerID,
-    /// Sessions accepted while waiting for a different ALPN.
-    parked: Mutex<Vec<(NoiseStream<TcpStream>, PeerID, Alpn)>>,
-}
-
-impl NoiseListener {
-    /// Bind a standalone Noise listener on `addr`, proving `identity`.
-    ///
-    /// # Errors
-    /// [`TransportError::Backend`] when `addr` cannot be bound.
-    pub async fn bind(identity: Ed25519Keypair, addr: SocketAddr) -> Result<Self, TransportError> {
-        let listener = TcpListener::bind(addr)
-            .await
-            .map_err(|e| backend("bind", e))?;
-        Ok(Self {
-            local: PeerID::from_public_key(identity.public_key()),
-            identity,
-            listener: Arc::new(listener),
-            parked: Mutex::new(Vec::new()),
-        })
-    }
-
-    /// The identity this listener proves to peers.
-    pub fn local_peer_id(&self) -> PeerID {
-        self.local
-    }
-
-    /// The address actually bound, which matters when binding port 0.
-    ///
-    /// # Errors
-    /// [`TransportError::Backend`] when the socket has no local address.
-    pub fn local_addr(&self) -> Result<SocketAddr, TransportError> {
-        self.listener
-            .local_addr()
-            .map_err(|e| backend("local addr", e))
-    }
-
-    /// Connect to a peer at a known address.
-    ///
-    /// # Errors
-    /// As [`connect_to`].
-    pub async fn connect_addr(
-        &self,
-        addr: SocketAddr,
-        alpn: &Alpn,
-    ) -> Result<(NoiseStream<TcpStream>, PeerID), TransportError> {
-        connect_to(&self.identity, addr, alpn).await
-    }
-
-    /// Accept the next session for `alpn`, parking any other ALPN's session
-    /// for a later caller rather than dropping it.
-    ///
-    /// # Errors
-    /// As [`accept_from`], for any session accepted while waiting.
-    pub async fn accept_alpn(
-        &self,
-        alpn: &Alpn,
-    ) -> Result<AcceptedSession<NoiseStream<TcpStream>>, TransportError> {
-        let already_parked = {
-            let mut parked = self.parked.lock().await;
-            parked
-                .iter()
-                .position(|(_, _, a)| a == alpn)
-                .map(|index| parked.remove(index))
-                .map(|(stream, peer, _)| (stream, peer))
-        };
-
-        let (stream, peer) = match already_parked {
-            Some(session) => session,
-            None => loop {
-                let (stream, peer, got) = accept_from(&self.identity, &self.listener).await?;
-                if &got == alpn {
-                    break (stream, peer);
-                }
-                self.parked.lock().await.push((stream, peer, got));
-            },
-        };
-
-        Ok(AcceptedSession::new(
-            stream,
-            alpn.clone(),
-            // Proven by the handshake payload, never taken from application bytes.
-            Some(peer),
-            IngressContext::noise(),
-        ))
-    }
 }

@@ -10,14 +10,14 @@
 use std::net::SocketAddr;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 use identity::Ed25519Keypair;
 
 use super::*;
+use crate::Alpn;
 #[cfg(feature = "iroh")]
-use crate::{IrohTransport, Transport};
-use crate::{Alpn, TransportKind};
+use crate::{IrohTransport, Transport, TransportKind};
 
 fn keypair(seed: u8) -> Ed25519Keypair {
     Ed25519Keypair::from_seed([seed; 32])
@@ -32,6 +32,26 @@ async fn listener() -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind(loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
+}
+
+/// One Noise session over a fresh TCP connection: connect, handshake,
+/// announce.
+async fn connect_to(
+    identity: &Ed25519Keypair,
+    addr: SocketAddr,
+    alpn: &Alpn,
+) -> Result<(NoiseStream<TcpStream>, PeerID), TransportError> {
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    secure_initiator(identity, tcp, alpn).await
+}
+
+/// The responder half of [`connect_to`], on the next TCP connection.
+async fn accept_from(
+    identity: &Ed25519Keypair,
+    listener: &TcpListener,
+) -> Result<(NoiseStream<TcpStream>, PeerID, Alpn), TransportError> {
+    let (tcp, _) = listener.accept().await.unwrap();
+    secure_responder(identity, tcp).await
 }
 
 #[tokio::test]
@@ -429,46 +449,6 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
             "tampered ciphertext must never decrypt to the original plaintext"
         ),
     }
-}
-
-#[tokio::test]
-async fn a_listener_hands_out_the_alpn_it_was_asked_for() {
-    let server_keys = keypair(9);
-    let client_keys = keypair(10);
-    let listener = NoiseListener::bind(server_keys, loopback()).await.unwrap();
-    let addr = listener.local_addr().unwrap();
-
-    let wanted = Alpn::new("mere/wanted/v1");
-    let other = Alpn::new("mere/other/v1");
-
-    // A session on the wrong ALPN arrives first and must not be handed out.
-    let dial_other = {
-        let keys = keypair(11);
-        let other = other.clone();
-        tokio::spawn(async move { connect_to(&keys, addr, &other).await.map(|(s, _)| s) })
-    };
-    let dial_wanted = tokio::spawn(async move {
-        // Order the dials so the unwanted one lands first.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        connect_to(&client_keys, addr, &wanted)
-            .await
-            .map(|(s, _)| s)
-    });
-
-    let accepted = listener
-        .accept_alpn(&Alpn::new("mere/wanted/v1"))
-        .await
-        .unwrap();
-    assert_eq!(accepted.protocol, Alpn::new("mere/wanted/v1"));
-    assert_eq!(
-        accepted.peer,
-        Some(PeerID::from_public_key(keypair(10).public_key())),
-        "the session handed back is the one on the wanted ALPN"
-    );
-    assert_eq!(accepted.ingress.transport, TransportKind::Noise);
-
-    let _ = dial_other.await.unwrap();
-    let _ = dial_wanted.await.unwrap();
 }
 
 /// The composition this module exists for, over a real iroh connection.

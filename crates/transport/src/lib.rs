@@ -66,6 +66,9 @@ pub mod iroh_transport;
 #[cfg(feature = "directory")]
 pub mod directory;
 pub mod memory;
+/// One connection per peer on the stream carriers: Noise, then yamux.
+#[cfg(feature = "mux")]
+pub mod mux;
 /// An encrypted session layer that composes *over* a carrier's stream, rather
 /// than being a carrier itself. See the module docs for the layering.
 #[cfg(feature = "noise")]

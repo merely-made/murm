@@ -32,7 +32,8 @@ their contents are re-exported at the crate root, so a caller writes
 | `alpn` | `Alpn`, a hash-friendly protocol-name newtype |
 | `blobs` | `BlobStore`, `BlobHash`, `BlobError` |
 | `error` | `TransportError` |
-| `noise` (feature) | `NoiseStream`, `NoiseListener`, `handshake`, `secure_initiator`, `secure_responder`, their `*_with_facts` variants, `NoiseHandshakeFacts`, `NoiseSessionFacts`, `connect_to`, `accept_from`, `ProofError`, `NOISE_PARAMS`, `NOISE_PROFILE`, `NOISE_PROFILE_VERSION` |
+| `noise` (feature) | `NoiseStream`, `handshake`, `secure_initiator`, `secure_responder`, their `*_with_facts` variants, `NoiseHandshakeFacts`, `NoiseSessionFacts`, `ProofError`, `NOISE_PARAMS`, `NOISE_PROFILE`, `NOISE_PROFILE_VERSION`; `NoiseListener` under `mux` |
+| `mux` (feature) | One connection per peer on the stream carriers: Noise once, then yamux. `MuxStream` (with its connection's `handshake()` facts), `MUX_PROTOCOL`, `IDLE_TIMEOUT`, `MAX_PENDING_CONNECTIONS`. `NoiseListener` and `I2pTransport` run on it |
 | `notochord` (feature) | `AcceptedSession::session_facts` / `into_session`, `initiator_binding`, `initiator_link_binding` |
 | `reticulum_transport` (feature) | `ReticulumTransport`, `ReticulumTransportBuilder`, `ReticulumInterface`, `ReticulumStream` |
 | `rns_route` | `RnsRoute` (a peer's 64-byte Reticulum identity as `rns:<hex>`), `RnsRouteError`, `RNS_ROUTE_SCHEME` |
@@ -206,6 +207,7 @@ so a bare `cargo test -p mere-transport` skips it.
 | `iroh-blobs`, `iroh-tickets` | Content-addressed storage; pasteable `EndpointAddr` tickets. |
 | `tokio` | Stream I/O, the accept plumbing, `endpoint_addr`'s discovery wait. |
 | `retinue`, `snow`, `hkdf`, `sha2`, `notochord` | Optional, per the features above. |
+| `yamux`, `tokio-util` (feature `mux`) | The stream multiplexer, standalone; `compat` bridges its `futures` I/O to tokio's. |
 | `insigne` (feature `directory`) | The directory of verified persona and device documents. |
 
 ## Consumers
