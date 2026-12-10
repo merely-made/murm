@@ -36,6 +36,8 @@ mod leg;
 mod local;
 mod peers;
 mod preference;
+#[cfg(feature = "reticulum")]
+mod radio;
 mod shared;
 mod status;
 
@@ -49,6 +51,8 @@ pub use self::host::{SpaceHost, SpaceHostBuilder, SpaceHostError};
 pub use self::peers::AnnouncedPeers;
 pub use self::peers::{GossipPeers, PeerEvent, PeerFeed, PeerList, PeerSource, SpacePeer};
 pub use self::preference::CarrierPreference;
+#[cfg(feature = "reticulum")]
+pub use self::radio::{GraphRadio, RadioEndpoint, RadioLeg};
 pub use self::shared::SharedCarrier;
 pub use self::status::{SyncRound, SyncStatus};
 

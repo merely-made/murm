@@ -10,7 +10,8 @@
 //! device alias, one Reticulum endpoint bound to an unassociated key, and
 //! each graph's host proves that graph's carrier key inside the link. Ada
 //! (a persona of her own) is a member of A, Bo of B. A dialler names its
-//! graph inside the link before the device proves a key.
+//! graph inside the link before the device proves a key. A setting per
+//! graph picks the alias or an endpoint of the graph's own.
 
 #![cfg(feature = "reticulum")]
 
@@ -20,14 +21,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use murm_sync::sync_lane::{SyncLane, space_sync_alpn};
-use murm_sync::{SpaceHost, SpaceHostError};
+use murm_sync::{GraphRadio, RadioEndpoint, RadioLeg, SpaceHost, SpaceHostError};
 use p2panda_core::Topic;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use transport::retinue::destination::DestinationName;
 use transport::retinue::endpoint::{Endpoint, PeerAnnounce};
 use transport::retinue::identity::PrivateIdentity;
 use transport::security::SetupLimits;
-use transport::{NetworkStampPolicy, PeerID, ReticulumTransport, Transport, TransportKind};
+use transport::{
+    NetworkStampPolicy, PeerID, ReticulumInterface, ReticulumTransport, Transport, TransportKind,
+};
 
 use support::radio::*;
 use support::*;
@@ -267,6 +270,85 @@ async fn a_peer_of_one_graph_is_shown_nothing_that_names_the_other() {
         assert!(directory.carrier(&dev_a_id.to_bytes()).is_ok());
         assert!(directory.carrier(&dev_b_id.to_bytes()).is_err());
     });
+    for space in spaces {
+        space.leave_and_wait().await.unwrap();
+    }
+}
+
+/// Graph A has a TCP server of its own; graph B has no interface of its
+/// own; graph C has one and is set to the alias anyway. Each binds what its
+/// setting picks.
+async fn bind_three(
+    alias: &murm_sync::SharedCarrier<ReticulumTransport>,
+    own_port: u16,
+) -> [RadioLeg; 3] {
+    let graph_a = GraphRadio::new().interface(ReticulumInterface::TcpServer {
+        bind: format!("127.0.0.1:{own_port}").parse().unwrap(),
+    });
+    let graph_b = GraphRadio::new();
+    let graph_c = GraphRadio::new()
+        .interface(on(own_port + 1))
+        .endpoint(RadioEndpoint::SharedAlias);
+    let chosen = [&graph_a, &graph_b, &graph_c].map(GraphRadio::chosen);
+    let (own, shared) = (RadioEndpoint::Own, RadioEndpoint::SharedAlias);
+    assert_eq!(chosen, [own, shared, shared]);
+    let unbound = GraphRadio::new().bind(builder(&key(32)), None).await;
+    assert!(unbound.is_err(), "set to an alias the device does not have");
+    let mut legs = Vec::new();
+    for (graph, seed) in [(graph_a, 31), (graph_b, 32), (graph_c, 33)] {
+        legs.push(graph.bind(builder(&key(seed)), Some(alias)).await.unwrap());
+    }
+    legs.try_into().expect("three legs")
+}
+
+/// Done-condition 3: a setting per graph picks an endpoint of its own or
+/// the shared alias, and unset follows whether the graph has an interface
+/// to itself. Graph A binds its own endpoint on its own TCP server, from
+/// its key; B and C take the alias on the hub. Ada reaches A on A's
+/// interface alone, Bo reaches B through the alias, and neither hears the
+/// other's endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_setting_per_graph_picks_its_own_endpoint_or_the_shared_alias() {
+    let (port, own_port) = (47_933, 47_934);
+    let _hub = hub(port).await;
+    let (_, alias) = bind_alias(port).await;
+    let alias_id = alias.carrier().local_peer_id();
+    let [leg_a, leg_b, leg_c] = bind_three(&alias, own_port).await;
+    let (graph_a_id, graph_b_id) = (id_of(&key(31)), id_of(&key(32)));
+    assert!(matches!(leg_a, RadioLeg::Own(_)));
+    assert_eq!(leg_a.carrier().local_peer_id(), graph_a_id);
+    assert_eq!(leg_b.endpoint(), RadioEndpoint::SharedAlias);
+    assert_eq!(leg_b.carrier().local_peer_id(), alias_id);
+    assert_eq!(leg_c.carrier().local_peer_id(), alias_id);
+
+    let radio = |leg: &RadioLeg, name, seed| {
+        let host = SpaceHost::builder().graph_name(name).radio(leg, key(seed));
+        host.build().expect("a graph's host on its radio leg")
+    };
+    let (dev_a_peer, ada_peer, _) = graph_peers().await;
+    let (dev_b_peer, bo_peer, _) = graph_peers().await;
+    let ada_t = endpoint(&key(KEY_ADA), on(own_port)).await;
+    let bo_t = endpoint(&key(KEY_BO), on(port)).await;
+    let dev_a = End::new(dev_a_peer, radio(&leg_a, NAME_A, 31));
+    let dev_b = End::new(dev_b_peer, radio(&leg_b, NAME_B, 32));
+    let ada = End::new(ada_peer, on_own(&ada_t, NAME_A, KEY_ADA));
+    let bo = End::new(bo_peer, on_own(&bo_t, NAME_B, KEY_BO));
+    hears(&ada_t, graph_a_id).await;
+    hears(&bo_t, alias_id).await;
+    let spaces = [
+        dev_a.join(LANE_A, None).await,
+        ada.join(LANE_A, None).await,
+        dev_b.join(LANE_B, None).await,
+        bo.join(LANE_B, None).await,
+    ];
+    ada.dials.add(murm_sync::SpacePeer::new(graph_a_id));
+    bo.dials.add(through(&alias, graph_b_id));
+    wait_for(&[&dev_a.peer, &ada.peer], 5, "graph A on its own endpoint").await;
+    wait_for(&[&dev_b.peer, &bo.peer], 5, "graph B on the alias").await;
+    assert_eq!(sessions(&spaces[1]), [(graph_a_id, RETICULUM)]);
+    assert_eq!(sessions(&spaces[3]), [(graph_b_id, RETICULUM)]);
+    assert_eq!(ada_t.holds_route(alias_id), Some(false));
+    assert_eq!(bo_t.holds_route(graph_a_id), Some(false));
     for space in spaces {
         space.leave_and_wait().await.unwrap();
     }

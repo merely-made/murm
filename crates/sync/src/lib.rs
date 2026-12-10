@@ -34,6 +34,8 @@ pub use space::{
     PeerList, PeerSource, REDIAL_CEILING, SharedCarrier, SpaceGate, SpaceHost, SpaceHostBuilder,
     SpaceHostError, SpacePeer, SyncHooks, SyncHooksList, SyncRound, SyncStatus,
 };
+#[cfg(feature = "reticulum")]
+pub use space::{GraphRadio, RadioEndpoint, RadioLeg};
 pub use stickleback::JoinError;
 pub use stream_sync::{
     MAX_DEADLINE, MAX_FRAME_BYTES, MAX_SESSION_BYTES, StreamSession, StreamSync, StreamSyncError,
