@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The portable comms model: conversations, messages, identities and local drafts, with an opt-in Misfin adapter and a Moot Commons-chat consumer."
+description = "The portable comms model: conversations, messages, identities and local drafts, with opt-in Misfin and LXMF adapters and a Moot Commons-chat consumer."
 documentation = "https://docs.rs/comms"
 keywords = ["graphshell", "comms", "messaging", "mere", "domain"]
 categories = ["gui"]
@@ -22,6 +22,11 @@ test-support = []
 # misfin server feature (tokio + redb), so it is opt-in and absent from a wasm
 # build of the bare model.
 misfin-adapter = ["dep:misfin"]
+# The LXMF adapter: one conversation per correspondent over a history the app
+# owns, carried by any Reticulum stack through `LxmfCarrier`. It brings
+# `OutriderCarrier`, outrider over a retinue endpoint. outrider and retinue are
+# under the Reticulum License, so the default build takes neither.
+lxmf-adapter = ["dep:outrider", "dep:retinue", "dep:tokio"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -29,10 +34,24 @@ async-trait = "0.1"
 # The misfin adapter reads the receive server's mailbox, so it needs the
 # `server` feature (MailboxStore + ReceivedMessage). Errand owns misfin.
 misfin = { version = ">=0.0.4", git = "https://github.com/merely-made/errand.git", branch = "main", optional = true, features = ["ring", "server"] }
+# LXMF, from the same retinue checkout as Murm's `retinue`, so one copy of each.
+outrider = { version = ">=0.3.0", git = "https://github.com/merely-made/retinue.git", branch = "main", optional = true }
+retinue = { workspace = true, optional = true }
+tokio = { version = "1", optional = true, features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
 serde_json = "1"
+
+# Two outrider carriers over an in-process interface pair.
+[[test]]
+name = "lxmf_outrider"
+required-features = ["lxmf-adapter"]
+
+# The adapter for oracle/lxmf_stock_round_trip.py, which drives it against stock LXMF.
+[[example]]
+name = "lxmf_stock"
+required-features = ["lxmf-adapter"]
 
 [lints]
 workspace = true
