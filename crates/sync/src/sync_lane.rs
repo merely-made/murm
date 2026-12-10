@@ -42,7 +42,7 @@
 use std::net::SocketAddr;
 
 use identity::Ed25519Keypair;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use transport::security::{
     NativeSecured, PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError,
@@ -296,26 +296,44 @@ impl SyncLane {
         expected: Option<PeerID>,
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let (stream, bounds, ..) = self.open_noise(carrier, server, key, expected).await?;
+        let (stream, bounds, ..) = self
+            .open_noise(carrier, server, key, expected, None)
+            .await?;
         Ok(session.run(stream, bounds).await?)
     }
 
     /// Dial, secure and admit a Noise session, returning the stream, the
-    /// bounds its carrier gives and the authenticated peer.
+    /// bounds its carrier gives and the authenticated peer. `graph`, when
+    /// given, goes out before the handshake: it names the graph on a carrier
+    /// several graphs share (layer_map, phase Radio keys).
     async fn open_noise<T: Transport>(
         &self,
         carrier: &T,
         server: PeerID,
         key: &Ed25519Keypair,
         expected: Option<PeerID>,
+        graph: Option<&[u8; 32]>,
     ) -> Result<Opened<T::Stream>, SyncLaneError> {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;
         let guard = self.gate.reserve(&self.noise_policy(expected, &context))?;
-        let outbound = guard
+        let mut outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
             .await??;
         let (bounds, guard) = bounds_or_refuse(self.limits_for(&outbound.context), guard)?;
+        if let Some(frame) = graph {
+            let stream = &mut outbound.stream;
+            let sent = guard
+                .run(async move {
+                    stream.write_all(frame).await?;
+                    stream.flush().await
+                })
+                .await?;
+            if let Err(error) = sent {
+                guard.refused();
+                return Err(TransportError::Io(error).into());
+            }
+        }
         let secured = guard.noise_initiator(key, outbound.stream).await?;
         let (stream, peer) = admit_peer(secured)?;
         Ok((stream, bounds, peer, outbound.context))

@@ -14,9 +14,14 @@
 //! (decision 44) runs between sessions on different carriers as between
 //! sessions on one. A dial tries the carriers in the order the host's
 //! [`CarrierPreference`] gives.
+//!
+//! Several graphs' hosts share a carrier through a [`SharedCarrier`], each
+//! proving its own graph's key on it; a dial to a device alias names the
+//! graph first, by the [`graph_name`](SpaceHostBuilder::graph_name) its
+//! host is given (layer_map, phase Radio keys).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use identity::Ed25519Keypair;
 use tokio::sync::Semaphore;
@@ -28,6 +33,7 @@ use super::lane::{BoxFuture, LaneEntry};
 use super::leg::{Carried, Leg, Shared};
 use super::peers::SpacePeer;
 use super::preference::CarrierPreference;
+use super::shared::{SharedCarrier, graph_frame};
 use crate::sync_lane::{SyncLane, SyncLaneError, space_sync_alpn};
 use crate::{JoinError, StreamSyncLimits};
 
@@ -77,6 +83,14 @@ pub enum SpaceHostError {
         /// The first key that differs from it, as its 32 bytes.
         other: [u8; 32],
     },
+    /// A carrier is shared and the host was given no
+    /// [`graph_name`](SpaceHostBuilder::graph_name) to be found by on it.
+    #[error("a host on a shared carrier needs its graph's name")]
+    NoGraphName,
+    /// Another live host already holds this graph's name on a shared
+    /// carrier.
+    #[error("another host holds this graph's name on the shared carrier")]
+    GraphNameTaken,
 }
 
 struct Host {
@@ -157,9 +171,11 @@ impl SpaceHost {
                 lane: SyncLane::new(space_sync_alpn(), MAX_PENDING, SetupLimits::default()),
                 lanes: Mutex::new(HashMap::new()),
                 doors: Semaphore::new(MAX_AT_DOOR),
+                graph: OnceLock::new(),
             }),
             legs: Vec::new(),
             preference: CarrierPreference::default(),
+            graph_name: None,
         }
     }
 
@@ -198,6 +214,7 @@ pub struct SpaceHostBuilder {
     shared: Arc<Shared>,
     legs: Vec<Arc<dyn Leg>>,
     preference: CarrierPreference,
+    graph_name: Option<[u8; 32]>,
 }
 
 impl std::fmt::Debug for SpaceHostBuilder {
@@ -205,6 +222,7 @@ impl std::fmt::Debug for SpaceHostBuilder {
         f.debug_struct("SpaceHostBuilder")
             .field("carriers", &self.legs.len())
             .field("preference", &self.preference)
+            .field("graph_name", &self.graph_name.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -237,6 +255,33 @@ impl SpaceHostBuilder {
         self
     }
 
+    /// Serve on a carrier other graphs' hosts share, through Noise, proving
+    /// `key`: a device alias (layer_map D6). The shared carrier accepts for
+    /// this host the streams that name its graph, so the host must be given
+    /// its [`graph_name`](Self::graph_name).
+    #[must_use]
+    pub fn shared<C>(mut self, carrier: &SharedCarrier<C>, key: Ed25519Keypair) -> Self
+    where
+        C: Transport + 'static,
+    {
+        let leg = Carried::shared(carrier.clone(), key, Arc::clone(&self.shared));
+        self.legs.push(Arc::new(leg));
+        self
+    }
+
+    /// The name this host's graph goes by on a carrier it shares with other
+    /// graphs: 32 bytes the host makes from the graph id under a context of
+    /// its own, so that only the graph's members and invitees can make them.
+    /// Every host of the graph is given the same name. A host with a name
+    /// names its graph when it dials a peer whose carrier id is not the key
+    /// the peer proves, a peer on a device alias; a host without one dials
+    /// as before.
+    #[must_use]
+    pub fn graph_name(mut self, name: [u8; 32]) -> Self {
+        self.graph_name = Some(name);
+        self
+    }
+
     /// Which carrier a dial tries first; [`CarrierPreference::default`]
     /// unless set.
     #[must_use]
@@ -248,9 +293,12 @@ impl SpaceHostBuilder {
     /// Start accepting on every carrier. Call it within a tokio runtime.
     ///
     /// # Errors
-    /// [`SpaceHostError::NoCarrier`] with no carrier, and
+    /// [`SpaceHostError::NoCarrier`] with no carrier,
     /// [`SpaceHostError::KeysDiffer`] when two carriers prove different
-    /// keys. Nothing has started accepting then.
+    /// keys, [`SpaceHostError::NoGraphName`] for a shared carrier with no
+    /// graph name, and [`SpaceHostError::GraphNameTaken`] when another live
+    /// host holds the name on a shared carrier. Nothing has started
+    /// accepting then.
     pub fn build(self) -> Result<SpaceHost, SpaceHostError> {
         let first = self.legs.first().ok_or(SpaceHostError::NoCarrier)?.proves();
         if let Some(other) = self
@@ -263,6 +311,12 @@ impl SpaceHostBuilder {
                 first: first.to_bytes(),
                 other: other.to_bytes(),
             });
+        }
+        if let Some(name) = &self.graph_name {
+            let _ = self.shared.graph.set(graph_frame(name));
+        }
+        for leg in &self.legs {
+            Arc::clone(leg).claim()?;
         }
         for leg in &self.legs {
             Arc::clone(leg).start();

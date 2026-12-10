@@ -69,6 +69,12 @@ required-features = ["reticulum", "i2p"]
 name = "space_legs"
 required-features = ["reticulum"]
 
+# Several graphs on one radio carrier: a device alias shared, and a setting
+# per graph (layer_map D6).
+[[test]]
+name = "space_radio"
+required-features = ["reticulum"]
+
 # Bounds from carrier facts: iroh, Reticulum on TCP and the lossy oracle.
 [[test]]
 name = "carrier_facts"

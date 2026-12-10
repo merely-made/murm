@@ -13,7 +13,9 @@
 //! dials a peer on the carriers in the order its [`CarrierPreference`] gives.
 //! The dialer names the lane inside the secured session as BLAKE3 of the
 //! lane id (decision 43). A lane the host does not hold is refused exactly as
-//! a peer its hooks reject.
+//! a peer its hooks reject. Several graphs' hosts share one carrier, a device
+//! alias, through a [`SharedCarrier`], which hands each stream to the host of
+//! the graph the dialer names inside the carrier's encryption (layer_map D6).
 //!
 //! Peers come from a [`PeerSource`] (decision 42): gossip neighbours on the
 //! iroh overlay ([`GossipPeers`]), invitation routes ([`PeerList`]), or a
@@ -34,6 +36,7 @@ mod leg;
 mod local;
 mod peers;
 mod preference;
+mod shared;
 mod status;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -46,6 +49,7 @@ pub use self::host::{SpaceHost, SpaceHostBuilder, SpaceHostError};
 pub use self::peers::AnnouncedPeers;
 pub use self::peers::{GossipPeers, PeerEvent, PeerFeed, PeerList, PeerSource, SpacePeer};
 pub use self::preference::CarrierPreference;
+pub use self::shared::SharedCarrier;
 pub use self::status::{SyncRound, SyncStatus};
 
 pub(crate) use self::lane::{Arrival, Lane, LaneConfig, LaneEntry, MakeSession, SessionRunner};

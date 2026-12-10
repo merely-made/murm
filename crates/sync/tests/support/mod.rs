@@ -9,6 +9,9 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "reticulum")]
+pub mod radio;
+
 use std::collections::HashSet;
 use std::time::Duration;
 

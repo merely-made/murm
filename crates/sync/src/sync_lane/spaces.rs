@@ -182,17 +182,21 @@ impl SyncLane {
     }
 
     /// Dial through Noise, name `lane`, and return the admitted stream with
-    /// the peer it authenticated and the session's context.
+    /// the peer it authenticated and the session's context. `graph`, when
+    /// given, names the graph before the handshake, on a carrier several
+    /// graphs share.
     pub(crate) async fn open_space_noise<T: Transport>(
         &self,
         carrier: &T,
         server: PeerID,
         key: &Ed25519Keypair,
         expected: Option<PeerID>,
+        graph: Option<&[u8; SPACE_ID_LEN]>,
         lane: &[u8; SPACE_ID_LEN],
     ) -> Result<Opened<T::Stream>, SyncLaneError> {
-        let (mut stream, bounds, peer, context) =
-            self.open_noise(carrier, server, key, expected).await?;
+        let (mut stream, bounds, peer, context) = self
+            .open_noise(carrier, server, key, expected, graph)
+            .await?;
         write_name(&mut stream, lane).await?;
         Ok((stream, bounds, peer, context))
     }
@@ -263,7 +267,7 @@ impl SyncLane {
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
         let (stream, bounds, ..) = self
-            .open_space_noise(carrier, server, key, expected, &space)
+            .open_space_noise(carrier, server, key, expected, None, &space)
             .await?;
         Ok(session.run(stream, bounds).await?)
     }

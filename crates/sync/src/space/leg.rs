@@ -15,8 +15,12 @@
 //! table every leg of the host shares. A lane the host does not hold, a peer
 //! the lane's hooks reject, and a duplicate the tie-break drops are refused
 //! alike: the stream closes with no reason.
+//!
+//! A leg on a carrier several graphs share takes no accept loop of its own:
+//! the [`SharedCarrier`] reads the frame that names the graph and hands the
+//! stream here (layer_map, phase Radio keys).
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
@@ -25,20 +29,23 @@ use transport::security::NativeSecured;
 use transport::{AcceptedSession, IngressContext, IrohStream, PeerID, Transport};
 
 use super::BoxedStream;
-use super::host::Dialled;
+use super::host::{Dialled, SpaceHostError};
 use super::lane::{BoxFuture, LaneEntry};
 use super::peers::SpacePeer;
+use super::shared::SharedCarrier;
 use crate::sync_lane::{Named, Opened, SyncLane, SyncLaneError, space_sync_alpn};
 
 /// Longest pause between accept attempts after the carrier fails.
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// What every leg of one host shares: the sync lane and its setup gate, the
-/// lanes joined on the host, and the count of sessions at a door.
+/// lanes joined on the host, the count of sessions at a door, and the frame
+/// that names the host's graph on a shared carrier, if it was given one.
 pub(super) struct Shared {
     pub(super) lane: SyncLane,
     pub(super) lanes: Mutex<std::collections::HashMap<[u8; 32], Weak<dyn LaneEntry>>>,
     pub(super) doors: Semaphore,
+    pub(super) graph: OnceLock<[u8; 32]>,
 }
 
 /// One carrier of a host, whatever its stream type.
@@ -57,6 +64,9 @@ pub(super) trait Leg: Send + Sync {
         peer: SpacePeer,
         lane: [u8; 32],
     ) -> BoxFuture<'_, Result<Dialled, SyncLaneError>>;
+    /// Take this leg's place on a shared carrier, before any leg starts.
+    /// A leg on a carrier of its own has none to take.
+    fn claim(self: Arc<Self>) -> Result<(), SpaceHostError>;
     /// Start accepting on the carrier. The loop stops when the leg is gone.
     fn start(self: Arc<Self>);
 }
@@ -95,6 +105,9 @@ pub(super) struct Carried<C: Transport> {
     name: NameFn<C>,
     open: OpenFn<C>,
     shared: Arc<Shared>,
+    /// The carrier other graphs' hosts share with this one, which accepts
+    /// for it.
+    sharing: Option<SharedCarrier<C>>,
     accept_loop: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
@@ -128,15 +141,34 @@ impl<C: Transport + 'static> Carried<C> {
             open: |leg, peer, lane| {
                 Box::pin(async move {
                     let key = leg.key.as_ref().expect("a Noise leg holds its key");
+                    // A peer whose carrier is bound to another key than the
+                    // one it proves is on a device alias: name the graph.
+                    let graph = leg
+                        .shared
+                        .graph
+                        .get()
+                        .filter(|_| peer.key.is_some_and(|key| key != peer.carrier));
                     leg.shared
                         .lane
-                        .open_space_noise(&*leg.carrier, peer.carrier, key, peer.key, &lane)
+                        .open_space_noise(&*leg.carrier, peer.carrier, key, peer.key, graph, &lane)
                         .await
                 })
             },
             shared,
+            sharing: None,
             accept_loop: Mutex::new(None),
         }
+    }
+
+    /// A Noise leg on a carrier other graphs' hosts share, proving `key`.
+    pub(super) fn shared(
+        sharing: SharedCarrier<C>,
+        key: Ed25519Keypair,
+        shared: Arc<Shared>,
+    ) -> Self {
+        let mut leg = Self::noise(Arc::clone(sharing.carrier()), key, shared);
+        leg.sharing = Some(sharing);
+        leg
     }
 
     /// A leg on the carrier's own proof: the carrier's key is the peer id.
@@ -170,6 +202,7 @@ impl<C: Transport + 'static> Carried<C> {
                 })
             },
             shared,
+            sharing: None,
             accept_loop: Mutex::new(None),
         }
     }
@@ -203,7 +236,22 @@ impl<C: Transport + 'static> Leg for Carried<C> {
         })
     }
 
+    fn claim(self: Arc<Self>) -> Result<(), SpaceHostError> {
+        let Some(sharing) = &self.sharing else {
+            return Ok(());
+        };
+        let frame = *self.shared.graph.get().ok_or(SpaceHostError::NoGraphName)?;
+        if sharing.register(frame, Arc::downgrade(&self)) {
+            Ok(())
+        } else {
+            Err(SpaceHostError::GraphNameTaken)
+        }
+    }
+
     fn start(self: Arc<Self>) {
+        if self.sharing.is_some() {
+            return;
+        }
         let weak = Arc::downgrade(&self);
         let carrier = Arc::clone(&self.carrier);
         let task = tokio::spawn(async move {
@@ -234,7 +282,7 @@ impl<C: Transport + 'static> Leg for Carried<C> {
 
 /// Serve one inbound session: secure, name, check, claim, run. A gated
 /// lane admits the stream and runs the door before it claims.
-async fn inbound<C: Transport + 'static>(
+pub(super) async fn inbound<C: Transport + 'static>(
     leg: Arc<Carried<C>>,
     accepted: AcceptedSession<C::Stream>,
 ) {

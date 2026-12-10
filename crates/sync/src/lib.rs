@@ -31,8 +31,8 @@ pub use murm_overlay::{CarrierHandle, Gossip};
 pub use overlay::{GossipHandle, IrohOverlay, KnownPeer, OverlayHost, sync_overlay_topic};
 pub use space::{
     AfterHandshakeOutcome, CarrierPreference, DocumentGate, GossipPeers, PeerEvent, PeerFeed,
-    PeerList, PeerSource, REDIAL_CEILING, SpaceGate, SpaceHost, SpaceHostBuilder, SpaceHostError,
-    SpacePeer, SyncHooks, SyncHooksList, SyncRound, SyncStatus,
+    PeerList, PeerSource, REDIAL_CEILING, SharedCarrier, SpaceGate, SpaceHost, SpaceHostBuilder,
+    SpaceHostError, SpacePeer, SyncHooks, SyncHooksList, SyncRound, SyncStatus,
 };
 pub use stickleback::JoinError;
 pub use stream_sync::{
