@@ -12,6 +12,13 @@ The sole canonical index for `design_docs/` (core §6 of
   estimates (policy §8).
 - A durable working principle learned in a session is added to this section in
   the same session (policy §10).
+- To check a repository that takes Murm by git against an unpushed Murm tree,
+  patch every package it takes from `merely-made/murm.git` to the local path
+  with `--config patch...` on the command line, never in a committed file, and
+  confirm with `cargo metadata --all-features` that no Murm package still comes
+  from git. Run the untouched baseline the same way first.
+- Where there is no IPv6, every test that binds an iroh endpoint fails with
+  `Failed to bind sockets`. Compare against the baseline before blaming a change.
 
 ## Active docs
 

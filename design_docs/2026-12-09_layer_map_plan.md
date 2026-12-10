@@ -1,6 +1,6 @@
 # Layer map: Murm as the glue
 
-**Status (2026-12-09):** plan. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled, no question open; nothing built. Corrected the same day against source at `e531f0d` (Findings, second block).
+**Status (2026-12-10):** in progress. Supersedes `archive_docs/2026-12-09/2026-12-09_carriers_under_iroh_plan.md`, whose D3 carries over here unchanged and whose D1 and D2 are replaced by layer_map D1 and whose D4 layer_map D3 applies. Seven decisions ruled, no question open. Corrected on 2026-12-09 against source at `e531f0d` (Findings, second block). Step 1, Relay crate, landed on 2026-12-10; its second done-condition is shown only for the gemot tests that bind no iroh endpoint (Progress).
 
 2026-12-09 · Mark
 
@@ -71,7 +71,7 @@ Persona document D72 gives each personal graph its own author key and carrier ke
 | Moves | encrypted QUIC packets, keyed by endpoint id | a stream, end to end Noise + yamux | a stream, under grants and pool budgets |
 | Who can use it | iroh endpoints | libp2p nodes at both ends | Murm hosts in the pool |
 | Default limits | none per circuit | 2 minutes, 128 KiB | owner-set budgets |
-| Crosses carriers | no | yes, in principle | no: one `IrohTransport` for both legs (`crates/murm/src/relay/session.rs:155-162`) |
+| Crosses carriers | no | yes, in principle | no: one `IrohTransport` for both legs (`crates/relay/src/session.rs:164-171`) |
 
 iroh's relay already covers reachability on IP. A libp2p relay would need libp2p at both ends of every circuit. So bridging live streams across carriers is Murm's relay with a leg per carrier (phase Relay), not circuit relay.
 
@@ -271,7 +271,7 @@ Read: `crates/sync/src/space/host.rs`, `space/lane.rs`, `space/peers.rs`, `joine
 
 Read: `crates/relay/src/session.rs` (after step 1), `channel.rs`, `pump.rs`, `budget.rs`; the Relays compared table above.
 
-- `RelayService` takes a carrier for the entry leg and one for the target leg, in place of one `Arc<IrohTransport>` (`session.rs:158`). Budgets and grants do not change.
+- `RelayService` takes a carrier for the entry leg and one for the target leg, in place of one `Arc<IrohTransport>` (`session.rs:167`). Budgets and grants do not change.
 - Land the iroh and Reticulum bridge first, with its test.
 - Add the fact (D7): three values, as holder's `Resolution` has them (`crates/holder/src/pool.rs:24-31`), reported by `Transport::carrier_context()` and on each session's `IngressContext`. The rule then reads both legs: a leg that hides its peer does not bridge to one that shows an address unless the owner allows it.
 - Leave `relay/i2p.rs` as it is. Folding it in changes its two protocol names, and gemot's `i2p_offer.rs` with them; that is a later plan's work.
@@ -421,6 +421,16 @@ Looked into for questions 3 to 7 on 2026-12-09, at the same commits.
 - Personal graphs bind iroh only (`graphshell/host/ports/mere-resident/src/sync/personal_sync_host.rs:415-416`). mere-cli binds iroh, I2P and Reticulum from one derived key (`graphshell/host/ports/mere-cli/src/carriers.rs:72-102`).
 - `Transport::carrier_context()` reports a carrier's facts before any session exists (`crates/transport/src/transport.rs:63-74`). holder's `CarrierClass` also names `NoiseTcp`, `Onion` and `InProcess`, which have no `Transport`.
 
+Learned building step 1 on 2026-12-10, at murm `a5618e8` and gemot `0bb0923`.
+
+- The six relay files moved unchanged but for six `# Errors` doc sections; `Credentials` was murm's only use of `insigne`, so murm's optional `insigne` went with it. Whatever its features, `murm-relay` needs `transport`'s `iroh`, `noise` (the shared gate, `transport::security`, sits under `noise`) and `notochord`.
+- The relay uses `tokio::select!` and `try_join!`, but murm never named tokio's `macros`; it built through feature unification. `murm-relay` names it.
+- `murm-relay` is in the default workspace build, where `murm`'s relay sat behind a feature. So its six public functions without an `# Errors` doc met `missing_errors_doc` for the first time (now written), and it turns on `transport`'s `noise` and `notochord` for `cargo clippy --workspace` and `cargo test --workspace`. That compiles `transport`'s Notochord tests there, and `secure_admission_binding_preserves_carrier_and_binds_real_noise_facts` (`crates/transport/src/noise/tests.rs:100`, 103 lines) now shows a `too_many_lines` warning. Left for step 3, which rewrites that test.
+- gemot's `crates/gemot` no longer takes `murm`; only `crates/commons` does, as a dev-dependency for the cabal fixtures step 2 replaces.
+- Murm has no test that runs `RelayService` or `RelayChannel` over a carrier: its six relay tests drive the budget and the pump on in-memory pipes. The only such test is gemot's `native_two_workers_encrypted_forwarding_failover_and_live_withdrawal`, and every test that binds an iroh endpoint fails where there is no IPv6, before any relay code runs (receipts). The I2P relay is driven over a scripted SAM bridge by gemot's `scripted_sam_two_workers_keep_privacy_profile_and_fail_closed` and `worker_shutdown_drains_a_stalled_secure_setup`.
+- That SAM scenario takes about 14 s of its 15 s timeout on a 4-core host, and under the parallel test runner it and `worker_shutdown_drains_a_stalled_secure_setup` fail on gemot `c278d10` as well. Run gemot's relay tests with `--test-threads=1`.
+- gemot's `main` does not resolve until `murm-relay` is on Murm's `main`. Push Murm first.
+
 ## Progress
 
 2026-12-09: plan filed; carriers_under_iroh archived, D3 carried, D1, D2 and D4 reopened.
@@ -429,6 +439,7 @@ Looked into for questions 3 to 7 on 2026-12-09, at the same commits.
 2026-12-09: Work order added: rules, an order for eight phases, and steps for each.
 2026-12-09: questions 3 to 7 looked into and restated with their options; recommendations on 3 and 5 changed to not now.
 2026-12-09: layer_map D3 to D7 ruled. Phases Radio keys and Reading key added, with steps 9 and 10; Commons is not built.
+2026-12-10: Relay crate (step 1) landed: `crates/relay`, package `murm-relay`, holds the relay, `Admission` and `Credentials`, feature `i2p`; `crates/murm` lost `relay` and `relay-i2p` (murm `a5618e8`), and gemot's relay pools take `murm-relay` (gemot `0bb0923`). gemot's relay host, three relay test modules and `relay-pool` example build; 25 relay tests and the example's 5 pass, and the three that bind an iroh endpoint fail here exactly as on the untouched baseline (no IPv6). They want a run on a host with IPv6 before this done-condition is shown in full.
 
 ## Risks
 
