@@ -528,3 +528,20 @@ The new tests:
 | `cargo check --workspace --all-targets` | exit 0 | exit 0 |
 
 Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed. No real radio was used; Reticulum ran over TCP on loopback.
+
+## 2026-12-10: step 10, Reading key
+
+Commits: murm `29ed53a` (plan: the look, as Findings), then this plan's landing commit. No code changed, in Murm or in any other repository, so no test, clippy or line-ceiling run was taken; the step 9 baseline (`after9`) stands for `ca42c72`.
+
+Read at murm `ca42c72`, and at the `/tmp/rev` reference clones refreshed on 2026-12-10: graphshell `4322447`, turnstone `8ccd71b`, gemot `5410f54`, knot-editor `d0e6069`, mere `651a513`, isocosm `f6bf5d1`, dramatis `614375d`. Nothing was built outside Murm.
+
+Who outside Murm names its readers and servers, by `grep -rln <name> --include=*.rs --include=Cargo.toml graphshell turnstone gemot knot-editor mere isocosm`, outside `target/`:
+
+| Name | Files |
+| --- | --- |
+| `P2pandaAdapter`, `TransportAdapter`, `NoiseTcpAdapter`, `reticulum_adapter` | 0 |
+| `AnnouncedPeers`, `public_space_alpn`, `key_alpn` | 0 |
+| `murm_holder`, `murm-holder`, `HolderNode` | 0 |
+| `murm_resolve`, `murm-resolve` | 4, all in gemot's `crates/site-host`: `Cargo.toml`, `src/lib.rs`, `src/release_address.rs`, `tests/release_address.rs` |
+
+Where each host binds its endpoints, by `grep -rn "builder_for\|builder_from_seed_ref\|IrohTransport::builder(\|IrohOverlay::builder\|OverlayHost::bind\|UnassociatedKeypair"` in each clone, each hit outside tests read to its key's source (Findings).
