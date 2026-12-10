@@ -15,9 +15,9 @@
 //! routing per-conversation operations to the backend that owns each.
 //!
 //! The core (this model + the trait) is WASM-clean: no egui, no tokio runtime, no
-//! platform I/O, testable without booting a host. The concrete backends live
-//! behind features — `murm-adapter` and `misfin-adapter` — because they pull
-//! async transports a wasm build of the bare model should not.
+//! platform I/O, testable without booting a host. The concrete backend lives
+//! behind a feature, `misfin-adapter`, because it pulls an async server a wasm
+//! build of the bare model should not.
 //!
 //! ```
 //! # use comms::Comms;
@@ -40,9 +40,6 @@ pub mod pane;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod in_memory;
-
-#[cfg(feature = "murm-adapter")]
-pub mod murm_adapter;
 
 #[cfg(feature = "misfin-adapter")]
 pub mod misfin_adapter;

@@ -27,12 +27,12 @@ use crate::{AcceptedSession, Alpn, OutboundSession, PeerID, TransportError};
 /// tests:
 ///
 /// ```ignore
-/// async fn open_cable_stream<T: Transport>(
+/// async fn open_sync_stream<T: Transport>(
 ///     transport: &T,
 ///     peer: PeerID,
 /// ) -> Result<T::Stream, TransportError> {
 ///     transport
-///         .connect(peer, Alpn::new("mere/cable/v1"))
+///         .connect(peer, Alpn::new("murm/sync/v1"))
 ///         .await
 /// }
 /// ```
@@ -131,10 +131,10 @@ pub trait Transport: Send + Sync {
     /// it is never filled from application bytes.
     ///
     /// ```ignore
-    /// let alpn = Alpn::new("mere/cable/v1");
+    /// let alpn = Alpn::new("murm/sync/v1");
     /// loop {
     ///     let session = transport.accept(alpn.clone()).await?;
-    ///     tokio::spawn(handle_cable_stream(session.stream));
+    ///     tokio::spawn(handle_sync_stream(session.stream));
     /// }
     /// ```
     fn accept(

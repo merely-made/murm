@@ -7,8 +7,8 @@
 //! Catch-up sync over any carrier, set up through the shared security gate.
 //!
 //! A [`SyncLane`] is `murm-sync`'s carrier-neutral [`StreamSession`] behind the
-//! same setup discipline as Murm's session lane: one reservation from the
-//! lane's [`SetupGate`] before any untrusted byte, one deadline through
+//! shared gate's setup discipline: one reservation from the lane's
+//! [`SetupGate`] before any untrusted byte, one deadline through
 //! establishment and security, and a stream whose setup budgets last until the
 //! owner admits the peer. The owner picks the profile by the method called:
 //! native iroh security on the iroh carrier, Noise on every other ordered

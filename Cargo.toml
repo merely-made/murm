@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/murm", "crates/relay", "crates/murm-i2p", "crates/holder", "crates/resolve", "crates/comms", "crates/sync", "crates/overlay", "crates/transport", "crates/webrtc-carrier", "crates/ocapn"]
+members = ["crates/relay", "crates/murm-i2p", "crates/holder", "crates/resolve", "crates/comms", "crates/sync", "crates/overlay", "crates/transport", "crates/webrtc-carrier", "crates/ocapn"]
 
 [workspace.package]
 version = "0.0.1"
@@ -12,7 +12,6 @@ repository = "https://github.com/merely-made/murm"
 [workspace.dependencies]
 murm-sync = { version = "0.0.1", path = "crates/sync" }
 murm-overlay = { version = ">=0.0.1", path = "crates/overlay" }
-murm-relay = { version = "0.0.1", path = "crates/relay" }
 transport = { package = "mere-transport", version = "0.0.2", path = "crates/transport" }
 retinue = { version = ">=0.3.0", git = "https://github.com/merely-made/retinue.git", branch = "main" }
 blake3 = "1"
@@ -24,7 +23,6 @@ insigne = { package = "insigne", version = ">=0.0.2", git = "https://github.com/
 notochord = { package = "notochord", version = ">=0.1.1", git = "https://github.com/merely-made/dramatis.git", branch = "main" }
 muniment = { package = "muniment", version = ">=0.2", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 stickleback = { package = "stickleback", version = "0.4", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
-proofs = { package = "mere-proofs", version = "0.1.0", git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 
 # Root patches keep one supplier source and type identity across the graph.
 [patch.crates-io]

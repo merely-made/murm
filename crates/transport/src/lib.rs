@@ -18,9 +18,9 @@
 //!   raw Ed25519 seed. The same signing key determines the [`PeerID`].
 //! - **Streams are byte-oriented**: the [`Transport::Stream`] associated
 //!   type is `AsyncRead + AsyncWrite`, so consumers can layer their own
-//!   framing (Cable's p2panda operations, MLS's TLS-style, etc.) on top.
+//!   framing (a space's p2panda operations, MLS's TLS-style, etc.) on top.
 //! - **ALPNs are explicit**: each protocol registers its own ALPN string
-//!   (`mere/cable/v1`, `mere/coop/v1`, etc.) so multiple protocols can share
+//!   (`murm/sync/v1`, `mere/coop/v1`, etc.) so multiple protocols can share
 //!   one peer connection without ambiguity.
 //! - **Generic over implementation**: consumers take `T: Transport` rather
 //!   than `Box<dyn Transport>`, so the same code works against real iroh in
@@ -37,8 +37,8 @@
 //!
 //! ## Consumers
 //!
-//! - [`murm`](https://crates.io/crates/murm) — Cable rides on transport
-//!   streams (per inherited Cable spec §2.1)
+//! - [`murm-sync`](https://crates.io/crates/murm-sync) — a space's sync rides
+//!   on transport streams
 //! - [`gemot`](https://crates.io/crates/gemot) — community/federation
 //!   sync (planned)
 //! - Future: [`eidetic`](https://crates.io/crates/eidetic) sync, co-op session orchestration
@@ -143,9 +143,9 @@ mod tests {
 
     #[test]
     fn alpn_from_str_round_trips() {
-        let alpn = Alpn::new("mere/cable/v1");
-        assert_eq!(alpn.as_bytes(), b"mere/cable/v1");
-        assert_eq!(alpn.len(), 13);
+        let alpn = Alpn::new("murm/sync/v1");
+        assert_eq!(alpn.as_bytes(), b"murm/sync/v1");
+        assert_eq!(alpn.len(), 12);
         assert!(!alpn.is_empty());
     }
 
@@ -159,8 +159,8 @@ mod tests {
     #[test]
     fn alpn_equality_and_hashing() {
         use std::collections::HashSet;
-        let a = Alpn::new("mere/cable/v1");
-        let b = Alpn::new("mere/cable/v1");
+        let a = Alpn::new("murm/sync/v1");
+        let b = Alpn::new("murm/sync/v1");
         let c = Alpn::new("mere/coop/v1");
         assert_eq!(a, b);
         assert_ne!(a, c);

@@ -30,7 +30,7 @@ fn iface_client(port: u16) -> ReticulumInterface {
 
 #[tokio::test]
 async fn derived_identity_is_stable_and_peer_id_matches() {
-    let alpn = Alpn::new("mere/cable/v1");
+    let alpn = Alpn::new("murm/sync/v1");
     let kp = Ed25519Keypair::from_seed([7u8; 32]);
     let expected = PeerID::from_public_key(kp.public_key());
 
@@ -121,7 +121,7 @@ async fn accept_unregistered_alpn_errors() {
     let kp = Ed25519Keypair::from_seed([9u8; 32]);
     let t = ReticulumTransport::builder(&kp)
         .network_stamps(crate::NetworkStampPolicy::rns_1_6_0())
-        .alpns(vec![Alpn::new("mere/cable/v1")])
+        .alpns(vec![Alpn::new("murm/sync/v1")])
         .bind()
         .await
         .expect("bind");
@@ -132,7 +132,7 @@ async fn accept_unregistered_alpn_errors() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bilateral_round_trip_over_tcp_loopback() {
-    let alpn = Alpn::new("mere/cable/v1");
+    let alpn = Alpn::new("murm/sync/v1");
     let port = 47_811u16;
 
     let server_kp = Ed25519Keypair::from_seed([1u8; 32]);
@@ -217,7 +217,7 @@ async fn bilateral_round_trip_over_tcp_loopback() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn bilateral_round_trip_over_attached_packet_interfaces() {
-    let alpn = Alpn::new("mere/cable/v1");
+    let alpn = Alpn::new("murm/sync/v1");
 
     let server_kp = Ed25519Keypair::from_seed([3u8; 32]);
     let client_kp = Ed25519Keypair::from_seed([4u8; 32]);
@@ -323,8 +323,8 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
 /// hash is taken over) is the same dotted string the single-aspect mapping produced.
 #[test]
 fn alpn_segments_map_to_aspects_with_the_same_expanded_name() {
-    let name = super::destination_name_for_alpn(&Alpn::new("mere/cable/v1"));
-    assert_eq!(name.expanded(), "mere.cable.v1");
+    let name = super::destination_name_for_alpn(&Alpn::new("murm/sync/v1"));
+    assert_eq!(name.expanded(), "murm.sync.v1");
     let name = super::destination_name_for_alpn(&Alpn::new("mere/murm/v1"));
     assert_eq!(name.expanded(), "mere.murm.v1");
 }

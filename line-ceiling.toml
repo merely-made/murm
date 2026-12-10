@@ -2,14 +2,6 @@
 ceiling = 600
 
 [[exception]]
-path = "crates/murm/src/conversation_engine.rs"
-reason = "Native conversation runtime over [crate::ConversationStore]. Existing source-size debt; a responsibility split must preserve ConversationRefresh, CabalHistory, ConversationEngine and existing module visibility."
-
-[[exception]]
-path = "crates/murm/src/lib.rs"
-reason = "Murm Direct peer-to-peer conversation service for the mere browser. Existing source-size debt; a responsibility split must preserve Murm and existing module visibility."
-
-[[exception]]
 path = "crates/ocapn/src/session.rs"
 reason = "Session. Existing source-size debt; a responsibility split must preserve SessionConfig, Shared, CapInner and existing module visibility."
 

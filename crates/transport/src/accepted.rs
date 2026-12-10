@@ -262,7 +262,7 @@ mod tests {
     fn authenticated_only_when_a_peer_is_present() {
         let authed = AcceptedSession::new(
             (),
-            Alpn::new("mere/cable/v1"),
+            Alpn::new("murm/sync/v1"),
             Some(peer()),
             IngressContext::iroh(),
         );
@@ -270,7 +270,7 @@ mod tests {
 
         let anonymous = AcceptedSession::new(
             (),
-            Alpn::new("mere/cable/v1"),
+            Alpn::new("murm/sync/v1"),
             None,
             IngressContext::reticulum(IngressInterfaceId(3), [0xab; 16]),
         );
@@ -310,7 +310,7 @@ mod tests {
     fn a_webrtc_session_reports_no_transport_authentication() {
         let session = AcceptedSession::new(
             (),
-            Alpn::new("mere/cable/v1"),
+            Alpn::new("murm/sync/v1"),
             None,
             IngressContext::webrtc([0x42; 16]),
         );

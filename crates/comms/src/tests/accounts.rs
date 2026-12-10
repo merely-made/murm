@@ -56,7 +56,8 @@ async fn same_protocol_accounts_route_by_stable_owner_in_either_registration_ord
 #[tokio::test]
 async fn unresolved_or_ambiguous_accounts_refuse_before_backend_effects() {
     let (comms, alice, bob) = two_route_accounts(false);
-    let unknown = ConversationId::for_account(ProtocolKind::Murm, "missing", "same-native-key");
+    let unknown =
+        ConversationId::for_account(ProtocolKind::CommonsChat, "missing", "same-native-key");
     assert!(matches!(
         comms.messages(&unknown).await,
         Err(AdapterError::UnknownAccount(_))
@@ -84,18 +85,18 @@ async fn unresolved_or_ambiguous_accounts_refuse_before_backend_effects() {
         Err(AdapterError::Unsupported(_))
     ));
 
-    let legacy = ConversationId::new(ProtocolKind::Murm, "same-native-key");
+    let legacy = ConversationId::new(ProtocolKind::CommonsChat, "same-native-key");
     assert_eq!(
         comms.messages(&legacy).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     );
     assert!(matches!(
         comms.send(&Draft::reply_to(legacy.clone())).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     ));
     assert_eq!(
         comms.delivery_status(&legacy, &MessageId("m".into())).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     );
 
     for effects in [&alice, &bob] {
@@ -112,18 +113,18 @@ async fn duplicate_explicit_account_registration_is_ambiguous() {
     let comms = Comms::new()
         .with_account("duplicate", Box::new(first))
         .with_account("duplicate", Box::new(second));
-    let id = ConversationId::for_account(ProtocolKind::Murm, "duplicate", "same-native-key");
+    let id = ConversationId::for_account(ProtocolKind::CommonsChat, "duplicate", "same-native-key");
     assert_eq!(
         comms.messages(&id).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     );
     assert_eq!(
         comms.send(&Draft::reply_to(id.clone())).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     );
     assert_eq!(
         comms.delivery_status(&id, &MessageId("m".into())).await,
-        Err(AdapterError::AmbiguousAccount(ProtocolKind::Murm))
+        Err(AdapterError::AmbiguousAccount(ProtocolKind::CommonsChat))
     );
     assert_eq!(first_effects.reads.load(Ordering::SeqCst), 0);
     assert_eq!(second_effects.reads.load(Ordering::SeqCst), 0);

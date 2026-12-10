@@ -10,7 +10,7 @@ streams between known peers, exposes content-addressed blob storage (BLAKE3 via
 as a generic parameter rather than a `Box<dyn Transport>`.
 
 Consumers layer their own framing on the byte stream. Each protocol registers
-its own ALPN string (`mere/cable/v1`, `mere/coop/v1`, and so on) so several
+its own ALPN string (`murm/sync/v1`, `mere/coop/v1`, and so on) so several
 protocols share one peer connection.
 
 ## Public surface
@@ -201,8 +201,8 @@ so a bare `cargo test -p mere-transport` skips it.
 
 ## Consumers
 
-- `murm` opens a stream per cabal, carries signed p2panda-core operations over
-  it, and reconciles the log over gossip plus LogSync.
+- `murm-sync` carries a space's signed p2panda-core operations over transport
+  streams, catch-up and live, through `StreamSync`.
 - `gemot` uses transport streams and gossip topics for moot-scoped event sync.
 - `mesh` rides the carrier and `murm-sync`'s overlay for its sync lane.
 - `commons-spine` depends on it with `reticulum` enabled.
@@ -217,7 +217,7 @@ both memory- and disk-backed `BlobStore` are in place. The `reticulum`,
 `noise`, and `notochord` lanes are present behind their features, default-off.
 Production discovery wiring continues to land.
 
-Protocol semantics (the cabal log, folds, tiers) live above this crate.
+Protocol semantics (a space's log, folds, tiers) live above this crate.
 
 ## License
 

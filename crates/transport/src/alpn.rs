@@ -12,7 +12,7 @@
 ///
 /// Mere uses a hierarchical naming convention:
 ///
-/// - `mere/cable/v1` — Cable bilateral chat
+/// - `murm/sync/v1` — a space's catch-up and live sync (`murm-sync`)
 /// - `mere/coop/v1` — co-op session presence
 /// - `mere/mls/v1` — future MLS bilateral E2EE chat
 /// - `mere/community/v1` — future gemot federation

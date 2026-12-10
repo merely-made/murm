@@ -29,7 +29,7 @@ async fn gossip_propagates_ops_between_subscribed_peers() {
     delivered(
         &alice_handle,
         &bob_handle,
-        b"a synced cabal operation",
+        b"a synced space operation",
         "bob receiving alice's broadcast",
     )
     .await;

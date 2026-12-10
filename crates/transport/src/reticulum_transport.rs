@@ -33,9 +33,9 @@
 //!
 //! ## ALPN mapping
 //!
-//! `mere/cable/v1` maps to `DestinationName::new("mere", ["cable", "v1"])`: the first
+//! `murm/sync/v1` maps to `DestinationName::new("murm", ["sync", "v1"])`: the first
 //! path segment is the Reticulum app name, the rest are its aspects. The expanded name
-//! is `mere.cable.v1`, so the destination hash is the one RNS derives.
+//! is `murm.sync.v1`, so the destination hash is the one RNS derives.
 //!
 //! [`retinue`]: https://github.com/merely-made/murm
 
@@ -374,8 +374,8 @@ fn register_announced(
 }
 
 /// Map an ALPN string to a retinue destination name: the first `/`-segment is the
-/// app name, the rest are aspects (`mere/cable/v1` -> `("mere", ["cable", "v1"])`).
-/// Separate aspects expand to the same `mere.cable.v1` as one dotted aspect did, and RNS
+/// app name, the rest are aspects (`murm/sync/v1` -> `("murm", ["sync", "v1"])`).
+/// Separate aspects expand to the same `murm.sync.v1` as one dotted aspect did, and RNS
 /// (and retinue from 0.3.1) refuse a dot inside an aspect.
 fn destination_name_for_alpn(alpn: &Alpn) -> DestinationName {
     let text = String::from_utf8_lossy(alpn.as_bytes());

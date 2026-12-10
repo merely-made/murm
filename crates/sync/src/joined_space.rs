@@ -15,7 +15,7 @@
 //! ## Type shape
 //!
 //! Generic over the extensions `E` only. The store and log-id types are
-//! erased at construction, so a holder names `JoinedSpace<CabalExt>`. A
+//! erased at construction, so a holder names `JoinedSpace<GroupKeyExt>`. A
 //! store that serves every log id cannot fix `L`, so a call site pins it:
 //! `JoinedSpace::join::<_, u64, _, _>(…)`.
 //!

@@ -6,7 +6,7 @@
 
 //! The host-neutral comms model: the shapes the pane renders, independent of any
 //! backend. A [`ProtocolAdapter`](crate::ProtocolAdapter) turns a concrete
-//! backend (a misfin mailbox, a murm cabal) into these.
+//! backend (a misfin mailbox) into these.
 //!
 //! The split mirrors mail: a [`Conversation`] is lightweight metadata for the
 //! list, and [`Message`]s are loaded on demand when a conversation is opened.
@@ -20,8 +20,6 @@ pub enum ProtocolKind {
     /// Misfin (gemini-style mail). The default for a fresh new-message form.
     #[default]
     Misfin,
-    /// Murm's invited conversations (murmurs).
-    Murm,
     /// Commons' retained encrypted chat, projected under Moot authority.
     /// This names the record grammar, independently of its carriage.
     CommonsChat,
@@ -59,8 +57,8 @@ impl From<&str> for AccountId {
 }
 
 /// A party in a conversation — you or a peer. `address` is the backend-native
-/// identifier (a misfin `mailbox@host`, a murm author key as hex); `display_name`
-/// is the human label when one is known.
+/// identifier (a misfin `mailbox@host`); `display_name` is the human label when
+/// one is known.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub protocol: ProtocolKind,
@@ -92,8 +90,8 @@ impl Identity {
 
 /// A stable, protocol and optionally account-qualified conversation identifier.
 /// `key` is the backend's own handle for the thread: a misfin correspondent
-/// addr-spec or an exact murm cabal/channel address. Account scope is routing
-/// metadata and never changes that backend-native key.
+/// addr-spec. Account scope is routing metadata and never changes that
+/// backend-native key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ConversationId {
     pub protocol: ProtocolKind,
@@ -159,8 +157,8 @@ pub fn misfin_correspondent(address: &str) -> Option<&str> {
 }
 
 /// A message identifier, unique within its conversation. Opaque and
-/// adapter-defined (a misfin sequence, a murm post id as hex) so consumers can
-/// dedup and address messages without knowing the backend.
+/// adapter-defined (a misfin sequence) so consumers can dedup and address
+/// messages without knowing the backend.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MessageId(pub String);
 
@@ -244,7 +242,7 @@ impl DeliveryStatus {
 pub enum MessageBody {
     /// Gemtext (`text/gemini`) — misfin gemmail bodies; render with nematic.
     Gemtext(String),
-    /// Plain text — murm post text.
+    /// Plain text — chat message text.
     PlainText(String),
 }
 
@@ -264,11 +262,11 @@ pub struct Message {
     pub author: Identity,
     pub body: MessageBody,
     /// A subject line when the backend carries one (misfin gemmail); `None` for
-    /// backends without subjects (murm).
+    /// backends without subjects (chat).
     pub subject: Option<String>,
     /// Delivery / authoring time, **unix milliseconds**. Adapters normalize their
-    /// native units (misfin seconds, murm milliseconds) to ms. `None` when the
-    /// backend gives no timestamp.
+    /// native units (misfin seconds) to ms. `None` when the backend gives no
+    /// timestamp.
     pub timestamp_ms: Option<u64>,
     pub direction: Direction,
 }
@@ -279,7 +277,7 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: ConversationId,
-    /// The label for the list row: a correspondent address, a cabal name.
+    /// The label for the list row: a correspondent address, a group's name.
     pub title: String,
     /// Known participants (excluding or including self is the adapter's call;
     /// document per adapter). May be empty when the backend doesn't enumerate

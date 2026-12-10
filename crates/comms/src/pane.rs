@@ -70,13 +70,13 @@ impl Default for DockState {
 }
 
 /// The compose-new form's state: which protocol to send over, the recipient
-/// (a misfin `mailbox@host`; ignored for murm, which targets the cabal), and the
-/// body. The host owns the live editing buffers and syncs them in on send.
+/// (a misfin `mailbox@host`), and the body. The host owns the live editing
+/// buffers and syncs them in on send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewMessageForm {
     /// The protocol the new message is sent over.
     pub protocol: ProtocolKind,
-    /// The recipient address (misfin `mailbox@host`). Unused for murm.
+    /// The recipient address (misfin `mailbox@host`).
     pub to: String,
     /// The message body.
     pub body: String,
@@ -130,9 +130,6 @@ pub struct CommsPane {
     /// This install's misfin receive address (`me@<host>`), surfaced so the user
     /// knows where peers send to reach them. `None` until the host reports it.
     pub misfin_address: Option<String>,
-    /// This install's cabal join ticket, to share with a peer so they can join the
-    /// cabal. `None` until the networked cabal is up.
-    pub cabal_ticket: Option<String>,
 }
 
 impl CommsPane {
@@ -243,18 +240,16 @@ impl CommsPane {
         }
     }
 
-    /// Record this install's connect info from the host: the misfin receive address
-    /// and (when up) the cabal join ticket.
-    pub fn set_identity(&mut self, misfin_address: String, cabal_ticket: Option<String>) {
+    /// Record this install's connect info from the host: the misfin receive
+    /// address.
+    pub fn set_identity(&mut self, misfin_address: String) {
         self.misfin_address = Some(misfin_address);
-        self.cabal_ticket = cabal_ticket;
     }
 
     /// Explicitly unbind this identity and forget its transient compose state.
     /// A temporary transport outage should preserve drafts and report a failure.
     pub fn clear_identity(&mut self) {
         self.misfin_address = None;
-        self.cabal_ticket = None;
         self.send_status = None;
         self.clear_selection();
         self.drafts.clear();
@@ -354,7 +349,7 @@ mod tests {
 
     fn conversation(key: &str, last: u64) -> Conversation {
         Conversation {
-            id: ConversationId::new(ProtocolKind::Murm, key),
+            id: ConversationId::new(ProtocolKind::CommonsChat, key),
             title: key.to_string(),
             participants: Vec::new(),
             last_activity_ms: Some(last),
@@ -365,7 +360,7 @@ mod tests {
     fn message(id: &str, body: &str) -> Message {
         Message {
             id: MessageId(id.to_string()),
-            author: Identity::new(ProtocolKind::Murm, "peer"),
+            author: Identity::new(ProtocolKind::CommonsChat, "peer"),
             body: MessageBody::PlainText(body.to_string()),
             subject: None,
             timestamp_ms: Some(1),
@@ -391,7 +386,7 @@ mod tests {
         assert!(pane.begin_thread_load().is_none());
         assert!(pane.thread.is_empty());
 
-        let id = ConversationId::new(ProtocolKind::Murm, "abc");
+        let id = ConversationId::new(ProtocolKind::CommonsChat, "abc");
         pane.select(id.clone());
         assert_eq!(pane.selected(), Some(&id));
         assert_eq!(pane.draft.conversation, Some(id));
@@ -405,7 +400,7 @@ mod tests {
     #[test]
     fn set_inbox_drops_a_selection_that_vanished() {
         let mut pane = CommsPane::new();
-        pane.select(ConversationId::new(ProtocolKind::Murm, "gone"));
+        pane.select(ConversationId::new(ProtocolKind::CommonsChat, "gone"));
         pane.set_inbox(Inbox {
             conversations: vec![conversation("still-here", 10)],
             failures: Vec::new(),
@@ -420,7 +415,7 @@ mod tests {
     #[test]
     fn set_inbox_keeps_a_selection_that_remains() {
         let mut pane = CommsPane::new();
-        let id = ConversationId::new(ProtocolKind::Murm, "keep");
+        let id = ConversationId::new(ProtocolKind::CommonsChat, "keep");
         pane.select(id.clone());
         pane.set_inbox(Inbox {
             conversations: vec![conversation("keep", 10), conversation("other", 5)],
@@ -455,7 +450,7 @@ mod tests {
         let mut misfin_row = conversation("ana@example.test", 10);
         misfin_row.id = ana.clone();
         pane.set_inbox(Inbox {
-            // A murm conversation keyed the same is not a misfin correspondent.
+            // A chat conversation keyed the same is not a misfin correspondent.
             conversations: vec![conversation("ana@example.test", 20), misfin_row],
             failures: Vec::new(),
         });
@@ -467,7 +462,7 @@ mod tests {
     fn draft_send_readiness_and_clear() {
         let mut pane = CommsPane::new();
         assert!(!pane.can_send(), "no target, no body");
-        pane.select(ConversationId::new(ProtocolKind::Murm, "abc"));
+        pane.select(ConversationId::new(ProtocolKind::CommonsChat, "abc"));
         assert!(!pane.can_send(), "target but empty body");
         pane.set_draft_body("hello");
         assert!(pane.can_send());
@@ -475,7 +470,7 @@ mod tests {
         assert!(!pane.can_send(), "body cleared after send");
         assert_eq!(
             pane.draft.conversation,
-            Some(ConversationId::new(ProtocolKind::Murm, "abc"))
+            Some(ConversationId::new(ProtocolKind::CommonsChat, "abc"))
         );
     }
 
@@ -509,8 +504,10 @@ mod tests {
     #[test]
     fn account_qualified_conversations_keep_same_native_key_drafts_separate() {
         let mut pane = CommsPane::new();
-        let first = ConversationId::for_account(ProtocolKind::Murm, "account-a", "shared-key");
-        let second = ConversationId::for_account(ProtocolKind::Murm, "account-b", "shared-key");
+        let first =
+            ConversationId::for_account(ProtocolKind::CommonsChat, "account-a", "shared-key");
+        let second =
+            ConversationId::for_account(ProtocolKind::CommonsChat, "account-b", "shared-key");
         pane.select(first.clone());
         pane.set_draft_body("first account draft");
         pane.select(second.clone());

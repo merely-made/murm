@@ -8,9 +8,9 @@
 //!
 //! [`MemoryTransport`] connects two simulated peers via tokio
 //! [`DuplexStream`]s, with per-ALPN channels lazily created. It's the
-//! test fixture for protocol-level integration tests in `murm`,
-//! `murm`, and elsewhere — exercise full Cable (or future protocol)
-//! flows between two peers without bringing up real iroh / network I/O.
+//! test fixture for protocol-level integration tests in `murm-sync`
+//! and elsewhere — exercise full protocol flows between two peers
+//! without bringing up real iroh / network I/O.
 //!
 //! ## Status
 //!
@@ -39,7 +39,7 @@
 //! );
 //!
 //! let (alice, bob) = MemoryTransport::pair(alice_id, bob_id);
-//! let alpn = Alpn::new("mere/cable/v1");
+//! let alpn = Alpn::new("murm/sync/v1");
 //!
 //! let connect_fut = alice.connect(bob_id, alpn.clone());
 //! let accept_fut = bob.accept(alpn);
@@ -325,19 +325,19 @@ mod tests {
         let (alice_id, bob_id) = alice_bob_ids();
         let (alice, bob) = MemoryTransport::pair(alice_id, bob_id);
 
-        let cable_alpn = Alpn::new("mere/cable/v1");
+        let sync_alpn = Alpn::new("murm/sync/v1");
         let coop_alpn = Alpn::new("mere/coop/v1");
 
-        // Alice connects on Cable; bob accepts on Cable.
-        let cable_pair = tokio::join!(
-            alice.connect(bob_id, cable_alpn.clone()),
-            bob.accept(cable_alpn.clone())
+        // Alice connects on sync; bob accepts on sync.
+        let sync_pair = tokio::join!(
+            alice.connect(bob_id, sync_alpn.clone()),
+            bob.accept(sync_alpn.clone())
         );
-        assert!(cable_pair.0.is_ok());
-        assert!(cable_pair.1.is_ok());
+        assert!(sync_pair.0.is_ok());
+        assert!(sync_pair.1.is_ok());
 
         // Alice connects on co-op; bob accepts on co-op. Independent
-        // channel — doesn't interact with the Cable streams above.
+        // channel — doesn't interact with the sync streams above.
         let coop_pair = tokio::join!(
             alice.connect(bob_id, coop_alpn.clone()),
             bob.accept(coop_alpn.clone())

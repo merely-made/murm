@@ -6,9 +6,9 @@
 
 //! The seam between the comms model and a backend.
 //!
-//! A [`ProtocolAdapter`] presents one backend (a misfin mailbox, a murm cabal
-//! set) as conversations, messages, and an identity, and accepts a [`Draft`] to
-//! send. [`Comms`](crate::Comms) holds a set of adapters and merges them into one
+//! A [`ProtocolAdapter`] presents one backend (a misfin mailbox) as
+//! conversations, messages, and an identity, and accepts a [`Draft`] to send.
+//! [`Comms`](crate::Comms) holds a set of adapters and merges them into one
 //! unified view, routing per-conversation operations by protocol and registered
 //! account identity while passing backend-native conversation IDs to adapters.
 //!
@@ -61,7 +61,7 @@ impl std::error::Error for AdapterError {}
 
 /// One backend, presented as comms conversations.
 ///
-/// Implementors own a backend handle (a `MailboxStore`, a `CabalHandle`) and
+/// Implementors own a backend handle (a `MailboxStore`) and
 /// shape its data into the host-neutral model. Methods that touch the network or
 /// disk are `async`.
 #[async_trait]

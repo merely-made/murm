@@ -134,8 +134,8 @@ fn conversation(
     }
 }
 
-/// A misfin-style receive-only backend with two conversations, and a murm-style
-/// sending backend with one. The murm conversation is the most recent.
+/// A misfin-style receive-only backend with two conversations, and a chat
+/// sending backend with one. The chat conversation is the most recent.
 fn two_backends() -> Comms {
     let peer = identity(ProtocolKind::Misfin, "ana@example.test");
     let misfin = InMemoryAdapter::new(
@@ -152,20 +152,20 @@ fn two_backends() -> Comms {
         vec![],
     );
 
-    let murm = InMemoryAdapter::new(
-        ProtocolKind::Murm,
-        identity(ProtocolKind::Murm, "cabal-self"),
+    let chat = InMemoryAdapter::new(
+        ProtocolKind::CommonsChat,
+        identity(ProtocolKind::CommonsChat, "chat-self"),
     )
     .with_conversation(
         conversation(
-            ProtocolKind::Murm,
-            "cabal-abc",
-            "Project cabal",
+            ProtocolKind::CommonsChat,
+            "chat-abc",
+            "Project chat",
             Some(5_000),
         ),
         vec![sample_message(
             "p1",
-            identity(ProtocolKind::Murm, "peer-key"),
+            identity(ProtocolKind::CommonsChat, "peer-key"),
             "hi over gossip",
             5_000,
         )],
@@ -173,7 +173,7 @@ fn two_backends() -> Comms {
 
     Comms::new()
         .with_adapter(Box::new(misfin))
-        .with_adapter(Box::new(murm))
+        .with_adapter(Box::new(chat))
 }
 
 #[tokio::test]
@@ -185,20 +185,20 @@ async fn inbox_merges_and_recency_sorts_across_backends() {
         .iter()
         .map(|c| c.title.as_str())
         .collect();
-    // Most recent first: murm (5000), misfin Bo (3000), misfin Ana (1000).
-    assert_eq!(titles, vec!["Project cabal", "Bo", "Ana"]);
+    // Most recent first: chat (5000), misfin Bo (3000), misfin Ana (1000).
+    assert_eq!(titles, vec!["Project chat", "Bo", "Ana"]);
 }
 
 #[tokio::test]
 async fn messages_route_to_the_owning_backend() {
     let comms = two_backends();
 
-    let murm_msgs = comms
-        .messages(&ConversationId::new(ProtocolKind::Murm, "cabal-abc"))
+    let chat_msgs = comms
+        .messages(&ConversationId::new(ProtocolKind::CommonsChat, "chat-abc"))
         .await
         .unwrap();
-    assert_eq!(murm_msgs.len(), 1);
-    assert_eq!(murm_msgs[0].body.text(), "hi over gossip");
+    assert_eq!(chat_msgs.len(), 1);
+    assert_eq!(chat_msgs[0].body.text(), "hi over gossip");
 
     let misfin_msgs = comms
         .messages(&ConversationId::new(
@@ -214,7 +214,10 @@ async fn messages_route_to_the_owning_backend() {
 async fn messages_for_unknown_conversation_is_not_found() {
     let comms = two_backends();
     let result = comms
-        .messages(&ConversationId::new(ProtocolKind::Murm, "no-such-cabal"))
+        .messages(&ConversationId::new(
+            ProtocolKind::CommonsChat,
+            "no-such-chat",
+        ))
         .await;
     assert_eq!(result, Err(AdapterError::NotFound));
 }
@@ -223,15 +226,15 @@ async fn messages_for_unknown_conversation_is_not_found() {
 async fn send_routes_by_protocol_and_respects_capability() {
     let comms = two_backends();
 
-    // Murm backend can send.
+    // The chat backend can send.
     let sent = comms
         .send(&Draft::reply_to(ConversationId::new(
-            ProtocolKind::Murm,
-            "cabal-abc",
+            ProtocolKind::CommonsChat,
+            "chat-abc",
         )))
         .await
         .unwrap();
-    assert_eq!(sent, MessageId("cabal-abc:cabal-self".to_string()));
+    assert_eq!(sent, MessageId("chat-abc:chat-self".to_string()));
 
     // Misfin backend here is receive-only.
     let receive_only = comms
@@ -245,10 +248,10 @@ async fn send_routes_by_protocol_and_respects_capability() {
 
 #[tokio::test]
 async fn operations_on_an_unregistered_protocol_are_unsupported() {
-    // A Comms with only a murm adapter: misfin operations have no backend.
+    // A Comms with only a chat adapter: misfin operations have no backend.
     let comms = Comms::new().with_adapter(Box::new(InMemoryAdapter::new(
-        ProtocolKind::Murm,
-        identity(ProtocolKind::Murm, "self"),
+        ProtocolKind::CommonsChat,
+        identity(ProtocolKind::CommonsChat, "self"),
     )));
     let result = comms
         .messages(&ConversationId::new(ProtocolKind::Misfin, "x@y"))
@@ -261,7 +264,7 @@ async fn identities_lists_one_per_backend() {
     let ids = two_backends().identities();
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0].protocol, ProtocolKind::Misfin);
-    assert_eq!(ids[1].protocol, ProtocolKind::Murm);
+    assert_eq!(ids[1].protocol, ProtocolKind::CommonsChat);
 }
 
 #[derive(Default)]
@@ -280,11 +283,11 @@ struct RouteProbe {
 #[async_trait]
 impl ProtocolAdapter for RouteProbe {
     fn protocol(&self) -> ProtocolKind {
-        ProtocolKind::Murm
+        ProtocolKind::CommonsChat
     }
 
     fn identity(&self) -> Identity {
-        identity(ProtocolKind::Murm, "same-local-address")
+        identity(ProtocolKind::CommonsChat, "same-local-address")
     }
 
     async fn conversations(&self) -> Result<Vec<Conversation>, AdapterError> {
@@ -303,7 +306,7 @@ impl ProtocolAdapter for RouteProbe {
         }
         Ok(vec![sample_message(
             self.label,
-            identity(ProtocolKind::Murm, "peer"),
+            identity(ProtocolKind::CommonsChat, "peer"),
             self.label,
             1,
         )])
@@ -346,7 +349,7 @@ fn route_probe(label: &'static str) -> (RouteProbe, Arc<RouteEffects>) {
         RouteProbe {
             label,
             effects: effects.clone(),
-            listed_protocols: vec![ProtocolKind::Murm],
+            listed_protocols: vec![ProtocolKind::CommonsChat],
         },
         effects,
     )
@@ -370,10 +373,13 @@ fn two_route_accounts(reverse: bool) -> (Comms, Arc<RouteEffects>, Arc<RouteEffe
 #[test]
 fn conversation_ids_read_legacy_serde_and_round_trip_account_scope() {
     let legacy: ConversationId =
-        serde_json::from_str(r#"{"protocol":"Murm","key":"same-native-key"}"#).unwrap();
+        serde_json::from_str(r#"{"protocol":"CommonsChat","key":"same-native-key"}"#).unwrap();
     assert_eq!(legacy.account_id, None);
-    let scoped =
-        ConversationId::for_account(ProtocolKind::Murm, "alice-account", "same-native-key");
+    let scoped = ConversationId::for_account(
+        ProtocolKind::CommonsChat,
+        "alice-account",
+        "same-native-key",
+    );
     let encoded = serde_json::to_string(&scoped).unwrap();
     assert_eq!(
         serde_json::from_str::<ConversationId>(&encoded).unwrap(),
@@ -384,14 +390,17 @@ fn conversation_ids_read_legacy_serde_and_round_trip_account_scope() {
 #[tokio::test]
 async fn inbox_reports_malformed_rows_and_keeps_valid_rows_from_same_account() {
     let (mut probe, _) = route_probe("mixed rows");
-    probe.listed_protocols = vec![ProtocolKind::Misfin, ProtocolKind::Murm];
+    probe.listed_protocols = vec![ProtocolKind::Misfin, ProtocolKind::CommonsChat];
     let inbox = Comms::new()
         .with_account("mixed-account", Box::new(probe))
         .inbox()
         .await;
 
     assert_eq!(inbox.conversations.len(), 1);
-    assert_eq!(inbox.conversations[0].id.protocol, ProtocolKind::Murm);
+    assert_eq!(
+        inbox.conversations[0].id.protocol,
+        ProtocolKind::CommonsChat
+    );
     assert_eq!(
         inbox.conversations[0].id.account_id,
         Some(crate::AccountId::new("mixed-account"))
@@ -401,7 +410,7 @@ async fn inbox_reports_malformed_rows_and_keeps_valid_rows_from_same_account() {
         inbox.failures[0].account_id,
         crate::AccountId::new("mixed-account")
     );
-    assert_eq!(inbox.failures[0].protocol, ProtocolKind::Murm);
+    assert_eq!(inbox.failures[0].protocol, ProtocolKind::CommonsChat);
     assert!(matches!(inbox.failures[0].error, AdapterError::Backend(_)));
 }
 
@@ -432,16 +441,19 @@ impl ProtocolAdapter for FailingAdapter {
 
 #[tokio::test]
 async fn inbox_surfaces_a_failing_backend_without_dropping_others() {
-    let murm = InMemoryAdapter::new(ProtocolKind::Murm, identity(ProtocolKind::Murm, "self"))
-        .with_conversation(
-            conversation(
-                ProtocolKind::Murm,
-                "cabal-abc",
-                "Project cabal",
-                Some(5_000),
-            ),
-            vec![],
-        );
+    let chat = InMemoryAdapter::new(
+        ProtocolKind::CommonsChat,
+        identity(ProtocolKind::CommonsChat, "self"),
+    )
+    .with_conversation(
+        conversation(
+            ProtocolKind::CommonsChat,
+            "chat-abc",
+            "Project chat",
+            Some(5_000),
+        ),
+        vec![],
+    );
     let comms = Comms::new()
         .with_account(
             "misfin-primary",
@@ -457,12 +469,12 @@ async fn inbox_surfaces_a_failing_backend_without_dropping_others() {
                 address: "down-secondary@example.test",
             }),
         )
-        .with_adapter(Box::new(murm));
+        .with_adapter(Box::new(chat));
 
     let inbox = comms.inbox().await;
     // The healthy backend's conversation still loads.
     assert_eq!(inbox.conversations.len(), 1);
-    assert_eq!(inbox.conversations[0].title, "Project cabal");
+    assert_eq!(inbox.conversations[0].title, "Project chat");
     // The failure is reported, not swallowed.
     assert_eq!(inbox.failures.len(), 2);
     assert!(
