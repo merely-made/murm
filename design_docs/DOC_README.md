@@ -17,8 +17,13 @@ The sole canonical index for `design_docs/` (core §6 of
   with `--config patch...` on the command line, never in a committed file, and
   confirm with `cargo metadata --all-features` that no Murm package still comes
   from git. Run the untouched baseline the same way first.
-- Where there is no IPv6, every test that binds an iroh endpoint fails with
-  `Failed to bind sockets`. Compare against the baseline before blaming a change.
+- Where there is no IPv6, `IrohTransport` binds IPv4 alone
+  (`BindIps::v6_available`), and so must any test that builds an iroh endpoint
+  of its own. Two tests still cannot show their point on such a host: murm-sync's
+  `both_sides_dialling_at_once_stays_connected_while_the_link_delivers` (its
+  control never comes) and, in some runs, mere-transport's `seed_residue`
+  (layer map plan, Findings). Compare against the baseline before blaming a
+  change.
 - `testing/transport-conformance` is a workspace of its own, where reference
   implementations Murm must not depend on (libp2p-noise) live as
   dev-dependencies. It has no `deny.toml`: run `cargo deny --all-features

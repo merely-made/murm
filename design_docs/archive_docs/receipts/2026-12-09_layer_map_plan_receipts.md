@@ -251,3 +251,49 @@ The conformance workspace takes `noise` alone, so it builds no yamux.
 The three that fail are those of steps 1 to 3, the same names, each at an iroh bind (`Failed to bind sockets` twice in each log); the three ignored need public I2P routers. The scripted SAM tests pass after: `i2p::scenario::scripted_sam_two_workers_keep_privacy_profile_and_fail_closed` and `host::worker_shutdown_drains_a_stalled_secure_setup`. yamux is not in gemot's graph.
 
 Not run: graphshell's `mere-cli` and knot-editor were not built. graphshell calls `I2pTransport::new` with the signature kept, and knot-editor `secure_initiator_with_facts` and `secure_responder_with_facts`, which did not change.
+
+## 2026-12-10: IPv4 alone where the host has no IPv6
+
+Not a step of the plan (Findings, *Mine, to be judged*). Host: as for steps 1 to 4, a container whose kernel has no IPv6 (`socket(AF_INET6)` gives `Address family not supported by protocol`), 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. Baseline is step 4's after, murm `9f2fc46` (no code change to `c4bbc0c`), from step 4's tables above.
+
+### Murm
+
+| Command | Baseline | After |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 108 passed, 24 failed; `both_ways` 0 passed, 1 failed, 1 ignored; `notochord` 3 passed; `unassociated_key` 1 passed, 2 failed; `seed_residue` panics at an iroh bind | lib 132 passed; `both_ways` 1 passed, 1 ignored; `notochord` 3 passed; `unassociated_key` 3 passed; `seed_residue` passes in this run (see below) |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 24 passed, 18 failed, 1 ignored; `carrier_facts` 1/1; `group_key` 0/1; `live_sync` 2/1; `space_converge` 2/3; `space_gate` 10/1; `space_join` 3/0; `stream_sync` 10/0; `sync_lane` 6/2 (passed/failed); `seed_residue` panics at an iroh bind | lib 41 passed, 1 failed, 1 ignored; `carrier_facts` 2/0; `group_key` 1/0; `live_sync` 3/0; `space_converge` 5/0; `space_gate` 11/0; `space_join` 3/0; `stream_sync` 10/0; `sync_lane` 8/0; `seed_residue` passes |
+| `cargo test -p murm-overlay --no-fail-fast` | not run before | lib 36 passed, 1 ignored; 1 passed; 5 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | 8 passed, 1 failed | 9 passed |
+| `cargo test -p murm-holder --features reticulum` | 8 passed | 8 passed |
+| `cargo test -p murm-relay --features i2p` | 6 passed | 6 passed |
+| `cargo clippy --workspace --all-targets` | | no new warning in the six files touched; `builder.rs`'s one `missing_errors_doc` as before |
+| `house line-ceiling` on every tracked `.rs` | | exit 0 |
+| `house convergence` | | `bans ok` |
+
+murm-sync's one failure is `overlay::tests::live_rule::both_sides_dialling_at_once_stays_connected_while_the_link_delivers`: `iroh's path never read a delivering link dead in 48 pairs: this run proves nothing`. Each of the 48 pairs printed `connected throughout 7s`.
+
+`bind_port_tests`' two tests that counted both address families now expect IPv6 exactly where `BindIps::LOOPBACK.v6_available()` says the host has it; they pass here on one family.
+
+### seed_residue, mere-transport
+
+The test binary was run as a process many times on each of three builds. A process fails when a freed 3,216-byte block holds the seed in all five of its transport runs.
+
+| Build | Processes | Failed | The 3,216-byte block in a process's five transport runs |
+| --- | --- | --- | --- |
+| The IPv6 bind call taken out of `KeyedBind::start` and of the test's baselines (nothing of the change) | 12 | 3 | 0 to 5 |
+| The change as landed: `bind_addr_with_opts` with its options built in the call | 8 | 1 | 0 to 5 |
+| The options built in a `let` before the builder statement (not landed) | 1 | 1 | 5 |
+
+Every process's baseline runs read `[256, 4232, 10776]` and its transport runs `[4232, 10776]` with or without `3216`.
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `9f2fc46` | After: on the working tree |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 25 passed, 3 failed, 3 ignored | 28 passed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+
+`cargo metadata --all-features` showed `mere-transport`, `murm-overlay`, `murm-relay` and `murm-sync` from the local path. The three that failed before each bound an iroh endpoint; among them is `native_two_workers_encrypted_forwarding_failover_and_live_withdrawal`, the one test that runs the relay over a carrier (Findings, step 1).
+
+Not run: isocosm, turnstone, graphshell and knot-editor were not built against the change. None names `BindIps`' fields; graphshell passes `BindIps::WILDCARD` and `BindIps::LOOPBACK`.
+
