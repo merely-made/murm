@@ -10,10 +10,13 @@ transport addresses over a caller's backend.
 
 A `SpaceHost` serves the space sync protocol, `murm/sync/v1`, once per
 carrier, for every lane joined on it (murm_under_p2mere decisions 42 to 45).
-`SpaceHost::native` secures sessions with iroh's own TLS on an iroh carrier;
-`SpaceHost::noise` runs Noise on any other. The dialer names the lane inside
-the secured session as BLAKE3 of the lane id; a lane the host does not hold,
-a peer the lane's hooks reject and a duplicate session are refused alike.
+`SpaceHost::native` admits sessions on the carrier's own proof, on a carrier
+whose streams carry it: iroh's TLS, or I2P's one Noise handshake per
+connection. A carrier that proves no peer, such as Reticulum, does not compile
+there; `SpaceHost::noise` runs Noise inside the stream on any carrier. The
+dialer names the lane inside the secured session as BLAKE3 of the lane id; a
+lane the host does not hold, a peer the lane's hooks reject and a duplicate
+session are refused alike.
 
 `JoinedSpace::join(host, peers, lane, store, topic, accept)` takes its peers
 from a `PeerSource`: `GossipPeers` (gossip neighbours on the iroh overlay),

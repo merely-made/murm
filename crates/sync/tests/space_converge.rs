@@ -11,7 +11,9 @@
 //! one. Ada and Cyd dial Bo; Bo syncs with both because they dialed in.
 //! History each side wrote before joining reaches all three, and an
 //! operation Ada publishes afterwards reaches Cyd only through Bo's relay.
-//! Only the carrier changes between the tests.
+//! Only the carrier changes between the tests. iroh and I2P hosts admit on
+//! the carrier's own proof; Reticulum's prove a key inside the link through
+//! Noise (layer_map, phase Once).
 
 #![cfg(all(feature = "reticulum", feature = "i2p"))]
 
@@ -27,8 +29,10 @@ use p2panda_core::{Operation, SigningKey, Topic};
 use transport::i2p::fixture::SamFixture;
 use transport::i2p::{I2pSession, Key, TunnelProfile};
 use transport::i2p_transport::I2pTransport;
+use transport::memory::MemoryTransport;
 use transport::retinue::endpoint::Endpoint;
 use transport::retinue::identity::PrivateIdentity;
+use transport::security::NativeSecured;
 use transport::{
     IrohTransport, NetworkStampPolicy, PeerID, ReticulumInterface, ReticulumTransport, Transport,
 };
@@ -209,19 +213,54 @@ async fn a_line_converges_over_i2p() {
         dialer.add_peer_ticket(&ticket).expect("ticket");
         dialers.push(dialer);
     }
-    // On I2P the carrier id is the destination, not the session key.
-    let bo_peer = SpacePeer {
-        carrier: bo.local_peer_id(),
-        key: Some(id_of(&key(68))),
-    };
+    // On the native path the carrier key is the session key; the
+    // destination stays a route.
+    let bo_peer = SpacePeer::new(bo.local_peer_id());
     let [ada, cyd]: [I2pTransport; 2] = dialers.try_into().ok().unwrap();
-    let hosts = [
-        SpaceHost::noise(Arc::new(ada), key(67)),
-        SpaceHost::noise(Arc::new(bo), key(68)),
-        SpaceHost::noise(Arc::new(cyd), key(69)),
-    ];
+    let carriers = [Arc::new(ada), Arc::new(bo), Arc::new(cyd)];
+    let hosts = carriers
+        .each_ref()
+        .map(|carrier| SpaceHost::native(Arc::clone(carrier)));
     line_converges(hosts, bo_peer).await;
+
+    // One Noise handshake per connection: Bo set up the two connections Ada
+    // and Cyd dialled, and each of them one. The native host runs none
+    // inside a session (`SetupGuard::native` reads no byte).
+    let [ada, bo, cyd] = &carriers;
+    let accepted = bo.accept_setup_stats();
+    assert_eq!((accepted.established, accepted.admitted), (2, 2));
+    for dialer in [ada, cyd] {
+        let dialled = dialer.dial_setup_stats();
+        assert_eq!((dialled.established, dialled.admitted), (1, 1));
+    }
     fixture.shutdown().await;
+}
+
+/// Compiles only for a carrier whose streams carry no proof of their own:
+/// where that bound holds, the second impl makes `probe` ambiguous.
+trait ProvesNoPeer<Marker> {
+    fn probe() {}
+}
+impl<C> ProvesNoPeer<()> for C {}
+struct Proves;
+impl<C> ProvesNoPeer<Proves> for C
+where
+    C: Transport,
+    C::Stream: NativeSecured,
+{
+}
+
+/// Reticulum reports no proved peer, so `SpaceHost::native` does not take
+/// it: the check is the compiler's. It still serves through Noise, as the
+/// Reticulum line above does.
+#[test]
+fn a_carrier_that_proves_no_peer_cannot_take_the_native_path() {
+    <ReticulumTransport as ProvesNoPeer<_>>::probe();
+    <MemoryTransport as ProvesNoPeer<_>>::probe();
+    // The carriers whose streams prove their peer do.
+    let _: fn(Arc<I2pTransport>) -> SpaceHost = SpaceHost::native;
+    let _: fn(Arc<IrohTransport>) -> SpaceHost = SpaceHost::native;
+    let _ = |carrier: Arc<ReticulumTransport>| SpaceHost::noise(carrier, key(1));
 }
 
 /// Two peers that each list the other dial at once; both keep the session

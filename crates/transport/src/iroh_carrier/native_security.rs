@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use super::IrohStream;
-use crate::security::{NATIVE_PROFILE, NativeChannelFacts};
+use crate::security::{NATIVE_PROFILE, NativeChannelFacts, NativeSecured, sealed};
 use crate::{PeerID, TransportError};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -52,12 +52,22 @@ impl IrohStream {
             .map_err(|_| TransportError::Backend("native exporter unavailable".into()))?;
         let binding: [u8; 32] = Sha256::digest(&exported[..]).into();
         Ok(NativeChannelFacts {
+            profile: NATIVE_PROFILE,
+            version: 1,
             initiator,
             responder,
             protocol,
             binding,
             local_is_initiator,
         })
+    }
+}
+
+impl sealed::Sealed for IrohStream {}
+
+impl NativeSecured for IrohStream {
+    fn native_channel_facts(&self) -> Result<NativeChannelFacts, TransportError> {
+        IrohStream::native_channel_facts(self)
     }
 }
 

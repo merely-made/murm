@@ -29,9 +29,10 @@ use std::future::Future;
 use identity::Ed25519Keypair;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::security::{
-    PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError, SetupGuard,
+    NativeSecured, PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError,
+    SetupGuard,
 };
-use transport::{AcceptedSession, Alpn, IrohStream, PeerID, Transport, TransportError};
+use transport::{AcceptedSession, Alpn, PeerID, Transport, TransportError};
 
 use super::{SyncLane, SyncLaneError};
 use crate::{StreamSession, StreamSyncLimits, StreamSyncOutcome};
@@ -164,19 +165,20 @@ impl SyncLane {
         read_name(secured, bounds).await
     }
 
-    /// Secure an accepted iroh session natively and read the lane it names.
-    /// Returns the connection too: the server keeps it until the dialer
-    /// closes, as [`serve_native`](Self::serve_native) does.
-    pub(crate) async fn name_native(
+    /// Admit an accepted session on the carrier's own proof and read the
+    /// lane it names. Runs no handshake of its own.
+    pub(crate) async fn name_native<S>(
         &self,
-        accepted: AcceptedSession<IrohStream>,
-    ) -> Result<(Named<IrohStream>, iroh::endpoint::Connection), SyncLaneError> {
+        accepted: AcceptedSession<S>,
+    ) -> Result<Named<S>, SyncLaneError>
+    where
+        S: NativeSecured + AsyncRead + AsyncWrite + Unpin,
+    {
         let bounds = self.limits_for(&accepted.ingress)?;
         let setup = self.setup_for(&accepted.ingress);
         let policy = ServiceSecurityPolicy::native(self.protocol.clone(), None, setup);
-        let connection = accepted.stream.connection().clone();
         let secured = self.gate.reserve(&policy)?.native(accepted.into_stream())?;
-        Ok((read_name(secured, bounds).await?, connection))
+        read_name(secured, bounds).await
     }
 
     /// Dial through Noise, name `lane`, and return the admitted stream with
@@ -194,16 +196,17 @@ impl SyncLane {
         Ok((stream, bounds, peer))
     }
 
-    /// Dial an iroh peer natively, name `lane`, and return the admitted
-    /// stream with the peer it authenticated.
+    /// Dial a peer on the carrier's own proof, name `lane`, and return the
+    /// admitted stream with the peer it authenticated.
     pub(crate) async fn open_space_native<T>(
         &self,
         carrier: &T,
         server: PeerID,
         lane: &[u8; SPACE_ID_LEN],
-    ) -> Result<(PreparedStream<IrohStream>, StreamSyncLimits, PeerID), SyncLaneError>
+    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits, PeerID), SyncLaneError>
     where
-        T: Transport<Stream = IrohStream>,
+        T: Transport,
+        T::Stream: NativeSecured,
     {
         let (mut stream, bounds, peer) = self.open_native(carrier, server).await?;
         write_name(&mut stream, lane).await?;

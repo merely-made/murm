@@ -136,8 +136,11 @@ deadline begins at that call and therefore does not cover an earlier connect.
 Application lifetime, payload, subscriber and slow-consumer limits begin after
 admission and remain the application owner's responsibility.
 
-`SetupGuard::native(IrohStream)` obtains evidence from that exact backend
-stream. Its TLS exporter context binds the bidirectional stream ID, both
+`SetupGuard::native` takes a stream that carries its own evidence
+(`NativeSecured`, sealed: only this crate's `IrohStream` and `MuxStream`
+implement it, and `NativeChannelFacts` has no public constructor). It reads no
+byte and runs no handshake. An `IrohStream`'s evidence comes from that exact
+backend stream. Its TLS exporter context binds the bidirectional stream ID, both
 role-ordered backend identities, profile/version, the registered service name
 and the carrier's actual network-salted TLS ALPN. The returned public binding is a
 digest, not raw exporter keying material. A different stream on the same QUIC
@@ -145,12 +148,21 @@ connection has a different binding. This mode authenticates the carrier's
 identity; an independent application identity requires an appropriate admission
 proof or the selected inner Noise profile.
 
+A `MuxStream`'s evidence comes from its connection's verified Noise handshake
+(layer_map, phase Once): profile `MUX_STREAM_PROFILE`, its initiator the end
+that opened the stream, and its binding SHA-256 over the profile and version,
+the connection's handshake hash, the yamux stream id and the stream's protocol.
+Another stream on the same connection has another binding. yamux would let an
+opener reuse the id of a stream both ends have closed; the accepting side of a
+connection refuses a stream under any id the peer has opened before, so no two
+streams of one connection share a binding.
+
 Iroh already encrypts through relays. Reticulum links also encrypt their link
 payload; their absent carrier-proven initiator is an authentication distinction,
-not a plaintext label. This native evidence adapter currently covers iroh.
-A Reticulum-native admission profile needs its own verified link evidence and
-qualification; it must not invent an authenticated initiator. Noise remains
-optional under each service's declared requirements.
+not a plaintext label. The native evidence adapters cover iroh and the mux
+(I2P, `NoiseListener`). A Reticulum-native admission profile needs its own
+verified link evidence and qualification; it must not invent an authenticated
+initiator. Noise remains optional under each service's declared requirements.
 
 Defaults are a 10-second total deadline, 16 KiB read/write each, a 4 KiB encoded
 frame, 24 frames and 512 I/O polls through security plus admission. Limits are

@@ -9,8 +9,9 @@
 //! yamux makes progress only while its connection is polled, so each
 //! connection has a task of its own. It takes requests for outbound streams
 //! from [`Handle`]s, hands each inbound stream to a task that reads its
-//! protocol and routes it, and closes the connection once it has carried no
-//! stream for its idle time.
+//! protocol and routes it, refuses an inbound stream under an id the peer
+//! has used before ([`InboundIds`]), and closes the connection once it has
+//! carried no stream for its idle time.
 
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
@@ -24,6 +25,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, Sleep, sleep_until};
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
+use super::ids::{InboundIds, UNSEEN};
 use super::stream::{Counted, Shared};
 use super::{Inbound, route};
 use crate::PeerID;
@@ -91,6 +93,8 @@ pub(super) struct Driver<S> {
     waiting: VecDeque<Request>,
     shared: Arc<Shared>,
     inbound: Arc<Inbound>,
+    /// The peer's stream ids this connection has carried.
+    ids: InboundIds,
     /// How long an inbound stream has to name its protocol.
     deadline: Duration,
     /// How many streams this side lets the connection hold.
@@ -126,12 +130,18 @@ where
             shared: Arc::clone(&shared),
             requests: send,
         };
+        // yamux gives the dialler (its client) odd ids and the acceptor even.
+        let first = match settings.mode {
+            yamux::Mode::Client => 2,
+            yamux::Mode::Server => 1,
+        };
         let driver = Self {
             connection: yamux::Connection::new(socket, settings.config, settings.mode),
             requests: receive,
             waiting: VecDeque::new(),
             shared,
             inbound,
+            ids: InboundIds::new(first, UNSEEN),
             deadline: settings.deadline,
             cap: settings.cap,
             idle: settings.idle,
@@ -183,12 +193,16 @@ where
         Poll::Pending
     }
 
-    /// Hand each new inbound stream to a routing task. Ready when the
-    /// connection has ended.
+    /// Hand each new inbound stream to a routing task, and drop one under an
+    /// id the peer has used, which resets it. Ready when the connection has
+    /// ended.
     fn poll_inbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         loop {
             match self.connection.poll_next_inbound(cx) {
                 Poll::Ready(Some(Ok(stream))) => {
+                    if !self.ids.take(stream.id().val()) {
+                        continue;
+                    }
                     let counted = Counted::new(&self.shared, stream);
                     tokio::spawn(route(Arc::clone(&self.inbound), counted, self.deadline));
                 },

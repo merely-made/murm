@@ -8,10 +8,12 @@
 //!
 //! The host accepts `murm/sync/v1` on its carrier, secures each session,
 //! reads the lane key the dialer names, and hands the session to the lane
-//! joined under that key. The profile is the host's: native iroh security
-//! on an iroh carrier, Noise on every other. A lane the host does not hold,
-//! a peer the lane's hooks reject, and a duplicate the tie-break drops are
-//! refused alike: the stream closes with no reason.
+//! joined under that key. The profile is the host's: native security on a
+//! carrier whose streams carry their own proof (iroh, and I2P, whose
+//! connection ran Noise once), Noise inside the stream on every other
+//! (layer_map, phase Once). A lane the host does not hold, a peer the
+//! lane's hooks reject, and a duplicate the tie-break drops are refused
+//! alike: the stream closes with no reason.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -19,7 +21,7 @@ use std::time::Duration;
 
 use identity::Ed25519Keypair;
 use tokio::sync::Semaphore;
-use transport::security::{PreparedStream, SetupLimits};
+use transport::security::{NativeSecured, PreparedStream, SetupLimits};
 use transport::{AcceptedSession, IrohStream, PeerID, Transport};
 
 use super::BoxedStream;
@@ -56,8 +58,16 @@ pub(crate) trait Dialer: Send + Sync {
 }
 
 /// After an inbound iroh session, keep its connection until the dialer
-/// closes it, for at most this long, as `serve_native` does.
+/// closes it, for at most this long, as `serve_native` does. Only iroh:
+/// a mux stream's connection follows the mux's own idle rule.
 type Closer = Option<(iroh::endpoint::Connection, Duration)>;
+
+/// The iroh connection under `stream`, if it is an iroh stream.
+fn iroh_connection<S: 'static>(stream: &S) -> Option<iroh::endpoint::Connection> {
+    (stream as &dyn std::any::Any)
+        .downcast_ref::<IrohStream>()
+        .map(|stream| stream.connection().clone())
+}
 
 type NameFn<C> =
     for<'a> fn(
@@ -166,12 +176,25 @@ impl SpaceHost {
         })
     }
 
-    /// Serve spaces on an iroh carrier through native iroh security: the
-    /// endpoint key is the peer id. The carrier must accept
+    /// Serve spaces on a carrier whose streams carry their own proof
+    /// ([`NativeSecured`]): iroh, or I2P, whose connections each ran one
+    /// Noise handshake. The carrier's key is the peer id, and no second
+    /// handshake runs inside a session. The carrier must accept
     /// [`space_sync_alpn`](crate::sync_lane::space_sync_alpn).
+    ///
+    /// A carrier that proves no peer of its own, such as Reticulum, does not
+    /// compile here; serve it with [`noise`](Self::noise):
+    ///
+    /// ```compile_fail
+    /// # use std::sync::Arc;
+    /// fn host(carrier: Arc<transport::memory::MemoryTransport>) -> murm_sync::SpaceHost {
+    ///     murm_sync::SpaceHost::native(carrier)
+    /// }
+    /// ```
     pub fn native<C>(carrier: Arc<C>) -> Self
     where
-        C: Transport<Stream = IrohStream> + 'static,
+        C: Transport + 'static,
+        C::Stream: NativeSecured,
     {
         let local = carrier.local_peer_id();
         start(HostInner {
@@ -183,8 +206,8 @@ impl SpaceHost {
             name: |inner, accepted| {
                 Box::pin(async move {
                     let wait = inner.lane.setup_for(&accepted.ingress).timeout;
-                    let (named, connection) = inner.lane.name_native(accepted).await?;
-                    Ok((named, Some((connection, wait))))
+                    let closer = iroh_connection(&accepted.stream).map(|c| (c, wait));
+                    Ok((inner.lane.name_native(accepted).await?, closer))
                 })
             },
             open: |inner, peer, lane| {

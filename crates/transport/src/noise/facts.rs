@@ -58,6 +58,11 @@ impl NoiseHandshakeFacts {
             self.initiator
         }
     }
+    /// Whether this end ran the handshake as its initiator.
+    #[cfg_attr(not(feature = "mux"), allow(dead_code))]
+    pub(crate) fn local_is_initiator(&self) -> bool {
+        self.local_is_initiator
+    }
 }
 
 /// Verified handshake facts and the authenticated inner protocol declaration.

@@ -110,6 +110,11 @@ impl MuxStream {
     pub fn protocol(&self) -> &Alpn {
         &self.protocol
     }
+
+    /// The stream's yamux id: odd where the connection's dialler opened it.
+    pub(super) fn yamux_id(&self) -> u32 {
+        self.inner.stream.get_ref().id().val()
+    }
 }
 
 impl std::fmt::Debug for MuxStream {

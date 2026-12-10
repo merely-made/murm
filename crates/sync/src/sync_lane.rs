@@ -12,7 +12,9 @@
 //! establishment and security, and a stream whose setup budgets last until the
 //! owner admits the peer. The owner picks the profile by the method called:
 //! native iroh security on the iroh carrier, Noise on every other ordered
-//! carrier. A profile that fails is a refusal; nothing retries a weaker one.
+//! carrier. The space host also takes the native profile on I2P, whose
+//! streams carry their connection's proof. A profile that fails is a
+//! refusal; nothing retries a weaker one.
 //!
 //! Session bounds come from the carrier. Each session's [`IngressContext`]
 //! (the accepted session's ingress, or the outbound session's context) yields
@@ -43,8 +45,8 @@ use identity::Ed25519Keypair;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use transport::security::{
-    PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError, SetupGate, SetupGuard,
-    SetupLimits, SetupStats,
+    NativeSecured, PreparedStream, ServiceSecurityPolicy, SessionSecurityFacts, SetupError,
+    SetupGate, SetupGuard, SetupLimits, SetupStats,
 };
 use transport::{
     AcceptedSession, Alpn, IngressContext, IrohStream, IrohTransport, PeerID, Transport,
@@ -231,15 +233,16 @@ impl SyncLane {
         Ok(session.run(stream, bounds).await?)
     }
 
-    /// Dial, secure natively and admit an iroh session, returning the stream,
-    /// its bounds and the authenticated peer.
+    /// Dial and admit a session on the carrier's own proof, returning the
+    /// stream, its bounds and the authenticated peer.
     async fn open_native<T>(
         &self,
         carrier: &T,
         server: PeerID,
-    ) -> Result<(PreparedStream<IrohStream>, StreamSyncLimits, PeerID), SyncLaneError>
+    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits, PeerID), SyncLaneError>
     where
-        T: Transport<Stream = IrohStream>,
+        T: Transport,
+        T::Stream: NativeSecured,
     {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;

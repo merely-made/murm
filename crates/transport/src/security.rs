@@ -12,6 +12,7 @@
 //! dropping the guard poisons its stream and returns its capacity.
 
 mod io;
+mod native;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout_at};
 
 use self::io::{BudgetIo, FrameFormat, Usage};
+#[cfg(any(feature = "iroh", feature = "mux"))]
+pub(crate) use self::native::sealed;
+pub use self::native::{NATIVE_PROFILE, NativeChannelFacts, NativeSecured};
 
 /// Hard service gate ceiling, independent of caller configuration.
 pub const MAX_PENDING_SETUPS: usize = 256;
@@ -548,19 +552,13 @@ impl SetupGuard {
             self,
         ))
     }
-    /// Apply native policy using evidence produced by the actual backend stream.
-    #[cfg(feature = "iroh")]
-    pub fn native(
+    /// Apply native policy using evidence the carrier's own handshake
+    /// produced for this stream ([`NativeSecured`]). Reads no byte and runs
+    /// no handshake.
+    pub fn native<S: NativeSecured + AsyncRead + AsyncWrite + Unpin>(
         self,
-        inner: crate::IrohStream,
-    ) -> Result<
-        (
-            PreparedStream<crate::IrohStream>,
-            SessionSecurityFacts,
-            Self,
-        ),
-        SetupError,
-    > {
+        inner: S,
+    ) -> Result<(PreparedStream<S>, SessionSecurityFacts, Self), SetupError> {
         self.begin(SecurityMode::Native)?;
         let evidence = inner.native_channel_facts().map_err(|_| {
             self.state.close(2);
@@ -597,37 +595,6 @@ impl Drop for SetupGuard {
     }
 }
 
-/// Exact iroh TLS exporter profile, scoped to one bidirectional stream.
-pub const NATIVE_PROFILE: &[u8] = b"mere/iroh-tls-exporter-bistream";
-
-/// Backend-produced native security evidence. Not constructible from wire claims.
-#[derive(Clone)]
-pub struct NativeChannelFacts {
-    pub(crate) initiator: PeerID,
-    pub(crate) responder: PeerID,
-    pub(crate) protocol: Alpn,
-    pub(crate) binding: [u8; 32],
-    pub(crate) local_is_initiator: bool,
-}
-impl NativeChannelFacts {
-    /// Remote backend-authenticated identity.
-    pub fn peer(&self) -> PeerID {
-        if self.local_is_initiator {
-            self.responder
-        } else {
-            self.initiator
-        }
-    }
-    /// Authenticated native protocol.
-    pub fn protocol(&self) -> &Alpn {
-        &self.protocol
-    }
-    /// Public digest of the per-stream exporter binding.
-    pub fn binding(&self) -> &[u8; 32] {
-        &self.binding
-    }
-}
-
 /// The selected channel's verified observations; plaintext confers no peer identity.
 pub enum SessionSecurityFacts {
     /// Verified internal Noise profile.
@@ -660,8 +627,8 @@ impl SessionSecurityFacts {
         match self {
             Self::Noise(f) => Some(f.secure_channel_facts()),
             Self::Native(f) => Some(notochord::SecureChannelFacts::new(
-                NATIVE_PROFILE,
-                1,
+                f.profile,
+                f.version,
                 f.binding.to_vec(),
                 f.initiator.to_bytes(),
                 f.responder.to_bytes(),
@@ -717,11 +684,6 @@ impl std::fmt::Debug for SessionSecurityFacts {
             Self::Native(_) => "Native(..)",
             Self::PublicPlaintext(_) => "PublicPlaintext(..)",
         })
-    }
-}
-impl std::fmt::Debug for NativeChannelFacts {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NativeChannelFacts").finish_non_exhaustive()
     }
 }
 impl<S> PreparedStream<S> {

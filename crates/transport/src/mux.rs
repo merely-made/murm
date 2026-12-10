@@ -21,7 +21,9 @@
 //! side routes the stream to that protocol's queue. A stream on a protocol
 //! the owner does not serve is reset. Every stream carries its connection's
 //! [`NoiseHandshakeFacts`](crate::noise::NoiseHandshakeFacts), so its peer is
-//! the one the connection's handshake proved ([`MuxStream::handshake`]).
+//! the one the connection's handshake proved ([`MuxStream::handshake`]), and
+//! a stream is natively secured ([`NativeSecured`](crate::security::NativeSecured)):
+//! the gate admits it on that handshake, with a binding of its own.
 //!
 //! yamux's settings follow the carrier's rate class ([`RateClass`]); a
 //! connection ends with its carrier, on a GoAway, with its owner, or once it
@@ -29,6 +31,8 @@
 //! side). See the plan's *Mine, to be judged* notes for why.
 
 mod connection;
+mod ids;
+mod native;
 mod pool;
 mod stream;
 
@@ -45,6 +49,7 @@ use tokio::time::timeout;
 use crate::noise::read_len_prefixed;
 use crate::{AcceptedSession, Alpn, IngressContext, RateClass, TransportError};
 
+pub use native::{MUX_STREAM_PROFILE, MUX_STREAM_PROFILE_VERSION};
 pub use stream::MuxStream;
 
 pub(crate) use connection::Refusal;
