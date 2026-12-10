@@ -143,6 +143,9 @@ D44 relays between the sessions of one lane, and a `SpaceHost` holds one carrier
 - Done when: isocosm's `isonetry` no longer imports `murm::CabalMembership`.
 - Done when: `crates/murm` (cabals, `gossip_sync.rs`, `SessionLane`, `mere/cable/v1`), `mere-comms`' `murm-adapter`, the comms model's `Murm` protocol kind and the pane's cabal ticket are gone.
 - Done when: gemot, isocosm, turnstone and graphshell build on their `main` against Murm's.
+- *Mine, to be judged:* gemot's protected-drop test takes a `FixtureProtector` of its own in `crates/commons/src/chat/tests.rs`: XChaCha20-Poly1305 from `p2mere-encryption`, which `commons-spine` already depends on, under one fixed key. The drop it writes stays sealed and bound to the codec's associated data, as under `CabalKeyring`, with no new dependency.
+- *Mine, to be judged:* `CommsPane::set_identity` takes the Misfin address alone. The comms tests that used `ProtocolKind::Murm` as a second protocol take `CommonsChat`, the kind left that names a group conversation, so the test that asks for an unregistered `Lxmf` keeps it unregistered.
+- *Mine, to be judged:* `mere/cable/v1` in `crates/transport` becomes `murm/sync/v1`, murm-sync's `SPACE_SYNC_PROTOCOL`, so the Reticulum mapping test pins `murm.sync.v1`, a destination hosts bind today.
 
 **BLE. A stream carrier on `Transport` (D1)**
 
