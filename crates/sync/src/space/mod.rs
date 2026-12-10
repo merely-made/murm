@@ -7,8 +7,10 @@
 //! Spaces on any carrier: one host service, peer sources, live sessions and
 //! relay (murm_under_p2mere B4, decisions 42 to 45).
 //!
-//! A [`SpaceHost`] serves the space sync protocol, `murm/sync/v1`, once per
-//! carrier, for every lane a [`JoinedSpace`](crate::JoinedSpace) joins on it.
+//! A [`SpaceHost`] serves the space sync protocol, `murm/sync/v1`, once on
+//! each of its carriers, for every lane a [`JoinedSpace`](crate::JoinedSpace)
+//! joins on it. A host of several carriers proves one key on all of them and
+//! dials a peer on the carriers in the order its [`CarrierPreference`] gives.
 //! The dialer names the lane inside the secured session as BLAKE3 of the
 //! lane id (decision 43). A lane the host does not hold is refused exactly as
 //! a peer its hooks reject.
@@ -28,8 +30,10 @@ mod gate;
 mod hooks;
 mod host;
 mod lane;
+mod leg;
 mod local;
 mod peers;
+mod preference;
 mod status;
 
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -37,10 +41,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub(crate) use self::gate::gated_lane_key;
 pub use self::gate::{DocumentGate, REDIAL_CEILING, SpaceGate};
 pub use self::hooks::{AfterHandshakeOutcome, NodeId, SyncHooks, SyncHooksList};
-pub use self::host::SpaceHost;
+pub use self::host::{SpaceHost, SpaceHostBuilder, SpaceHostError};
 #[cfg(feature = "reticulum")]
 pub use self::peers::AnnouncedPeers;
 pub use self::peers::{GossipPeers, PeerEvent, PeerFeed, PeerList, PeerSource, SpacePeer};
+pub use self::preference::CarrierPreference;
 pub use self::status::{SyncRound, SyncStatus};
 
 pub(crate) use self::lane::{Arrival, Lane, LaneConfig, LaneEntry, MakeSession, SessionRunner};

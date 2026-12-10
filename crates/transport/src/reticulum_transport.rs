@@ -481,6 +481,12 @@ impl Transport for ReticulumTransport {
         self.with_facts(IngressContext::bare(crate::TransportKind::Reticulum))
     }
 
+    /// Whether an announce or a route has named `peer`. With neither, a dial
+    /// waits out its connect timeout for an announce.
+    fn holds_route(&self, peer: PeerID) -> Option<bool> {
+        Some(self.knows_peer(&peer))
+    }
+
     type Stream = ReticulumStream;
 
     fn local_peer_id(&self) -> PeerID {

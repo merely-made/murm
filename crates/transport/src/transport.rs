@@ -72,6 +72,17 @@ pub trait Transport: Send + Sync {
         crate::IngressContext::bare(crate::TransportKind::Unreported)
     }
 
+    /// Whether this carrier holds a route to `peer` now: `Some(true)` when it
+    /// knows a way to reach the peer (an address, an announce, a route),
+    /// `Some(false)` when it knows none and a dial would only wait for one,
+    /// `None` when it cannot tell, as a carrier that looks a peer up as it
+    /// dials cannot. A host of several carriers reads this to try first the
+    /// carriers that can reach a peer. The default cannot tell.
+    fn holds_route(&self, peer: PeerID) -> Option<bool> {
+        let _ = peer;
+        None
+    }
+
     /// Open a stream to a peer for a specific protocol (ALPN).
     ///
     /// Returns once the peer accepts on the matching ALPN. The returned

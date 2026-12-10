@@ -34,7 +34,7 @@ use transport::security::{
 };
 use transport::{AcceptedSession, Alpn, PeerID, Transport, TransportError};
 
-use super::{SyncLane, SyncLaneError};
+use super::{Opened, SyncLane, SyncLaneError};
 use crate::{StreamSession, StreamSyncLimits, StreamSyncOutcome};
 
 /// The space sync protocol. Build the lane with [`space_sync_alpn`].
@@ -182,7 +182,7 @@ impl SyncLane {
     }
 
     /// Dial through Noise, name `lane`, and return the admitted stream with
-    /// the peer it authenticated.
+    /// the peer it authenticated and the session's context.
     pub(crate) async fn open_space_noise<T: Transport>(
         &self,
         carrier: &T,
@@ -190,27 +190,29 @@ impl SyncLane {
         key: &Ed25519Keypair,
         expected: Option<PeerID>,
         lane: &[u8; SPACE_ID_LEN],
-    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits, PeerID), SyncLaneError> {
-        let (mut stream, bounds, peer) = self.open_noise(carrier, server, key, expected).await?;
+    ) -> Result<Opened<T::Stream>, SyncLaneError> {
+        let (mut stream, bounds, peer, context) =
+            self.open_noise(carrier, server, key, expected).await?;
         write_name(&mut stream, lane).await?;
-        Ok((stream, bounds, peer))
+        Ok((stream, bounds, peer, context))
     }
 
     /// Dial a peer on the carrier's own proof, name `lane`, and return the
-    /// admitted stream with the peer it authenticated.
+    /// admitted stream with the peer it authenticated and the session's
+    /// context.
     pub(crate) async fn open_space_native<T>(
         &self,
         carrier: &T,
         server: PeerID,
         lane: &[u8; SPACE_ID_LEN],
-    ) -> Result<(PreparedStream<T::Stream>, StreamSyncLimits, PeerID), SyncLaneError>
+    ) -> Result<Opened<T::Stream>, SyncLaneError>
     where
         T: Transport,
         T::Stream: NativeSecured,
     {
-        let (mut stream, bounds, peer) = self.open_native(carrier, server).await?;
+        let (mut stream, bounds, peer, context) = self.open_native(carrier, server).await?;
         write_name(&mut stream, lane).await?;
-        Ok((stream, bounds, peer))
+        Ok((stream, bounds, peer, context))
     }
 
     /// Serve an accepted space sync session through Noise, proving `key`.
@@ -260,7 +262,7 @@ impl SyncLane {
         space: [u8; SPACE_ID_LEN],
         session: impl StreamSession,
     ) -> Result<StreamSyncOutcome, SyncLaneError> {
-        let (stream, bounds, _) = self
+        let (stream, bounds, ..) = self
             .open_space_noise(carrier, server, key, expected, &space)
             .await?;
         Ok(session.run(stream, bounds).await?)

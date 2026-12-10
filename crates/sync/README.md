@@ -18,6 +18,17 @@ dialer names the lane inside the secured session as BLAKE3 of the lane id; a
 lane the host does not hold, a peer the lane's hooks reject and a duplicate
 session are refused alike.
 
+`SpaceHost::builder()` builds one host over several carriers, each taken
+`native` or `noise` as above (layer_map, phase Legs). Every carrier proves
+the same key, and `build` refuses two. An operation that reaches the host on
+one carrier is relayed on the others. A dial tries the carriers that hold a
+route to the peer first (`Transport::holds_route`), in the order a
+`CarrierPreference` gives from what each carrier reports of itself: unmetered
+first by default, or fastest first; the owner can change it with
+`set_preference`. When both ends dial, the session the smaller peer id dialed
+is kept, on the carrier that end picked. `JoinedSpace::sessions` says which
+carrier each live session runs on.
+
 `JoinedSpace::join(host, peers, lane, store, topic, accept)` takes its peers
 from a `PeerSource`: `GossipPeers` (gossip neighbours on the iroh overlay),
 `PeerList` (peers the owner names, from invitations or routes) or, with the

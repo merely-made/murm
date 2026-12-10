@@ -13,7 +13,8 @@
 //! operation Ada publishes afterwards reaches Cyd only through Bo's relay.
 //! Only the carrier changes between the tests. iroh and I2P hosts admit on
 //! the carrier's own proof; Reticulum's prove a key inside the link through
-//! Noise (layer_map, phase Once).
+//! Noise (layer_map, phase Once). One line mixes them: Ada on iroh, Bo on
+//! both, Cyd on Reticulum (layer_map, phase Legs).
 
 #![cfg(all(feature = "reticulum", feature = "i2p"))]
 
@@ -25,7 +26,7 @@ use std::time::Duration;
 use identity::UnassociatedKeypair;
 use murm_sync::sync_lane::space_sync_alpn;
 use murm_sync::{IrohOverlay, JoinedSpace, PeerList, SpaceHost, SpacePeer, sync_overlay_topic};
-use p2panda_core::{Operation, SigningKey, Topic};
+use p2panda_core::{SigningKey, Topic};
 use transport::i2p::fixture::SamFixture;
 use transport::i2p::{I2pSession, Key, TunnelProfile};
 use transport::i2p_transport::I2pTransport;
@@ -40,39 +41,6 @@ use transport::{
 use support::*;
 
 const LANE: &[u8] = b"murm/test/space-converge/v1";
-
-fn accept(
-    peer: &Peer,
-) -> impl FnMut(Operation<()>) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>> + Send + 'static
-{
-    let processor = peer.processor.clone();
-    move |operation| {
-        let processor = processor.clone();
-        Box::pin(async move {
-            processor
-                .process(&operation)
-                .await
-                .is_ok_and(|outcome| outcome.inserted())
-        })
-    }
-}
-
-async fn wait_for(peers: &[&Peer], count: usize, what: &str) {
-    tokio::time::timeout(Duration::from_secs(90), async {
-        loop {
-            let mut all = true;
-            for peer in peers {
-                all &= peer.count().await == count;
-            }
-            if all {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("{what} timed out"));
-}
 
 /// Ada, Bo and Cyd on `hosts`, in a line through Bo, whose session key is
 /// `bo`.
@@ -177,6 +145,61 @@ async fn a_line_converges_over_reticulum() {
         hosts.push(SpaceHost::noise(Arc::new(carrier), key(seed)));
     }
     line_converges(hosts.try_into().unwrap(), SpacePeer::new(ids[1])).await;
+    drop(hub);
+}
+
+/// Ada on iroh alone, Bo on iroh and Reticulum, Cyd on Reticulum alone
+/// (layer_map, phase Legs). Bo is one host proving one key on both
+/// carriers, so what reaches it from Ada on iroh is relayed to Cyd on
+/// Reticulum.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_converges_over_iroh_then_both_then_reticulum() {
+    let port = 47_897;
+    let hub = Endpoint::new(PrivateIdentity::from_secret_bytes(&[9u8; 64]));
+    hub.set_network_stamp_policy(NetworkStampPolicy::rns_1_6_0());
+    hub.enable_routing();
+    hub.listen_tcp(format!("127.0.0.1:{port}").parse().unwrap())
+        .await
+        .expect("hub listens");
+    let iroh = |seed: u8| async move {
+        Arc::new(
+            IrohTransport::builder(&key(seed))
+                .loopback()
+                .alpns(vec![space_sync_alpn()])
+                .bind()
+                .await
+                .expect("bind iroh"),
+        )
+    };
+    let reticulum = |seed: u8| async move {
+        Arc::new(
+            ReticulumTransport::builder(&key(seed))
+                .network_stamps(NetworkStampPolicy::rns_1_6_0())
+                .alpns(vec![space_sync_alpn()])
+                .interfaces(vec![ReticulumInterface::TcpClient {
+                    addr: format!("127.0.0.1:{port}").parse().unwrap(),
+                }])
+                .announce_interval(Duration::from_secs(1))
+                .connect_timeout(Duration::from_secs(30))
+                .bind()
+                .await
+                .expect("bind reticulum"),
+        )
+    };
+    let (ada, bo_iroh) = (iroh(81).await, iroh(82).await);
+    let (bo_reticulum, cyd) = (reticulum(82).await, reticulum(83).await);
+    ada.add_peer(bo_iroh.endpoint_addr().await.unwrap())
+        .await
+        .unwrap();
+    // Both of Bo's carriers were built from Bo's key, so they share its id.
+    assert_eq!(bo_iroh.local_peer_id(), bo_reticulum.local_peer_id());
+    let bo = SpaceHost::builder()
+        .native(Arc::clone(&bo_iroh))
+        .noise(Arc::clone(&bo_reticulum), key(82))
+        .build()
+        .expect("one key on both carriers");
+    let hosts = [SpaceHost::native(ada), bo, SpaceHost::noise(cyd, key(83))];
+    line_converges(hosts, SpacePeer::new(bo_iroh.local_peer_id())).await;
     drop(hub);
 }
 

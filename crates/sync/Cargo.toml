@@ -64,6 +64,11 @@ required-features = ["reticulum"]
 name = "space_converge"
 required-features = ["reticulum", "i2p"]
 
+# One space host over iroh and Reticulum: one key, one session a peer.
+[[test]]
+name = "space_legs"
+required-features = ["reticulum"]
+
 # Bounds from carrier facts: iroh, Reticulum on TCP and the lossy oracle.
 [[test]]
 name = "carrier_facts"

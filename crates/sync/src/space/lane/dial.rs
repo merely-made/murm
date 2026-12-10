@@ -38,7 +38,7 @@ where
 
     /// Supervise dialing one peer from a source.
     pub(super) fn supervise(self: &Arc<Self>, peer: SpacePeer) {
-        if peer.carrier == self.dialer.carrier_local() {
+        if self.dialer.is_local(peer.carrier) {
             return;
         }
         let mut state = lock(&self.state);
@@ -70,7 +70,9 @@ where
             if let Some(key) = known {
                 self.wait_until_free(key).await;
             }
-            if let Ok((mut stream, limits, proved)) = self.dialer.dial(peer, self.key).await {
+            if let Ok((mut stream, limits, proved, context)) =
+                self.dialer.dial(peer, self.key).await
+            {
                 known = Some(proved);
                 if !self.hooks_allow(proved).await {
                     return;
@@ -85,7 +87,7 @@ where
                         wait = RETRY;
                         if let Some(slot) = self.claim(proved, true) {
                             // The peer closed the session: it left.
-                            let done = self.start_session(slot, proved, stream, limits);
+                            let done = self.start_session(slot, proved, stream, limits, context);
                             if let Ok(Ok(_)) = done.await {
                                 return;
                             }

@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use identity::Ed25519Keypair;
 use muniment::MemoryBackend;
@@ -147,4 +148,40 @@ pub fn id_of(key: &Ed25519Keypair) -> PeerID {
 
 pub fn done(outcome: Result<StreamSyncOutcome, SyncLaneError>) -> StreamSyncOutcome {
     outcome.expect("lane session")
+}
+
+/// The `accept` a joined space drains into: `peer`'s processor, counting
+/// what it inserts.
+pub fn accept(
+    peer: &Peer,
+) -> impl FnMut(Operation<()>) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>> + Send + 'static
+{
+    let processor = peer.processor.clone();
+    move |operation| {
+        let processor = processor.clone();
+        Box::pin(async move {
+            processor
+                .process(&operation)
+                .await
+                .is_ok_and(|outcome| outcome.inserted())
+        })
+    }
+}
+
+/// Wait until every peer in `peers` holds `count` operations.
+pub async fn wait_for(peers: &[&Peer], count: usize, what: &str) {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            let mut all = true;
+            for peer in peers {
+                all &= peer.count().await == count;
+            }
+            if all {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} timed out"));
 }

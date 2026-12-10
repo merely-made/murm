@@ -27,7 +27,10 @@ use transport::PeerID;
 use crate::JoinError;
 use crate::overlay::sync_overlay_topic;
 
-/// A peer to sync a space with.
+/// A peer to sync a space with: whom to reach, not by which carrier. A host
+/// of several carriers dials this id on each in turn, first on those that
+/// hold a route to it (layer_map, phase Legs). Where a member proves one key
+/// on every carrier, its id is the same on each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SpacePeer {
     /// The peer the carrier dials.
@@ -54,8 +57,8 @@ impl SpacePeer {
 pub enum PeerEvent {
     /// Dial this peer, and redial it after a failure.
     Up(SpacePeer),
-    /// Stop redialing the peer with this carrier id. A live session runs on
-    /// until it ends.
+    /// Stop redialing the peer with this carrier id, on every carrier of the
+    /// host. A live session runs on until it ends.
     Down(PeerID),
 }
 

@@ -28,7 +28,7 @@ use std::time::Duration;
 use p2panda_core::{Extensions, Operation, Topic};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
-use transport::PeerID;
+use transport::{IngressContext, PeerID};
 
 use super::gate::{DoorOutcome, SpaceGate, accept_door, backed_off, dial_door};
 use super::hooks::{AfterHandshakeOutcome, DynSyncHooks};
@@ -96,6 +96,7 @@ pub(crate) trait LaneEntry: Send + Sync {
         peer: PeerID,
         stream: BoxedStream,
         limits: StreamSyncLimits,
+        context: IngressContext,
     ) -> oneshot::Receiver<Result<StreamSyncOutcome, StreamSyncError>>;
 }
 
@@ -112,6 +113,8 @@ pub(crate) struct LaneConfig<E> {
 struct Slot<E> {
     id: u64,
     outbound: bool,
+    /// The carrier's context, once the session has started.
+    context: Option<IngressContext>,
     live: Option<LiveSender<E>>,
     queue: Option<mpsc::UnboundedSender<Operation<E>>>,
     abort: Option<AbortHandle>,
@@ -256,6 +259,15 @@ where
         }
     }
 
+    /// Each peer with a running session, and that session's context.
+    pub(crate) fn sessions(&self) -> Vec<(PeerID, IngressContext)> {
+        lock(&self.state)
+            .slots
+            .iter()
+            .filter_map(|(peer, slot)| slot.context.map(|context| (*peer, context)))
+            .collect()
+    }
+
     pub(crate) fn status(&self) -> SyncStatus {
         self.status.snapshot()
     }
@@ -353,7 +365,8 @@ where
         peer: PeerID,
         stream: BoxedStream,
         limits: StreamSyncLimits,
+        context: IngressContext,
     ) -> oneshot::Receiver<Result<StreamSyncOutcome, StreamSyncError>> {
-        self.start_session(slot, peer, stream, limits)
+        self.start_session(slot, peer, stream, limits, context)
     }
 }

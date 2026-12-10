@@ -178,6 +178,11 @@ impl Transport for MemoryTransport {
         IngressContext::memory()
     }
 
+    /// Whether this fixture was built with a route to `peer`.
+    fn holds_route(&self, peer: PeerID) -> Option<bool> {
+        Some(self.routes.contains_key(&peer))
+    }
+
     type Stream = DuplexStream;
 
     fn local_peer_id(&self) -> PeerID {

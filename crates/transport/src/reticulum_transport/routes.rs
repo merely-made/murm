@@ -69,6 +69,19 @@ impl ReticulumTransport {
             .is_some_and(|by_alpn| by_alpn.contains_key(alpn))
     }
 
+    /// Whether an announce on any name, or a route, has named `peer`.
+    pub(super) fn knows_peer(&self, peer: &PeerID) -> bool {
+        self.peers
+            .lock()
+            .expect("peers mutex poisoned")
+            .contains_key(peer)
+            || self
+                .routes
+                .lock()
+                .expect("routes mutex poisoned")
+                .contains_key(peer)
+    }
+
     /// The peer's identity: from an announce on `alpn`, then from an announce
     /// on any name (the identity is the same for every destination), then
     /// from a route.

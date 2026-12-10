@@ -4,176 +4,120 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//! The space host: one space sync service per carrier (decision 43).
+//! The space host: one space sync service over one carrier or several
+//! (decision 43; layer_map, phase Legs).
 //!
-//! The host accepts `murm/sync/v1` on its carrier, secures each session,
-//! reads the lane key the dialer names, and hands the session to the lane
-//! joined under that key. The profile is the host's: native security on a
-//! carrier whose streams carry their own proof (iroh, and I2P, whose
-//! connection ran Noise once), Noise inside the stream on every other
-//! (layer_map, phase Once). A lane the host does not hold, a peer the
-//! lane's hooks reject, and a duplicate the tie-break drops are refused
-//! alike: the stream closes with no reason.
+//! The host accepts `murm/sync/v1` on each of its carriers (see
+//! [`leg`](super::leg)) and hands each session to the lane joined under
+//! the key the dialer names. Every carrier proves the same key, so a lane
+//! sees one peer per member whatever carrier its session rides, and relay
+//! (decision 44) runs between sessions on different carriers as between
+//! sessions on one. A dial tries the carriers in the order the host's
+//! [`CarrierPreference`] gives.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::Duration;
 
 use identity::Ed25519Keypair;
 use tokio::sync::Semaphore;
-use transport::security::{NativeSecured, PreparedStream, SetupLimits};
-use transport::{AcceptedSession, IrohStream, PeerID, Transport};
+use transport::security::{NativeSecured, SetupLimits};
+use transport::{IngressContext, PeerID, Transport, TransportError};
 
 use super::BoxedStream;
 use super::lane::{BoxFuture, LaneEntry};
+use super::leg::{Carried, Leg, Shared};
 use super::peers::SpacePeer;
-use crate::sync_lane::{Named, SyncLane, SyncLaneError, space_sync_alpn};
+use super::preference::CarrierPreference;
+use crate::sync_lane::{SyncLane, SyncLaneError, space_sync_alpn};
 use crate::{JoinError, StreamSyncLimits};
 
-/// Sessions the host lets sit in setup at once, across all its lanes.
+/// Sessions the host lets sit in setup at once, across all its lanes and
+/// carriers.
 const MAX_PENDING: usize = 16;
 
 /// Inbound sessions the host lets stand at a door at once, across all its
 /// gated lanes. One over the cap is refused before its stream is admitted.
 const MAX_AT_DOOR: usize = 16;
 
-/// Longest pause between accept attempts after the carrier fails.
-const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// A dialled session: the stream, its bounds, the key the peer proved and
+/// the session's context.
+pub(crate) type Dialled = (BoxedStream, StreamSyncLimits, PeerID, IngressContext);
 
 /// What a lane needs from its host: who this end is, and a way to dial.
 pub(crate) trait Dialer: Send + Sync {
     /// The id this end proves inside a session.
     fn local(&self) -> PeerID;
-    /// The carrier's own id, so a lane does not dial itself.
-    fn carrier_local(&self) -> PeerID;
+    /// Whether `carrier` is one of this host's own carrier ids, so a lane
+    /// does not dial itself.
+    fn is_local(&self, carrier: PeerID) -> bool;
     /// Dial `peer`, secure the session, and name `lane`. Returns the stream,
-    /// its bounds and the key the peer proved.
+    /// its bounds, the key the peer proved and the carrier's context.
     fn dial(
         &self,
         peer: SpacePeer,
         lane: [u8; 32],
-    ) -> BoxFuture<'_, Result<(BoxedStream, StreamSyncLimits, PeerID), SyncLaneError>>;
+    ) -> BoxFuture<'_, Result<Dialled, SyncLaneError>>;
     /// Hold a lane under `key`. Fails while another lane holds it.
     fn register(&self, key: [u8; 32], lane: Weak<dyn LaneEntry>) -> Result<(), JoinError>;
 }
 
-/// After an inbound iroh session, keep its connection until the dialer
-/// closes it, for at most this long, as `serve_native` does. Only iroh:
-/// a mux stream's connection follows the mux's own idle rule.
-type Closer = Option<(iroh::endpoint::Connection, Duration)>;
-
-/// The iroh connection under `stream`, if it is an iroh stream.
-fn iroh_connection<S: 'static>(stream: &S) -> Option<iroh::endpoint::Connection> {
-    (stream as &dyn std::any::Any)
-        .downcast_ref::<IrohStream>()
-        .map(|stream| stream.connection().clone())
+/// Why a [`SpaceHostBuilder`] refused to build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SpaceHostError {
+    /// No carrier was given.
+    #[error("a space host needs a carrier")]
+    NoCarrier,
+    /// Two carriers prove different keys: a lane would see two peers for one
+    /// member.
+    #[error("the host's carriers prove two keys")]
+    KeysDiffer {
+        /// The key the first carrier proves, as its 32 bytes.
+        first: [u8; 32],
+        /// The first key that differs from it, as its 32 bytes.
+        other: [u8; 32],
+    },
 }
 
-type NameFn<C> =
-    for<'a> fn(
-        &'a HostInner<C>,
-        AcceptedSession<<C as Transport>::Stream>,
-    )
-        -> BoxFuture<'a, Result<(Named<<C as Transport>::Stream>, Closer), SyncLaneError>>;
-
-type OpenFn<C> = for<'a> fn(
-    &'a HostInner<C>,
-    SpacePeer,
-    [u8; 32],
-) -> BoxFuture<
-    'a,
-    Result<
-        (
-            PreparedStream<<C as Transport>::Stream>,
-            StreamSyncLimits,
-            PeerID,
-        ),
-        SyncLaneError,
-    >,
->;
-
-struct HostInner<C: Transport> {
-    carrier: Arc<C>,
-    lane: SyncLane,
-    key: Option<Ed25519Keypair>,
+struct Host {
+    legs: Vec<Arc<dyn Leg>>,
+    shared: Arc<Shared>,
+    preference: Mutex<CarrierPreference>,
     local: PeerID,
-    name: NameFn<C>,
-    open: OpenFn<C>,
-    lanes: Mutex<HashMap<[u8; 32], Weak<dyn LaneEntry>>>,
-    doors: Semaphore,
-    accept_loop: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
-impl<C: Transport> Drop for HostInner<C> {
-    fn drop(&mut self) {
-        if let Some(task) = self
-            .accept_loop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            task.abort();
-        }
-    }
-}
-
-/// One space sync service on one carrier, shared by every space joined on
-/// it. Clones share the service. Build it within a tokio runtime: it starts
-/// accepting at once, and stops when the last clone and the last space
-/// joined on it are gone.
+/// One space sync service over one carrier or several, shared by every
+/// space joined on it. Clones share the service. Build it within a tokio
+/// runtime: it starts accepting at once, and stops when the last clone and
+/// the last space joined on it are gone.
 #[derive(Clone)]
 pub struct SpaceHost {
-    pub(crate) dialer: Arc<dyn Dialer>,
+    host: Arc<Host>,
 }
 
 impl std::fmt::Debug for SpaceHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SpaceHost")
-            .field("local", &self.dialer.local())
+            .field("local", &self.host.local)
+            .field("carriers", &self.host.legs.len())
             .finish_non_exhaustive()
     }
 }
 
 impl SpaceHost {
-    fn lane() -> SyncLane {
-        SyncLane::new(space_sync_alpn(), MAX_PENDING, SetupLimits::default())
-    }
-
     /// Serve spaces on any carrier through Noise, proving `key`. The carrier
     /// must accept [`space_sync_alpn`](crate::sync_lane::space_sync_alpn).
     ///
     /// # Panics
-    /// Never: an Ed25519 public key is always a peer id.
+    /// Never: a host of one carrier proves one key.
     pub fn noise<C>(carrier: Arc<C>, key: Ed25519Keypair) -> Self
     where
         C: Transport + 'static,
     {
-        let local = PeerID::from_bytes(&key.public_key().to_bytes())
-            .expect("an Ed25519 public key is a peer id");
-        start(HostInner {
-            carrier,
-            lane: Self::lane(),
-            doors: Semaphore::new(MAX_AT_DOOR),
-            key: Some(key),
-            local,
-            name: |inner, accepted| {
-                Box::pin(async move {
-                    let key = inner.key.as_ref().expect("a Noise host holds its key");
-                    Ok((inner.lane.name_noise(key, accepted).await?, None))
-                })
-            },
-            open: |inner, peer, lane| {
-                Box::pin(async move {
-                    let key = inner.key.as_ref().expect("a Noise host holds its key");
-                    inner
-                        .lane
-                        .open_space_noise(&*inner.carrier, peer.carrier, key, peer.key, &lane)
-                        .await
-                })
-            },
-            lanes: Mutex::new(HashMap::new()),
-            accept_loop: Mutex::new(None),
-        })
+        Self::builder()
+            .noise(carrier, key)
+            .build()
+            .expect("one carrier proves one key")
     }
 
     /// Serve spaces on a carrier whose streams carry their own proof
@@ -191,164 +135,191 @@ impl SpaceHost {
     ///     murm_sync::SpaceHost::native(carrier)
     /// }
     /// ```
+    ///
+    /// # Panics
+    /// Never: a host of one carrier proves one key.
     pub fn native<C>(carrier: Arc<C>) -> Self
     where
         C: Transport + 'static,
         C::Stream: NativeSecured,
     {
-        let local = carrier.local_peer_id();
-        start(HostInner {
-            carrier,
-            lane: Self::lane(),
-            doors: Semaphore::new(MAX_AT_DOOR),
-            key: None,
-            local,
-            name: |inner, accepted| {
-                Box::pin(async move {
-                    let wait = inner.lane.setup_for(&accepted.ingress).timeout;
-                    let closer = iroh_connection(&accepted.stream).map(|c| (c, wait));
-                    Ok((inner.lane.name_native(accepted).await?, closer))
-                })
-            },
-            open: |inner, peer, lane| {
-                Box::pin(async move {
-                    let (stream, limits, proved) = inner
-                        .lane
-                        .open_space_native(&*inner.carrier, peer.carrier, &lane)
-                        .await?;
-                    if peer.key.is_some_and(|key| key != proved) {
-                        return Err(SyncLaneError::Refused);
-                    }
-                    Ok((stream, limits, proved))
-                })
-            },
-            lanes: Mutex::new(HashMap::new()),
-            accept_loop: Mutex::new(None),
-        })
+        Self::builder()
+            .native(carrier)
+            .build()
+            .expect("one carrier proves one key")
+    }
+
+    /// Start a host over several carriers. Each proves the same key, the
+    /// graph's carrier key (D72); [`SpaceHostBuilder::build`] refuses two.
+    pub fn builder() -> SpaceHostBuilder {
+        SpaceHostBuilder {
+            shared: Arc::new(Shared {
+                lane: SyncLane::new(space_sync_alpn(), MAX_PENDING, SetupLimits::default()),
+                lanes: Mutex::new(HashMap::new()),
+                doors: Semaphore::new(MAX_AT_DOOR),
+            }),
+            legs: Vec::new(),
+            preference: CarrierPreference::default(),
+        }
     }
 
     /// The id this host proves to its peers.
     pub fn local_peer_id(&self) -> PeerID {
-        self.dialer.local()
+        self.host.local
+    }
+
+    /// Which carrier a dial tries first.
+    pub fn preference(&self) -> CarrierPreference {
+        *self
+            .host
+            .preference
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change which carrier a dial tries first. Every dial after this follows
+    /// it; a session already running stays on its carrier until it ends.
+    pub fn set_preference(&self, preference: CarrierPreference) {
+        *self
+            .host
+            .preference
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = preference;
+    }
+
+    pub(crate) fn dialer(&self) -> Arc<dyn Dialer> {
+        Arc::clone(&self.host) as Arc<dyn Dialer>
     }
 }
 
-fn start<C: Transport + 'static>(inner: HostInner<C>) -> SpaceHost {
-    let inner = Arc::new(inner);
-    let weak = Arc::downgrade(&inner);
-    let carrier = Arc::clone(&inner.carrier);
-    let task = tokio::spawn(async move {
-        let mut backoff = Duration::from_millis(100);
-        loop {
-            match carrier.accept(space_sync_alpn()).await {
-                Ok(accepted) => {
-                    backoff = Duration::from_millis(100);
-                    let Some(inner) = weak.upgrade() else { break };
-                    tokio::spawn(inbound(inner, accepted));
-                },
-                Err(_) => {
-                    if weak.strong_count() == 0 {
-                        break;
-                    }
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(ACCEPT_BACKOFF_MAX);
-                },
-            }
+/// A [`SpaceHost`] being built from its carriers, in the order the owner
+/// prefers among carriers the [`CarrierPreference`] ties.
+pub struct SpaceHostBuilder {
+    shared: Arc<Shared>,
+    legs: Vec<Arc<dyn Leg>>,
+    preference: CarrierPreference,
+}
+
+impl std::fmt::Debug for SpaceHostBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpaceHostBuilder")
+            .field("carriers", &self.legs.len())
+            .field("preference", &self.preference)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SpaceHostBuilder {
+    /// Serve on a carrier through Noise, proving `key`, as
+    /// [`SpaceHost::noise`] does. The carrier itself may be bound to another
+    /// key; `key` is what the host proves on it.
+    #[must_use]
+    pub fn noise<C>(mut self, carrier: Arc<C>, key: Ed25519Keypair) -> Self
+    where
+        C: Transport + 'static,
+    {
+        let leg = Carried::noise(carrier, key, Arc::clone(&self.shared));
+        self.legs.push(Arc::new(leg));
+        self
+    }
+
+    /// Serve on a carrier whose streams carry their own proof, as
+    /// [`SpaceHost::native`] does. The carrier's own key is what the host
+    /// proves on it.
+    #[must_use]
+    pub fn native<C>(mut self, carrier: Arc<C>) -> Self
+    where
+        C: Transport + 'static,
+        C::Stream: NativeSecured,
+    {
+        let leg = Carried::native(carrier, Arc::clone(&self.shared));
+        self.legs.push(Arc::new(leg));
+        self
+    }
+
+    /// Which carrier a dial tries first; [`CarrierPreference::default`]
+    /// unless set.
+    #[must_use]
+    pub fn preference(mut self, preference: CarrierPreference) -> Self {
+        self.preference = preference;
+        self
+    }
+
+    /// Start accepting on every carrier. Call it within a tokio runtime.
+    ///
+    /// # Errors
+    /// [`SpaceHostError::NoCarrier`] with no carrier, and
+    /// [`SpaceHostError::KeysDiffer`] when two carriers prove different
+    /// keys. Nothing has started accepting then.
+    pub fn build(self) -> Result<SpaceHost, SpaceHostError> {
+        let first = self.legs.first().ok_or(SpaceHostError::NoCarrier)?.proves();
+        if let Some(other) = self
+            .legs
+            .iter()
+            .map(|leg| leg.proves())
+            .find(|key| *key != first)
+        {
+            return Err(SpaceHostError::KeysDiffer {
+                first: first.to_bytes(),
+                other: other.to_bytes(),
+            });
         }
-    });
-    *inner
-        .accept_loop
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(task.abort_handle());
-    SpaceHost { dialer: inner }
-}
-
-/// Serve one inbound session: secure, name, check, claim, run. A gated
-/// lane admits the stream and runs the door before it claims.
-async fn inbound<C: Transport + 'static>(
-    inner: Arc<HostInner<C>>,
-    accepted: AcceptedSession<C::Stream>,
-) {
-    let Ok((named, closer)) = (inner.name)(&inner, accepted).await else {
-        return;
-    };
-    let entry = inner
-        .lanes
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&named.lane)
-        .and_then(Weak::upgrade);
-    let Some(entry) = entry else {
-        let _ = named.refuse();
-        return;
-    };
-    let peer = named.peer;
-    if !matches!(
-        named.within(Arc::clone(&entry).allows(peer)).await,
-        Ok(true)
-    ) {
-        let _ = named.refuse();
-        return;
-    }
-    let (slot, stream, limits) = if entry.gated() {
-        // The door runs after setup is lifted: its frame is not the
-        // metered setup framing, and its own limits bound it (D64).
-        let Ok(at_door) = inner.doors.try_acquire() else {
-            let _ = named.refuse();
-            return;
-        };
-        let Ok((stream, limits)) = named.admit() else {
-            return;
-        };
-        let admitted = Arc::clone(&entry).door(peer, Box::new(stream)).await;
-        drop(at_door);
-        let Some(stream) = admitted else {
-            return;
-        };
-        let Some(slot) = entry.claim_inbound(peer) else {
-            return;
-        };
-        (slot, stream, limits)
-    } else {
-        let Some(slot) = entry.claim_inbound(peer) else {
-            let _ = named.refuse();
-            return;
-        };
-        let Ok((stream, limits)) = named.admit() else {
-            entry.release(peer, slot);
-            return;
-        };
-        (slot, Box::new(stream) as BoxedStream, limits)
-    };
-    let done = entry.start(slot, peer, stream, limits);
-    let _ = done.await;
-    if let Some((connection, wait)) = closer {
-        let _ = tokio::time::timeout(wait, connection.closed()).await;
+        for leg in &self.legs {
+            Arc::clone(leg).start();
+        }
+        Ok(SpaceHost {
+            host: Arc::new(Host {
+                legs: self.legs,
+                shared: self.shared,
+                preference: Mutex::new(self.preference),
+                local: first,
+            }),
+        })
     }
 }
 
-impl<C: Transport + 'static> Dialer for HostInner<C> {
+impl Dialer for Host {
     fn local(&self) -> PeerID {
         self.local
     }
 
-    fn carrier_local(&self) -> PeerID {
-        self.carrier.local_peer_id()
+    fn is_local(&self, carrier: PeerID) -> bool {
+        self.legs.iter().any(|leg| leg.carrier_local() == carrier)
     }
 
     fn dial(
         &self,
         peer: SpacePeer,
         lane: [u8; 32],
-    ) -> BoxFuture<'_, Result<(BoxedStream, StreamSyncLimits, PeerID), SyncLaneError>> {
+    ) -> BoxFuture<'_, Result<Dialled, SyncLaneError>> {
+        let preference = *self
+            .preference
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let carriers: Vec<_> = self
+            .legs
+            .iter()
+            .map(|leg| (leg.holds_route(peer.carrier), leg.context()))
+            .collect();
+        let order = preference.order(&carriers);
         Box::pin(async move {
-            let (stream, limits, proved) = (self.open)(self, peer, lane).await?;
-            Ok((Box::new(stream) as BoxedStream, limits, proved))
+            let mut failed = None;
+            for index in order {
+                match self.legs[index].dial(peer, lane).await {
+                    Ok(dialled) => return Ok(dialled),
+                    Err(error) => failed = Some(error),
+                }
+            }
+            Err(failed.unwrap_or(SyncLaneError::Carrier(TransportError::ConnectionRefused)))
         })
     }
 
     fn register(&self, key: [u8; 32], lane: Weak<dyn LaneEntry>) -> Result<(), JoinError> {
-        let mut lanes = self.lanes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut lanes = self
+            .shared
+            .lanes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         lanes.retain(|_, held| held.strong_count() > 0);
         if lanes.contains_key(&key) {
             return Err(JoinError::Spawn(

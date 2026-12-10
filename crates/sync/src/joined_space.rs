@@ -33,7 +33,7 @@ use p2panda_core::{AnyOperation, Extensions, Hash, LogId, Operation, SeqNum, Top
 use p2panda_store::logs::LogStore;
 use p2panda_store::topics::TopicStore;
 use tokio::sync::{mpsc, oneshot};
-use transport::PeerID;
+use transport::{IngressContext, PeerID};
 
 use crate::space::{Arrival, LaneEntry, MakeSession, SessionRunner};
 use crate::space::{Lane, LaneConfig, PeerSource, SpaceHost, SyncHooks, SyncHooksList, lane_key};
@@ -217,16 +217,17 @@ where
                 Box::new(move |stream, limits| Box::pin(session.run(stream, limits)));
             (runner, live)
         });
+        let dialer = host.dialer();
         let lane = Lane::new(LaneConfig {
             key,
             topic,
             hooks: Box::new(hooks),
             make,
-            dialer: Arc::clone(&host.dialer),
+            dialer: Arc::clone(&dialer),
             gate,
         });
         let entry: Arc<dyn LaneEntry> = lane.clone();
-        host.dialer.register(lane.key(), Arc::downgrade(&entry))?;
+        dialer.register(lane.key(), Arc::downgrade(&entry))?;
         lane.drain(arrivals, accept);
         let feed = match peers.feed(topic).await {
             Ok(feed) => feed,
@@ -277,6 +278,14 @@ where
     /// spaces from a task that cannot borrow them.
     pub fn status_handle(&self) -> Arc<Mutex<SyncStatus>> {
         self.lane.status_handle()
+    }
+
+    /// Each peer this space holds a live session with, beside that session's
+    /// context: its carrier's kind and facts, as the accepted session's
+    /// ingress or the dialled session's outbound context gave them. On a
+    /// host of several carriers it says which carrier each session runs on.
+    pub fn sessions(&self) -> Vec<(PeerID, IngressContext)> {
+        self.lane.sessions()
     }
 
     /// A snapshot of this space's sync activity.

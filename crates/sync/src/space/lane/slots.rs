@@ -58,6 +58,7 @@ where
             Slot {
                 id,
                 outbound,
+                context: None,
                 live: None,
                 queue: None,
                 abort: None,
@@ -83,6 +84,7 @@ where
         peer: PeerID,
         stream: BoxedStream,
         limits: StreamSyncLimits,
+        context: IngressContext,
     ) -> oneshot::Receiver<Result<StreamSyncOutcome, StreamSyncError>> {
         let (done_tx, done_rx) = oneshot::channel();
         let (runner, live) = (self.make)(peer);
@@ -128,6 +130,7 @@ where
         };
         let abort = self.spawn(task);
         if let Some(entry) = state.slots.get_mut(&peer) {
+            entry.context = Some(context);
             entry.live = Some(live);
             entry.queue = Some(queue_tx);
             entry.abort = Some(abort);
