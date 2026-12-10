@@ -434,7 +434,7 @@ Learned building step 1 on 2026-12-10, at murm `a5618e8` and gemot `0bb0923`.
 - That SAM scenario takes about 14 s of its 15 s timeout on a 4-core host, and under the parallel test runner it and `worker_shutdown_drains_a_stalled_secure_setup` fail on gemot `c278d10` as well. Run gemot's relay tests with `--test-threads=1`.
 - gemot's `main` does not resolve until `murm-relay` is on Murm's `main`. Push Murm first.
 
-Learned building step 2 on 2026-12-10, at murm `2f2d2cc`, gemot `5410f54`, isocosm `155ec8e`, turnstone `0730a2b`, graphshell `141ceff` and retinue `b1c47b3`.
+Learned building step 2 on 2026-12-10, at murm `2f2d2cc`, gemot `5410f54`, isocosm `f6bf5d1`, turnstone `0730a2b`, graphshell `141ceff` and retinue `b1c47b3`.
 
 - gemot took the crate for one test. `identical_signed_ciphertext_survives_native_drop_and_reticulum_tcp` used `CabalKeyring` only as the `DropProtector` of a protected drop (`crates/commons/src/chat/tests/exchange.rs:162`); no gemot test depended on cabal behaviour.
 - isocosm's `verify_current` took `&CabalMembership` as well as `capture` did (`crates/isonetry/src/campaign_secrets.rs`), so both now take the channel, members and revision; the step named only `capture`. Nothing outside that module's tests calls either, so no caller builds the membership from a running cabal. What supplies the audience is recorded as a question in `isocosm/design_docs/2026-10-28_session_network_plan.md`.
@@ -453,7 +453,7 @@ Learned building step 2 on 2026-12-10, at murm `2f2d2cc`, gemot `5410f54`, isoco
 2026-12-09: questions 3 to 7 looked into and restated with their options; recommendations on 3 and 5 changed to not now.
 2026-12-09: layer_map D3 to D7 ruled. Phases Radio keys and Reading key added, with steps 9 and 10; Commons is not built.
 2026-12-10: Relay crate (step 1) landed: `crates/relay`, package `murm-relay`, holds the relay, `Admission` and `Credentials`, feature `i2p`; `crates/murm` lost `relay` and `relay-i2p` (murm `a5618e8`), and gemot's relay pools take `murm-relay` (gemot `0bb0923`). gemot's relay host, three relay test modules and `relay-pool` example build; 25 relay tests and the example's 5 pass, and the three that bind an iroh endpoint fail here exactly as on the untouched baseline (no IPv6). They want a run on a host with IPv6 before this done-condition is shown in full.
-2026-12-10: Cable (step 2) landed: `crates/murm`, `mere-comms`' `murm-adapter`, `ProtocolKind::Murm` and the pane's `cabal_ticket` are gone (murm `2f2d2cc`), after gemot's commons tests took a drop protector of their own (gemot `5410f54`) and isocosm's campaign secret audiences took their values directly (isocosm `155ec8e`). gemot, turnstone's `ports/graphshell`, graphshell's `mere-moot` and retinue's signalman build against the new tree; isocosm does but for `family-net`, which fails the same before the step (Findings). 87 tests went with the code: 81 in `crates/murm`, 6 in `murm_adapter.rs`.
+2026-12-10: Cable (step 2) landed: `crates/murm`, `mere-comms`' `murm-adapter`, `ProtocolKind::Murm` and the pane's `cabal_ticket` are gone (murm `2f2d2cc`), after gemot's commons tests took a drop protector of their own (gemot `5410f54`) and isocosm's campaign secret audiences took their values directly (isocosm `f6bf5d1`). gemot, turnstone's `ports/graphshell`, graphshell's `mere-moot` and retinue's signalman build against the new tree; isocosm does but for `family-net`, which fails the same before the step (Findings). 87 tests went with the code: 81 in `crates/murm`, 6 in `murm_adapter.rs`.
 
 ## Risks
 

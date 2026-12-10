@@ -60,7 +60,7 @@ Under the parallel runner on the baseline, `i2p::scenario::scripted_sam_two_work
 
 ## 2026-12-10: step 2, Cable
 
-Commits, in push order: gemot `5410f54` (commons' chat tests protect drops with a fixture of their own); isocosm `155ec8e` (campaign secret audiences take their values directly); murm `4d05cfd` (plan: three choices), `2f2d2cc` (the deletion), then this plan's landing commit.
+Commits, in push order: gemot `5410f54` (commons' chat tests protect drops with a fixture of their own); isocosm `f6bf5d1` (campaign secret audiences take their values directly); murm `4d05cfd` (plan: three choices), `2f2d2cc` (the deletion), then this plan's landing commit.
 
 Host: as for step 1. No `Cargo.lock` tracked or committed in any of the three; each repository's ignored local lock was used as found, except that gemot's held dramatis at two revisions (`cc18493f`, `f9a74506`), which made `house convergence` fail on the untouched tree too, and was set to one with `cargo update -p castellan-client --precise cc18493f…`.
 
@@ -98,7 +98,7 @@ The six `mere-comms` tests that went are `murm_adapter::tests::*`; the other 32 
 
 `prek` is not installed here; the hooks were run by hand.
 
-| Command | Baseline `c5b802b` | After `155ec8e` on murm `28fe83c` | After on the new tree |
+| Command | Baseline `c5b802b` | After `f6bf5d1` on murm `28fe83c` | After on the new tree |
 | --- | --- | --- | --- |
 | `cargo check --workspace --all-features --all-targets` | exit 101: 3 errors in `isonetry` `family_network/invited.rs` | the same 3 | the same 3 |
 | `cargo check --workspace --exclude isocosm-genet --all-targets --features` every feature but `isonetry/family-net` | ok | ok | ok |
@@ -127,3 +127,5 @@ Fresh `--depth 1` clones of `main`: turnstone `0730a2b`, graphshell `141ceff`, r
 `mere-comms` was compiled in every row, from git before and from the local tree after. No full build of either workspace was attempted.
 
 The container's disk quota is about 70 GB. Four repositories' build directories filled it once during this step; gemot's and isocosm's were deleted and rebuilt as needed.
+
+isocosm's commit was made as `155ec8e` on `c5b802b` and rebased onto isocosm `69abdc2` before its push, which made it `f6bf5d1`; `cargo check -p isonetry --features campaign-murm --all-targets` passes there. Murm commit `2f2d2cc`'s message names the earlier hash.
