@@ -24,6 +24,8 @@ version = 2
 # this check and forces a review. GPL, LGPL and AGPL are never added.
 # LicenseRef-Reticulum is allowed for `retinue` and `tulle` only, through the
 # clarify entries below; they arrive with the opt-in Reticulum carrier.
+# `outrider` is allowed the same way, for mere-comms' opt-in LXMF adapter alone
+# (owner's choice, 2026-12-10; layer_map D8).
 allow = [
     "MPL-2.0",
     "MIT",
@@ -48,6 +50,11 @@ license-files = [{ path = "LICENSE", hash = 0xa9865ee2 }]
 crate = "tulle"
 expression = "LicenseRef-Reticulum"
 license-files = [{ path = "LICENSE", hash = 0xa9865ee2 }]
+
+[[licenses.clarify]]
+crate = "outrider"
+expression = "LicenseRef-Reticulum"
+license-files = [{ path = "LICENSE", hash = 0xed9a75e2 }]
 
 # Per-crate exceptions for iroh, p2panda and the embedded emissary router. Each license
 # is permissive, and each is allowed only for the crates named here (owner's choice,
