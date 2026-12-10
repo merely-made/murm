@@ -613,3 +613,19 @@ gemot does not take `mere-comms`, so the step cannot reach it; it was run all th
 | `cargo check --workspace --all-targets` | exit 0 | exit 0 |
 
 Not run: the other Murm packages' tests, since the step touches `crates/comms`, `deny.toml` and documents alone and no other Murm package takes `mere-comms`; the workspace check and clippy cover them for the build. turnstone, graphshell and retinue's signalman, which take `mere-comms` with no feature on, were read at the `/tmp/rev` reference clones and not built (Findings). No stock app (Sideband, NomadNet, MeshChat) was run: stock here is the `LXMF` Python package those apps are built on. No radio was used. Opportunistic and propagated delivery were not tried, since the adapter leaves them out. The round trip was not run against wheels from retinue's signed fetch.
+
+### Landing, after layer_map D8
+
+Mark answered question 9 on 2026-12-10 (layer_map D8), and the two held commits went onto `main` by cherry-pick: `1c252fc` as `90e9cc6`, with its comment in `deny.toml` and its message naming the ruling, and `7c7c6d8` as `4d9e734`, unchanged. `git diff` between the branch's tree and the landed tree shows `deny.toml`'s comment alone. retinue's `main` was still `89ebbc0`, the checkout the runs above resolved.
+
+| Command, on `4d9e734` | Result |
+| --- | --- |
+| `cargo test -p mere-comms` | lib 28 passed; doc 1 passed |
+| `cargo test -p mere-comms --features misfin-adapter` | lib 32 passed; doc 1 passed |
+| `cargo test -p mere-comms --features lxmf-adapter` | lib 36 passed; `lxmf_outrider` 4 passed; doc 1 passed |
+| `cargo deny --workspace --all-features check licenses` | 1 error, `mock_instant` 0.6.1 `0BSD`, as before; nothing on outrider |
+| `cargo deny --workspace --all-features check -D unmatched-skip bans` | `bans ok` |
+| `house convergence` | `bans ok`, exit 0 |
+| `house line-ceiling` | exit 0 |
+
+Not run again: the stock round trip, workspace clippy and the all-features check, the Rust sources being the same bytes as on the branch, and gemot, which does not take `mere-comms`.
