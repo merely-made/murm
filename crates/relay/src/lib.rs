@@ -4,8 +4,12 @@
 //! Bounded application stream relays over existing admitted Murm transports.
 //!
 //! Hosts inject live authorization, registered routes and a shared device
-//! budget. This crate owns neither membership nor group keys. It makes no
-//! host-location privacy claim: the I2P acceptance gate remains separate.
+//! budget. This crate owns neither membership nor group keys. A relay takes
+//! a carrier for the leg its clients reach it on and one for the leg it dials
+//! targets on, and refuses to bridge a leg that hides its peers' view of this
+//! host to one that shows them its address, unless its owner allows it
+//! (layer_map D7). Beyond that it makes no host-location privacy claim: the
+//! I2P acceptance gate remains separate.
 //!
 //! Every leg admits a peer with an [`Admission`] and dials with
 //! [`Credentials`], under Notochord's secure v2 admission.
@@ -44,6 +48,10 @@ pub enum RelayError {
     /// Carrier, security or admission failed. Details remain with that owner.
     #[error("relay session setup failed")]
     Setup,
+    /// One leg's peers learn nothing that links to this host and the other's
+    /// learn its address, or may, and the owner has not allowed it.
+    #[error("relay legs would link a hidden leg to an address")]
+    HiddenToAddress,
     /// Sanitized shared-gate facts: stage, capacity or peer/profile mismatch.
     #[error("relay secure setup failed: {0}")]
     SecureSetup(transport::security::SetupError),

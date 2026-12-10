@@ -17,8 +17,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use transport::security::{
     NativeSecured, ServiceSecurityPolicy, SetupError, SetupGuard, SetupLimits,
 };
-use transport::{Alpn, PeerID, Transport};
+use transport::{Alpn, PeerID, Resolution, Transport};
 
+use super::RelayError;
 use super::channel::Secured;
 
 /// Native security over streams of type `S`, taken where `S: NativeSecured`.
@@ -136,15 +137,127 @@ impl<C: Transport> RelayLeg<C> {
 }
 
 /// The two legs of a relay: the one its clients reach it on, and the one it
-/// dials its targets on.
+/// dials its targets on, with what its owner allows between them.
 pub struct RelayLegs<E: Transport, T: Transport> {
     pub(crate) entry: RelayLeg<E>,
     pub(crate) target: RelayLeg<T>,
+    allow_hidden_to_address: bool,
+    one_carrier: bool,
 }
 
 impl<E: Transport, T: Transport> RelayLegs<E, T> {
-    /// The entry leg and the target leg.
+    /// The entry leg and the target leg. A leg whose peers learn nothing
+    /// that links to this host does not bridge to one whose peers learn its
+    /// address until [`allow_hidden_to_address`](Self::allow_hidden_to_address).
     pub fn new(entry: RelayLeg<E>, target: RelayLeg<T>) -> Self {
-        Self { entry, target }
+        Self {
+            entry,
+            target,
+            allow_hidden_to_address: false,
+            one_carrier: false,
+        }
+    }
+
+    /// The owner's setting: whether a leg that hides this host from its
+    /// peers may bridge to one that shows them its address. Off by default.
+    #[must_use]
+    pub fn allow_hidden_to_address(mut self, allow: bool) -> Self {
+        self.allow_hidden_to_address = allow;
+        self
+    }
+
+    /// Refuse unless the owner allows it, when what the entry leg's peers
+    /// learn and what the target leg's learn could link a hidden face of
+    /// this host to its address. One carrier on both legs has one face.
+    pub(crate) fn check(
+        &self,
+        entry: Option<Resolution>,
+        target: Option<Resolution>,
+    ) -> Result<(), RelayError> {
+        if self.one_carrier || self.allow_hidden_to_address || !hidden_to_address(entry, target) {
+            Ok(())
+        } else {
+            Err(RelayError::HiddenToAddress)
+        }
+    }
+
+    /// What each leg's carrier reports before any session.
+    pub(crate) fn reported(&self) -> (Option<Resolution>, Option<Resolution>) {
+        (
+            self.entry.carrier.carrier_context().resolution,
+            self.target.carrier.carrier_context().resolution,
+        )
+    }
+}
+
+impl<C: Transport> RelayLegs<C, C> {
+    /// One carrier, on its own proof, for both legs.
+    pub(crate) fn one(carrier: Arc<C>) -> Self
+    where
+        C::Stream: NativeSecured,
+    {
+        Self {
+            one_carrier: true,
+            ..Self::new(
+                RelayLeg::native(Arc::clone(&carrier)),
+                RelayLeg::native(carrier),
+            )
+        }
+    }
+}
+
+/// Whether one leg may hide this host from its peers while the other may
+/// show its address. An unknown value may be either, so it never passes as
+/// the value that would: two unknowns, or an unknown beside `Hidden` or
+/// `NetworkAddress`, count as linking. `MeshPseudonym` links to nothing.
+pub(crate) fn hidden_to_address(entry: Option<Resolution>, target: Option<Resolution>) -> bool {
+    let may_hide = |side: Option<Resolution>| matches!(side, None | Some(Resolution::Hidden));
+    let may_show =
+        |side: Option<Resolution>| matches!(side, None | Some(Resolution::NetworkAddress));
+    (may_hide(entry) && may_show(target)) || (may_hide(target) && may_show(entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Resolution::{Hidden, MeshPseudonym, NetworkAddress};
+
+    #[test]
+    fn a_hidden_leg_does_not_bridge_to_an_address_and_unknown_passes_as_neither() {
+        let values = [
+            None,
+            Some(NetworkAddress),
+            Some(MeshPseudonym),
+            Some(Hidden),
+        ];
+        for entry in values {
+            for target in values {
+                // What some value of each unknown could make of the pair.
+                let could = |side: Option<Resolution>| match side {
+                    Some(value) => vec![value],
+                    None => vec![NetworkAddress, MeshPseudonym, Hidden],
+                };
+                let expected = could(entry).iter().any(|e| {
+                    could(target).iter().any(|t| {
+                        matches!((e, t), (Hidden, NetworkAddress) | (NetworkAddress, Hidden))
+                    })
+                });
+                assert_eq!(
+                    hidden_to_address(entry, target),
+                    expected,
+                    "{entry:?} {target:?}"
+                );
+                assert_eq!(hidden_to_address(target, entry), expected, "symmetric");
+            }
+        }
+        assert!(hidden_to_address(Some(Hidden), Some(NetworkAddress)));
+        assert!(hidden_to_address(None, None));
+        assert!(!hidden_to_address(Some(Hidden), Some(Hidden)));
+        assert!(!hidden_to_address(
+            Some(NetworkAddress),
+            Some(NetworkAddress)
+        ));
+        assert!(!hidden_to_address(Some(Hidden), Some(MeshPseudonym)));
+        assert!(!hidden_to_address(None, Some(MeshPseudonym)));
     }
 }

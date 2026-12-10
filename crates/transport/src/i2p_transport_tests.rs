@@ -115,6 +115,10 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
     .with_connect_timeout(Duration::from_secs(5));
     let peer = client.add_peer_ticket(&server.ticket().unwrap()).unwrap();
     let before = fixture.connects();
+    // Its peers learn a destination that links to nothing (layer_map D7),
+    // before any session and on each.
+    assert_eq!(i2p_context().resolution, Some(crate::Resolution::Hidden));
+    assert_eq!(client.carrier_context(), i2p_context());
 
     let mut outbound = Vec::new();
     for (index, alpn) in [&a, &b, &a].into_iter().enumerate() {

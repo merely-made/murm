@@ -88,7 +88,7 @@ pub mod security;
 mod transport;
 
 pub use crate::accepted::{
-    AcceptedSession, IngressContext, IngressInterfaceId, RateClass, TransportKind,
+    AcceptedSession, IngressContext, IngressInterfaceId, RateClass, Resolution, TransportKind,
 };
 pub use crate::alpn::Alpn;
 #[cfg(feature = "iroh")]

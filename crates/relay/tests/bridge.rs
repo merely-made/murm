@@ -26,8 +26,8 @@ use tokio::time::timeout;
 use transport::retinue::endpoint::Endpoint;
 use transport::retinue::identity::PrivateIdentity;
 use transport::{
-    IrohTransport, NetworkStampPolicy, ReticulumInterface, ReticulumTransport, Transport,
-    TransportKind,
+    IrohTransport, NetworkStampPolicy, Resolution, ReticulumInterface, ReticulumTransport,
+    Transport, TransportKind,
 };
 
 use support::*;
@@ -102,8 +102,11 @@ fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver
     let (seen, saw) = oneshot::channel();
     let task = tokio::spawn(async move {
         let accepted = cyd.accept(alpn(RECIPIENT_PROTOCOL)).await.unwrap();
-        let (transport, carrier_peer_proved) =
-            (accepted.ingress.transport, accepted.peer.is_some());
+        let (transport, resolution, carrier_peer_proved) = (
+            accepted.ingress.transport,
+            accepted.ingress.resolution,
+            accepted.peer.is_some(),
+        );
         let policy = policy(false);
         let ledger = RevocationLedger::default();
         // Cyd's carrier proves no peer, so its leg runs Noise as Cyd's key.
@@ -114,6 +117,7 @@ fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver
             .expect("Cyd admits Bo's relay leg");
         let _ = seen.send(Seen {
             transport,
+            resolution,
             carrier_peer_proved,
             subject: principal.subject,
         });
@@ -125,6 +129,7 @@ fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver
 /// What Cyd saw of the session Bo's relay opened to it.
 struct Seen {
     transport: TransportKind,
+    resolution: Option<Resolution>,
     carrier_peer_proved: bool,
     subject: [u8; 32],
 }
@@ -151,6 +156,15 @@ async fn a_live_stream_bridges_an_iroh_host_and_a_reticulum_host_through_one_hol
             .unwrap();
         let cyd_peer = bo_reticulum.add_route(&cyd.route()).unwrap();
         assert_eq!(cyd_peer, cyd.local_peer_id());
+        // Each leg's peers learn Bo's address: iroh's endpoint, and on
+        // Reticulum over TCP, possibly the far end of a TCP connection. So
+        // the legs pass the relay's rule as the owner left it.
+        for reported in [
+            bo_iroh.carrier_context().resolution,
+            bo_reticulum.carrier_context().resolution,
+        ] {
+            assert_eq!(reported, Some(Resolution::NetworkAddress));
+        }
 
         let device = budget();
         let service = Arc::new(
@@ -190,6 +204,7 @@ async fn a_live_stream_bridges_an_iroh_host_and_a_reticulum_host_through_one_hol
             .expect("Bo's relay takes Ada's route");
         let seen = saw.await.unwrap();
         assert_eq!(seen.transport, TransportKind::Reticulum);
+        assert_eq!(seen.resolution, Some(Resolution::NetworkAddress));
         assert!(!seen.carrier_peer_proved, "Reticulum proves no peer");
         assert_eq!(seen.subject, root(BO), "Cyd admits Bo, the relay");
 

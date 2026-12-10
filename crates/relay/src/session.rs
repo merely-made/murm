@@ -282,20 +282,20 @@ where
         flow: FlowLimits,
         setup: SetupLimits,
     ) -> Result<Self, RelayError> {
-        let legs = RelayLegs::new(
-            RelayLeg::native(Arc::clone(&carrier)),
-            RelayLeg::native(carrier),
-        );
-        Self::bridge(pool, targets, legs, device, flow, setup)
+        Self::bridge(pool, targets, RelayLegs::one(carrier), device, flow, setup)
     }
 }
 
 impl<E: Transport, T: Transport> RelayService<E, T> {
     /// Register the complete allow-list and inject the host's shared
-    /// resources, with a leg for each side.
+    /// resources, with a leg for each side. What each leg's carrier reports
+    /// the other side learns must pass the legs' rule.
     ///
     /// # Errors
-    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or over-256 target list.
+    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or
+    /// over-256 target list; `HiddenToAddress` when one leg would hide this
+    /// host from its peers and the other show them its address, or either
+    /// could, and the owner has not allowed it.
     pub fn bridge(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
@@ -310,6 +310,8 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
         if targets.len() != count || count == 0 || count > 256 {
             return Err(RelayError::InvalidLimits);
         }
+        let (entry, target) = legs.reported();
+        legs.check(entry, target)?;
         Ok(Self {
             pool,
             targets,
@@ -323,8 +325,14 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
     /// Admit, resolve a registered target and forward opaque bytes. The owner
     /// must refresh the authorization view; failure/expiry cancels active work.
     ///
+    /// The legs' rule is read again for each flow: before the target is
+    /// dialled, from the entry session's context and the target carrier's
+    /// report, and after, from the target session's context. A session that
+    /// reports nothing is read as its carrier reports.
+    ///
     /// # Errors
-    /// Refuses failed setup, unavailable authority/target, exhausted limits and
+    /// Refuses failed setup, unavailable authority/target, exhausted limits,
+    /// a flow whose sessions break the legs' rule (`HiddenToAddress`) and
     /// interrupted forwarding.
     pub async fn serve<I, F>(
         &self,
@@ -337,6 +345,9 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
         I: IdentityProvider,
         F: Fn(&AdmittedPrincipal, &RelayRequest) -> Option<RelayGrant>,
     {
+        let (entry_reported, target_reported) = self.legs.reported();
+        let entry_learns = accepted.ingress.resolution.or(entry_reported);
+        self.legs.check(entry_learns, target_reported)?;
         let (mut inbound, principal, guard) = self
             .entry
             .accept_pending(self.legs.entry.security(), accepted, admission)
@@ -357,7 +368,7 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
         let flow_deadline = granted
             .expires
             .min(reservation.started + reservation.limits.lifetime);
-        let (outbound, _) = tokio::time::timeout_at(
+        let (outbound, target_context) = tokio::time::timeout_at(
             flow_deadline,
             guard.run(self.target_channel.connect_leg(
                 &self.legs.target,
@@ -368,6 +379,10 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
         .await
         .map_err(|_| RelayError::Unauthorized)?
         .map_err(|_| RelayError::Setup)??;
+        self.legs.check(
+            entry_learns,
+            target_context.resolution.or_else(|| self.legs.reported().1),
+        )?;
         let current = authorize(&principal, &request).ok_or(RelayError::Unauthorized)?;
         if current.revision != granted.revision
             || current.max_sessions < granted.max_sessions

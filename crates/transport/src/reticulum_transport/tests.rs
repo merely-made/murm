@@ -12,7 +12,7 @@ use identity::Ed25519Keypair;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{ReticulumInterface, ReticulumTransport};
-use crate::{Alpn, PeerID, Transport, TransportKind};
+use crate::{Alpn, PeerID, Resolution, Transport, TransportKind};
 
 /// A distinct-per-test loopback port. Reticulum's TCP interface takes a string
 /// address and does not expose an ephemeral-port readback, so tests pin a port.
@@ -186,6 +186,12 @@ async fn bilateral_round_trip_over_tcp_loopback() {
             accepted.ingress.link.is_some(),
             "the link identity must survive accept"
         );
+        // Over a TCP interface the other side may be the far end of the TCP
+        // connection, which sees this end's address (layer_map D7).
+        assert_eq!(
+            accepted.ingress.resolution,
+            Some(Resolution::NetworkAddress)
+        );
 
         let mut stream = accepted.into_stream();
         let mut buf = [0u8; 5];
@@ -198,10 +204,19 @@ async fn bilateral_round_trip_over_tcp_loopback() {
     });
 
     // Client connects to the server and exchanges one message each way.
-    let mut stream = client
-        .connect(server_peer, alpn.clone())
+    assert_eq!(
+        client.carrier_context().resolution,
+        Some(Resolution::NetworkAddress)
+    );
+    let outbound = client
+        .connect_session(server_peer, alpn.clone())
         .await
         .expect("client connect");
+    assert_eq!(
+        outbound.context.resolution,
+        Some(Resolution::NetworkAddress)
+    );
+    let mut stream = outbound.stream;
     stream.write_all(b"hello").await.expect("client write");
     stream.flush().await.expect("client flush");
 
@@ -291,6 +306,8 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
         assert_eq!(accepted.ingress.transport, TransportKind::Reticulum);
         assert!(accepted.ingress.interface.is_some());
         assert!(accepted.ingress.link.is_some());
+        // No IP interface: the other side learns a destination only.
+        assert_eq!(accepted.ingress.resolution, Some(Resolution::MeshPseudonym));
 
         let mut stream = accepted.into_stream();
         let mut buf = [0u8; 5];
@@ -301,6 +318,10 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
         tokio::time::sleep(Duration::from_millis(250)).await;
     });
 
+    assert_eq!(
+        client.carrier_context().resolution,
+        Some(Resolution::MeshPseudonym)
+    );
     let mut stream = client
         .connect(server_peer, alpn)
         .await

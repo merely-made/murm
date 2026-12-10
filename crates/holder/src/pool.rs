@@ -19,16 +19,10 @@
 
 use crate::dial::HolderTarget;
 
-/// What the holder learns about whoever dials it, worst first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Resolution {
-    /// The requester's network address or endpoint (iroh, Noise over TCP).
-    NetworkAddress,
-    /// A mesh destination or pseudonym, no network address (Reticulum).
-    MeshPseudonym,
-    /// Nothing that links to the requester (onion, I2P), or no network at all.
-    Hidden,
-}
+/// What the holder learns about whoever dials it, worst first. The type is
+/// the carriers' own (layer_map D7); holder keeps its own list of classes,
+/// [`CarrierClass`], since three of them have no `Transport`.
+pub use transport::Resolution;
 
 /// What the holder can read of the release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -40,8 +40,8 @@ use crate::i2p::{I2pAddress, I2pSession};
 use crate::mux::{Mux, MuxStream, Queues, Turns, queues};
 use crate::security::{SetupLimits, SetupStats};
 use crate::{
-    AcceptedSession, Alpn, IngressContext, OutboundSession, PeerID, RateClass, Transport,
-    TransportError,
+    AcceptedSession, Alpn, IngressContext, OutboundSession, PeerID, RateClass, Resolution,
+    Transport, TransportError,
 };
 
 /// The prefix of an I2P peer ticket.
@@ -230,9 +230,12 @@ pub fn parse_ticket(ticket: &str) -> Result<(PeerID, I2pAddress), TransportError
 
 /// What an I2P stream's carrier knows: SAM streaming is reliable and ordered,
 /// and garlic tunnels put it in the constrained class. Noise names the session
-/// kind because Noise is what authenticates it.
+/// kind because Noise is what authenticates it. The other side learns this
+/// end's destination, which links to nothing.
 fn i2p_context() -> IngressContext {
-    IngressContext::noise().with_rate(RateClass::Constrained)
+    IngressContext::noise()
+        .with_rate(RateClass::Constrained)
+        .with_resolution(Resolution::Hidden)
 }
 
 fn to_hex(bytes: &[u8]) -> String {

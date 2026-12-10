@@ -74,6 +74,24 @@ pub enum RateClass {
     Broadband,
 }
 
+/// What the other side of a session learns about this end, worst first
+/// (layer_map D7).
+///
+/// A carrier reports the most the other side may learn: when it cannot tell
+/// which of two a session gives, it reports the worse. murm-holder reads the
+/// same three values from its own list of carrier classes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Resolution {
+    /// This end's network address or endpoint (iroh, Noise over TCP,
+    /// Reticulum over a TCP interface).
+    NetworkAddress,
+    /// A mesh destination or pseudonym, no network address (Reticulum with
+    /// no IP interface).
+    MeshPseudonym,
+    /// Nothing that links to this end (I2P, onion), or no network at all.
+    Hidden,
+}
+
 /// Opaque local identifier for the interface a session arrived on.
 ///
 /// Deliberately not a retinue type: `mere-transport` must build without
@@ -105,6 +123,8 @@ pub struct IngressContext {
     pub rate: Option<RateClass>,
     /// Whether bytes on this carrier cost the owner money or quota.
     pub metered: Option<bool>,
+    /// What the other side learns about this end (layer_map D7).
+    pub resolution: Option<Resolution>,
 }
 
 impl IngressContext {
@@ -119,26 +139,37 @@ impl IngressContext {
             frame_ceiling: None,
             rate: None,
             metered: None,
+            resolution: None,
         }
     }
 
     /// Context for the in-process fixture: an in-memory duplex delivers every
-    /// byte in order.
+    /// byte in order, and crosses no network, so the other side learns
+    /// nothing that links to this end.
     pub fn memory() -> Self {
-        Self::bare(TransportKind::Memory).with_reliable(true)
+        Self::bare(TransportKind::Memory)
+            .with_reliable(true)
+            .with_resolution(Resolution::Hidden)
     }
 
     /// Context for an iroh connection. A QUIC stream is reliable and ordered;
-    /// the path's speed and cost are unknown to the carrier.
+    /// the path's speed and cost are unknown to the carrier. The other side
+    /// learns this end's endpoint and, on a direct path, its address.
     pub fn iroh() -> Self {
-        Self::bare(TransportKind::Iroh).with_reliable(true)
+        Self::bare(TransportKind::Iroh)
+            .with_reliable(true)
+            .with_resolution(Resolution::NetworkAddress)
     }
 
     /// Context for a Noise session. Noise over TCP has neither an interface
     /// number nor a link identity, so both stay absent rather than invented.
-    /// TCP itself delivers every byte in order.
+    /// TCP itself delivers every byte in order, and shows the other side this
+    /// end's address. A carrier that runs Noise over something else (I2P)
+    /// reports its own.
     pub fn noise() -> Self {
-        Self::bare(TransportKind::Noise).with_reliable(true)
+        Self::bare(TransportKind::Noise)
+            .with_reliable(true)
+            .with_resolution(Resolution::NetworkAddress)
     }
 
     /// Context for a Reticulum link, carrying the interface it arrived on and
@@ -153,18 +184,22 @@ impl IngressContext {
     }
 
     /// Context for an in-process stream, carrying the link both halves of the
-    /// local door derived. There is no interface and no transport identity.
+    /// local door derived. There is no interface and no transport identity,
+    /// and no network for the other half to learn an address from.
     pub fn in_process(shared_link: [u8; 16]) -> Self {
         Self {
             link: Some(shared_link),
             ..Self::bare(TransportKind::InProcess)
         }
         .with_reliable(true)
+        .with_resolution(Resolution::Hidden)
     }
 
     /// Context for a browser WebRTC data channel. WebRTC has no local
     /// interface number, so that stays absent; the link identity comes from
-    /// the host-signed DTLS-fingerprint challenge shared by both ends.
+    /// the host-signed DTLS-fingerprint challenge shared by both ends. What
+    /// the other side learns depends on the ICE policy, which this record
+    /// does not hold, so that stays absent too.
     pub fn webrtc(shared_link: [u8; 16]) -> Self {
         Self {
             link: Some(shared_link),
@@ -197,6 +232,13 @@ impl IngressContext {
     #[must_use]
     pub fn with_metered(mut self, metered: bool) -> Self {
         self.metered = Some(metered);
+        self
+    }
+
+    /// Record what the other side learns about this end.
+    #[must_use]
+    pub fn with_resolution(mut self, resolution: Resolution) -> Self {
+        self.resolution = Some(resolution);
         self
     }
 
@@ -351,6 +393,28 @@ mod tests {
         assert_eq!(radio.rate, Some(RateClass::Narrowband));
         assert_eq!(radio.frame_ceiling, Some(255));
         assert_eq!(radio.metered, Some(false));
+    }
+
+    #[test]
+    fn each_context_reports_what_the_other_side_learns_or_nothing() {
+        use Resolution::{Hidden, NetworkAddress};
+        assert_eq!(IngressContext::iroh().resolution, Some(NetworkAddress));
+        assert_eq!(IngressContext::noise().resolution, Some(NetworkAddress));
+        assert_eq!(IngressContext::memory().resolution, Some(Hidden));
+        assert_eq!(IngressContext::in_process([0; 16]).resolution, Some(Hidden));
+        for unknown in [
+            IngressContext::bare(TransportKind::Unreported),
+            IngressContext::bare(TransportKind::Reticulum),
+            IngressContext::reticulum(IngressInterfaceId(1), [0; 16]),
+            IngressContext::webrtc([0; 16]),
+        ] {
+            assert_eq!(unknown.resolution, None, "unknown is not a value");
+        }
+        let hidden = IngressContext::noise().with_resolution(Hidden);
+        assert_eq!(hidden.resolution, Some(Hidden));
+        // Worst first, as murm-holder's floor reads them.
+        assert!(NetworkAddress < Resolution::MeshPseudonym);
+        assert!(Resolution::MeshPseudonym < Hidden);
     }
 
     #[test]

@@ -65,8 +65,8 @@ use retinue::hash::AddressHash;
 use retinue::identity::Identity;
 
 use crate::{
-    AcceptedSession, Alpn, IngressContext, IngressInterfaceId, PeerID, RateClass, Transport,
-    TransportError,
+    AcceptedSession, Alpn, IngressContext, IngressInterfaceId, PeerID, RateClass, Resolution,
+    Transport, TransportError,
 };
 
 use self::announce::{build_app_data, recover_peer_id};
@@ -123,6 +123,9 @@ pub struct ReticulumTransport {
     /// Set once a packet interface is attached. Packet bearers are radios or
     /// stand-ins for them: narrowband, and lossy under best-effort links.
     packet_bearer: AtomicBool,
+    /// Whether an IP interface (TCP, client or server) was attached at bind.
+    /// The far end of its connection sees this end's address.
+    ip_bearer: bool,
     /// Background driver tasks (accept router, announce listener, announce
     /// sender), aborted on drop.
     tasks: Vec<JoinHandle<()>>,
@@ -171,6 +174,12 @@ impl ReticulumTransport {
         let private_identity = derive_identity(master);
         let identity = *private_identity.public();
 
+        let ip_bearer = interfaces.iter().any(|iface| {
+            matches!(
+                iface,
+                ReticulumInterface::TcpServer { .. } | ReticulumInterface::TcpClient { .. }
+            )
+        });
         let endpoint = Endpoint::new(private_identity);
         if let Some(link_mtu) = link_mtu {
             endpoint.set_link_mtu(link_mtu);
@@ -274,6 +283,7 @@ impl ReticulumTransport {
             connect_timeout,
             reliable_links,
             packet_bearer: AtomicBool::new(false),
+            ip_bearer,
             tasks,
         })
     }
@@ -298,9 +308,18 @@ impl ReticulumTransport {
     /// alone report nothing, because a path past the first hop may cross a
     /// lossy bearer this end cannot see. With a packet interface attached,
     /// best-effort links may drop, and the rate class is narrowband.
+    ///
+    /// With an IP interface the other side may be the far end of its TCP
+    /// connection, which sees this end's address, and the carrier cannot tell
+    /// whether it is, so it reports the address. With none, the other side
+    /// learns a destination only.
     fn with_facts(&self, context: IngressContext) -> IngressContext {
         let packet = self.packet_bearer.load(Ordering::Acquire);
-        let mut context = context;
+        let mut context = context.with_resolution(if self.ip_bearer {
+            Resolution::NetworkAddress
+        } else {
+            Resolution::MeshPseudonym
+        });
         if self.reliable_links {
             context = context.with_reliable(true);
         } else if packet {
