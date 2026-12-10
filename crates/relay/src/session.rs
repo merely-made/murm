@@ -1,6 +1,7 @@
 // Copyright 2026 Mark Alan Boykin
 // SPDX-License-Identifier: MPL-2.0
 
+use super::leg::{RelayLeg, RelayLegs, Security};
 use super::{DeviceBudget, FlowLimits, RECIPIENT_PROTOCOL, RELAY_PROTOCOL, RelayError};
 use super::{budget::PoolBudget, channel};
 use crate::{Admission, Credentials};
@@ -8,13 +9,12 @@ use identity::IdentityProvider;
 use notochord::AdmittedPrincipal;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
-use transport::security::{
-    PreparedStream, ServiceSecurityPolicy, SetupGate, SetupGuard, SetupLimits,
+use transport::security::{NativeSecured, PreparedStream, SetupGate, SetupGuard, SetupLimits};
+use transport::{
+    AcceptedSession, Alpn, IngressContext, IrohStream, IrohTransport, PeerID, Transport,
 };
-use transport::{AcceptedSession, Alpn, IrohStream, IrohTransport, PeerID, Transport};
-
-type Stream = PreparedStream<IrohStream>;
 
 /// A registered logical target; never a client-supplied arbitrary address.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +49,10 @@ pub struct RelayGrant {
     pub expires: Instant,
 }
 
-/// A reusable secure native channel and its bounded Notochord admission gate.
+/// A reusable secure channel and its bounded Notochord admission gate.
+///
+/// `connect`, `accept` and `open` run over iroh, on its own proof; the `_on`
+/// forms run on any [`RelayLeg`], secured as the leg is.
 #[derive(Clone)]
 pub struct RelayChannel {
     protocol: Alpn,
@@ -75,14 +78,16 @@ impl RelayChannel {
         }
     }
 
-    async fn connect_pending<I: IdentityProvider>(
+    /// Dial, secure and admit, keeping the setup lease and the outbound
+    /// session's context.
+    async fn connect_pending<C: Transport, I: IdentityProvider>(
         &self,
-        carrier: &IrohTransport,
+        carrier: &C,
+        security: Security<'_, C::Stream>,
         peer: PeerID,
         credentials: Credentials<'_, I>,
-    ) -> Result<(Stream, SetupGuard), RelayError> {
-        let policy =
-            ServiceSecurityPolicy::native(self.protocol.clone(), Some(peer), self.limits.clone());
+    ) -> Result<(PreparedStream<C::Stream>, SetupGuard, IngressContext), RelayError> {
+        let policy = security.policy(self.protocol.clone(), Some(peer), self.limits.clone());
         let guard = self.gate.reserve(&policy).map_err(|_| RelayError::Setup)?;
         let outbound = guard
             .run(carrier.connect_session(peer, self.protocol.clone()))
@@ -90,13 +95,32 @@ impl RelayChannel {
             .map_err(|_| RelayError::Setup)?
             .map_err(|_| RelayError::Setup)?;
         let binding = outbound.proof_binding();
-        let (stream, security, guard) = guard
-            .native(outbound.stream)
+        let context = outbound.context;
+        let secured = security
+            .initiate(guard, outbound.stream)
+            .await
             .map_err(|_| RelayError::Setup)?;
-        channel::initiate((stream, security, guard), binding, credentials).await
+        let (stream, guard) = channel::initiate(secured, binding, credentials).await?;
+        Ok((stream, guard, context))
     }
 
-    /// Connect and complete secure admission to a registered recipient host.
+    /// Dial and admit on one leg, returning the stream and the outbound
+    /// session's context.
+    pub(crate) async fn connect_leg<C: Transport, I: IdentityProvider>(
+        &self,
+        leg: &RelayLeg<C>,
+        peer: PeerID,
+        credentials: Credentials<'_, I>,
+    ) -> Result<(PreparedStream<C::Stream>, IngressContext), RelayError> {
+        let (stream, guard, context) = self
+            .connect_pending(&**leg.carrier(), leg.security(), peer, credentials)
+            .await?;
+        guard.admitted().map_err(|_| RelayError::Setup)?;
+        Ok((stream, context))
+    }
+
+    /// Connect and complete secure admission to a registered recipient host
+    /// over iroh.
     ///
     /// # Errors
     /// `Setup` on carrier, security or setup-budget failure; `Unauthorized` when refused.
@@ -105,30 +129,48 @@ impl RelayChannel {
         carrier: &IrohTransport,
         peer: PeerID,
         credentials: Credentials<'_, I>,
-    ) -> Result<Stream, RelayError> {
-        let (stream, guard) = self.connect_pending(carrier, peer, credentials).await?;
+    ) -> Result<PreparedStream<IrohStream>, RelayError> {
+        let (stream, guard, _) = self
+            .connect_pending(carrier, Security::native(), peer, credentials)
+            .await?;
         guard.admitted().map_err(|_| RelayError::Setup)?;
         Ok(stream)
     }
 
-    async fn accept_pending(
+    /// [`connect`](Self::connect) on any leg, secured as the leg is: on its
+    /// carrier's own proof, or with Noise as the leg's key, the recipient
+    /// proving `peer`.
+    ///
+    /// # Errors
+    /// As [`Self::connect`].
+    pub async fn connect_on<C: Transport, I: IdentityProvider>(
         &self,
-        accepted: AcceptedSession<IrohStream>,
-        admission: Admission<'_>,
-    ) -> Result<(Stream, AdmittedPrincipal, SetupGuard), RelayError> {
-        let (stream, facts) = accepted.into_session();
-        let policy =
-            ServiceSecurityPolicy::native(self.protocol.clone(), None, self.limits.clone());
-        let (stream, security, guard) = self
-            .gate
-            .reserve(&policy)
-            .and_then(|guard| guard.native(stream))
-            .map_err(|_| RelayError::Setup)?;
-        channel::admit((stream, security, guard), &facts, admission).await
+        leg: &RelayLeg<C>,
+        peer: PeerID,
+        credentials: Credentials<'_, I>,
+    ) -> Result<PreparedStream<C::Stream>, RelayError> {
+        Ok(self.connect_leg(leg, peer, credentials).await?.0)
     }
 
-    /// Accept an independently admitted recipient channel; the target still
-    /// authenticates the final requester through the inner encrypted session.
+    pub(crate) async fn accept_pending<S: AsyncRead + AsyncWrite + Unpin>(
+        &self,
+        security: Security<'_, S>,
+        accepted: AcceptedSession<S>,
+        admission: Admission<'_>,
+    ) -> Result<(PreparedStream<S>, AdmittedPrincipal, SetupGuard), RelayError> {
+        let (stream, facts) = accepted.into_session();
+        let policy = security.policy(self.protocol.clone(), None, self.limits.clone());
+        let guard = self.gate.reserve(&policy).map_err(|_| RelayError::Setup)?;
+        let secured = security
+            .respond(guard, stream)
+            .await
+            .map_err(|_| RelayError::Setup)?;
+        channel::admit(secured, &facts, admission).await
+    }
+
+    /// Accept an independently admitted recipient channel over iroh; the
+    /// target still authenticates the final requester through the inner
+    /// encrypted session.
     ///
     /// # Errors
     /// `Setup` on security or setup-budget failure; `Unauthorized` when the rule refuses.
@@ -136,13 +178,34 @@ impl RelayChannel {
         &self,
         accepted: AcceptedSession<IrohStream>,
         admission: Admission<'_>,
-    ) -> Result<(Stream, AdmittedPrincipal), RelayError> {
-        let (stream, principal, guard) = self.accept_pending(accepted, admission).await?;
+    ) -> Result<(PreparedStream<IrohStream>, AdmittedPrincipal), RelayError> {
+        let (stream, principal, guard) = self
+            .accept_pending(Security::native(), accepted, admission)
+            .await?;
         guard.admitted().map_err(|_| RelayError::Setup)?;
         Ok((stream, principal))
     }
 
-    /// Open a relay stream. No application bytes are sent until its route is accepted.
+    /// [`accept`](Self::accept) a session that arrived on `leg`, secured as
+    /// the leg is.
+    ///
+    /// # Errors
+    /// As [`Self::accept`].
+    pub async fn accept_on<C: Transport>(
+        &self,
+        leg: &RelayLeg<C>,
+        accepted: AcceptedSession<C::Stream>,
+        admission: Admission<'_>,
+    ) -> Result<(PreparedStream<C::Stream>, AdmittedPrincipal), RelayError> {
+        let (stream, principal, guard) = self
+            .accept_pending(leg.security(), accepted, admission)
+            .await?;
+        guard.admitted().map_err(|_| RelayError::Setup)?;
+        Ok((stream, principal))
+    }
+
+    /// Open a relay stream over iroh. No application bytes are sent until
+    /// its route is accepted.
     ///
     /// # Errors
     /// As [`Self::connect`], and `Unauthorized` when the relay refuses the route.
@@ -152,33 +215,91 @@ impl RelayChannel {
         peer: PeerID,
         credentials: Credentials<'_, I>,
         request: RelayRequest,
-    ) -> Result<Stream, RelayError> {
-        let (mut stream, guard) = self.connect_pending(carrier, peer, credentials).await?;
+    ) -> Result<PreparedStream<IrohStream>, RelayError> {
+        self.open_with(carrier, Security::native(), peer, credentials, request)
+            .await
+    }
+
+    /// [`open`](Self::open) on any leg, secured as the leg is; with Noise the
+    /// relay must prove `peer`.
+    ///
+    /// # Errors
+    /// As [`Self::open`].
+    pub async fn open_on<C: Transport, I: IdentityProvider>(
+        &self,
+        leg: &RelayLeg<C>,
+        peer: PeerID,
+        credentials: Credentials<'_, I>,
+        request: RelayRequest,
+    ) -> Result<PreparedStream<C::Stream>, RelayError> {
+        self.open_with(&**leg.carrier(), leg.security(), peer, credentials, request)
+            .await
+    }
+
+    async fn open_with<C: Transport, I: IdentityProvider>(
+        &self,
+        carrier: &C,
+        security: Security<'_, C::Stream>,
+        peer: PeerID,
+        credentials: Credentials<'_, I>,
+        request: RelayRequest,
+    ) -> Result<PreparedStream<C::Stream>, RelayError> {
+        let (mut stream, guard, _) = self
+            .connect_pending(carrier, security, peer, credentials)
+            .await?;
         channel::request(&mut stream, &guard, request).await?;
         guard.admitted().map_err(|_| RelayError::Setup)?;
         Ok(stream)
     }
 }
 
-/// A native worker for one pool. It opens no endpoint and spawns no tasks.
-pub struct RelayService {
+/// A worker for one pool, with a carrier for the leg its clients reach it on
+/// and one for the leg it dials its targets on (layer_map, phase Relay). It
+/// opens no endpoint and spawns no tasks.
+pub struct RelayService<E: Transport = IrohTransport, T: Transport = IrohTransport> {
     pool: [u8; 32],
     targets: BTreeMap<[u8; 32], PeerID>,
-    carrier: Arc<IrohTransport>,
+    legs: RelayLegs<E, T>,
     budget: PoolBudget,
     entry: RelayChannel,
     target_channel: RelayChannel,
 }
 
-impl RelayService {
-    /// Register the complete allow-list and inject the host's shared resources.
+impl<C: Transport> RelayService<C, C>
+where
+    C::Stream: NativeSecured,
+{
+    /// Register the complete allow-list and inject the host's shared
+    /// resources, with one carrier for both legs, on its own proof.
     ///
     /// # Errors
     /// `InvalidLimits` for invalid flow limits or an empty, duplicate or over-256 target list.
     pub fn new(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
-        carrier: Arc<IrohTransport>,
+        carrier: Arc<C>,
+        device: DeviceBudget,
+        flow: FlowLimits,
+        setup: SetupLimits,
+    ) -> Result<Self, RelayError> {
+        let legs = RelayLegs::new(
+            RelayLeg::native(Arc::clone(&carrier)),
+            RelayLeg::native(carrier),
+        );
+        Self::bridge(pool, targets, legs, device, flow, setup)
+    }
+}
+
+impl<E: Transport, T: Transport> RelayService<E, T> {
+    /// Register the complete allow-list and inject the host's shared
+    /// resources, with a leg for each side.
+    ///
+    /// # Errors
+    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or over-256 target list.
+    pub fn bridge(
+        pool: [u8; 32],
+        targets: Vec<RelayTarget>,
+        legs: RelayLegs<E, T>,
         device: DeviceBudget,
         flow: FlowLimits,
         setup: SetupLimits,
@@ -192,7 +313,7 @@ impl RelayService {
         Ok(Self {
             pool,
             targets,
-            carrier,
+            legs,
             entry: RelayChannel::shared(RELAY_PROTOCOL, device.setup(), setup.clone()),
             target_channel: RelayChannel::shared(RECIPIENT_PROTOCOL, device.setup(), setup),
             budget: PoolBudget::new(device, flow)?,
@@ -207,7 +328,7 @@ impl RelayService {
     /// interrupted forwarding.
     pub async fn serve<I, F>(
         &self,
-        accepted: AcceptedSession<IrohStream>,
+        accepted: AcceptedSession<E::Stream>,
         admission: Admission<'_>,
         target_credentials: Credentials<'_, I>,
         authorize: F,
@@ -216,8 +337,10 @@ impl RelayService {
         I: IdentityProvider,
         F: Fn(&AdmittedPrincipal, &RelayRequest) -> Option<RelayGrant>,
     {
-        let (mut inbound, principal, guard) =
-            self.entry.accept_pending(accepted, admission).await?;
+        let (mut inbound, principal, guard) = self
+            .entry
+            .accept_pending(self.legs.entry.security(), accepted, admission)
+            .await?;
         let request = channel::read_request(&mut inbound, &guard).await?;
         if request.pool != self.pool {
             return Err(RelayError::Unauthorized);
@@ -234,12 +357,13 @@ impl RelayService {
         let flow_deadline = granted
             .expires
             .min(reservation.started + reservation.limits.lifetime);
-        let outbound = tokio::time::timeout_at(
+        let (outbound, _) = tokio::time::timeout_at(
             flow_deadline,
-            guard.run(
-                self.target_channel
-                    .connect(&self.carrier, *target, target_credentials),
-            ),
+            guard.run(self.target_channel.connect_leg(
+                &self.legs.target,
+                *target,
+                target_credentials,
+            )),
         )
         .await
         .map_err(|_| RelayError::Unauthorized)?

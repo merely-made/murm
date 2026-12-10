@@ -15,11 +15,13 @@ mod budget;
 mod channel;
 #[cfg(feature = "i2p")]
 pub mod i2p;
+mod leg;
 mod pump;
 mod session;
 
 pub use admission::{Admission, Credentials};
 pub use budget::{DeviceBudget, DeviceLimits, DeviceStats, FlowLimits};
+pub use leg::{RelayLeg, RelayLegs};
 pub use session::{RelayChannel, RelayGrant, RelayRequest, RelayService, RelayTarget};
 
 /// Protocol registered by a host for this application stream service.
