@@ -476,3 +476,55 @@ Every relay test ran five more times in a row with no failure. As checks that th
 A first form of `bf651a7`, with `RelayChannel::open` generic over its carrier, failed gemot's relay tests to build at `crates/gemot/src/moot/relay/tests/native/processes.rs:263-265` (Findings); the committed form keeps iroh's types there.
 
 Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.
+
+## 2026-12-10: step 9, Radio keys
+
+Commits: murm `63a998e` (plan: the design), `ed9ebf6` (a carrier graphs share, and the graph frame), `4db4f91` (the setting per graph on Reticulum), then this plan's landing commit. No other repository changed; retinue did not change.
+
+Host: as for steps 1 to 7, a container whose kernel has no IPv6, 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. No `Cargo.lock` tracked or committed; no dependency was added. `murm-sync` gained one test target, `space_radio`, behind its `reticulum` feature.
+
+Baselines: murm `da81d42`, whose code is step 7's `7e277ee` (the commit between is documents), from step 7's after run (`after7`), by the same script (`after9`). gemot `5410f54` in its working tree, against each Murm tree with one `--config patch` per Murm package as in step 4; `cargo metadata --all-features` showed `mere-transport`, `murm-overlay`, `murm-relay` and `murm-sync` from the local path.
+
+### Murm
+
+| Command | Baseline `da81d42` | After `4db4f91` |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 140 passed; `both_ways` 1 passed, 1 ignored; `notochord` 3 passed; `unassociated_key` 3 passed; `seed_residue` fails in this run; doc 1 passed, 3 ignored, 2 compile-fail passed | the same, but `seed_residue` passes in this run |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 44 passed, 1 failed, 1 ignored; `carrier_facts` 2; `group_key` 1; `live_sync` 3; `space_converge` 7; `space_gate` 11; `space_join` 3; `space_legs` 4; `stream_sync` 10; `sync_lane` 8 (all passed); `seed_residue` passes; doc 1 compile-fail passed | lib 48 passed, 1 failed, 1 ignored; `space_radio` 3 passed; the rest the same |
+| `cargo test -p murm-overlay --no-fail-fast` | lib 36 passed, 1 ignored; 1 passed; 5 passed | the same |
+| `cargo test -p murm-relay --features i2p` | lib 7 passed; `rule` 4 passed | the same |
+| `cargo test -p murm-relay --features reticulum,i2p-transport` | lib 7 passed; `bridge` 1; `i2p_rule` 1; `rule` 4 | the same |
+| `cargo test -p murm-holder --features reticulum` | 8 passed | 8 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | 9 passed | 9 passed |
+| `cargo test -p mere-transport --no-default-features --features noise --lib` | 53 passed | 53 passed |
+| `cargo check --workspace --all-features --all-targets` | | exit 0 |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings, at the same files in the same counts; the same at `ed9ebf6` |
+| `cargo clippy -p murm-sync --features reticulum,i2p --all-targets` | | no warning in `space/shared.rs`, `space/radio.rs`, `space/leg.rs`, `space/host.rs`, `sync_lane.rs`, `sync_lane/spaces.rs`, `tests/space_radio.rs` or `tests/support/radio.rs` |
+| `cargo doc -p murm-sync --features reticulum --no-deps` | | no warning at the new docs |
+| `house line-ceiling` on every tracked and new `.rs` | | exit 0, at `ed9ebf6` and `4db4f91` |
+| `house convergence`, and with `--manifest crates/retained-repair/Cargo.toml` | | `bans ok`, exit 0; exit 0 |
+| `cargo fmt --all -- --check` | | the same four files as before, none touched in this step |
+
+murm-sync's one failure is `overlay::tests::live_rule::both_sides_dialling_at_once_stays_connected_while_the_link_delivers`, before and after. A sorted diff of the `FAILED` lines shows only murm-sync's lib count line, and for mere-transport the baseline's `seed_residue` failure on the 3,216-byte block, which this run passes; this step touched neither the iroh carrier nor that test.
+
+The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `space_radio::two_graphs_share_one_carrier_and_each_admits_only_its_own_members` | done-condition 1: Dev holds graphs A and B on one `ReticulumTransport` over TCP, bound by `builder_for` to an unassociated key whose id is neither graph's key, through one `SharedCarrier`; a second host claiming A's name is `GraphNameTaken` and one with no name `NoGraphName`; Ada (A's member) and Bo (B's member) dial the one alias and converge on their own graph, each session proving that graph's listed key; Bo dialling A under A's name, on A's topic, is refused at A's door, holds no session and receives none of A's operations; B's door refuses no one |
+| `space_radio::a_peer_of_one_graph_is_shown_nothing_that_names_the_other` | done-condition 2: a bare retinue observer on the hub hears only the alias's destination from Dev's identity, its app data empty, and none derived from either graph's key; a 32-byte frame naming no graph, on Dev's alias and on an alias that serves no graph, is closed with nothing written back within 5 s; a Noise dial that names no graph is refused; Ada's session proves A's key, and her directory holds A's carrier key and not B's |
+| `space_radio::a_setting_per_graph_picks_its_own_endpoint_or_the_shared_alias` | done-condition 3: graph A with a TCP server of its own picks `Own` unset, B with no interface of its own picks `SharedAlias`, C with one but set to `SharedAlias` takes the alias; `SharedAlias` with no alias fails to bind; A's leg is its own endpoint under A's key, B's and C's the alias; Ada reaches A on A's interface alone and Bo reaches B through the alias, and neither holds a route to the other's endpoint |
+| `space::shared::tests::a_graphs_frame_is_its_name_hashed_under_the_domain` | the frame is BLAKE3 of the domain and the name, differs from the name, and two names give two frames |
+| three unit tests in `space::radio::tests` | unset, the setting is `Own` where the graph has an interface or a packet interface of its own, else `SharedAlias`; set, it holds whatever the interfaces; it reads and writes as `own` and `shared_alias` |
+
+`space_radio` ran five more times in a row with no failure, each run 4.3 to 4.6 s. As checks that the tests can fail: with the dispatcher ignoring the frame, done-condition 1's test fails, and done-condition 2's probe fails once it waits 5 s (with a 20 s wait it passed, the stream being closed by the 10 s setup deadline first, so the probe now waits less than that deadline; DOC_README, working principles); with the dial never sending the frame, all three tests fail; with the dial always sending it, the setting test fails at the graph on its own endpoint; with the `Own` bind not given the graph's interfaces, the setting test fails at Ada's TCP client, which finds no server on A's port. Each was reverted before the commit.
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `da81d42` | After: on murm `4db4f91` |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 28 passed, 3 ignored | 28 passed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+| `cargo check --workspace --all-targets` | exit 0 | exit 0 |
+
+Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed. No real radio was used; Reticulum ran over TCP on loopback.

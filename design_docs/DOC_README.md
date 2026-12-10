@@ -37,6 +37,10 @@ The sole canonical index for `design_docs/` (core §6 of
   that pass an `&Arc<..>`: deref coercion reaches a concrete type and not a
   generic parameter, so those callers stop building (layer map plan, Findings,
   step 7).
+- A test that checks a stream is refused waits less than the setup deadline
+  (10 s by default). A host that took the stream and waited out its setup
+  also closes it with no byte, so a longer wait cannot tell the two apart
+  (layer map plan, Findings, step 9).
 - Before deleting or renaming a Murm package, search every repository that
   takes Murm by git for a `[patch]` entry naming it, under any source URL.
   Cargo refuses a patch whose source holds no package of that name, so a
