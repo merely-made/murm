@@ -358,3 +358,55 @@ The test binary of each build was copied out and the two were run alternately, a
 yamux is not in gemot's graph, and gemot names none of the items whose bounds widened.
 
 Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.
+
+## 2026-12-10: step 6, Legs
+
+Commits: murm `5c62265` (plan: the design), `ef638fe` (the lane split, no behaviour change), `5081248` (the change), then this plan's landing commit. No other repository changed.
+
+Host: as for steps 1 to 5, a container whose kernel has no IPv6, 4 cores, rustc 1.100.1, `CARGO_INCREMENTAL=0`. No `Cargo.lock` tracked or committed; no dependency was added.
+
+Baselines: murm `c7ffe45` in the working tree, every Murm command below run by one script before and after (`after5` and `after6`). gemot `5410f54` in its working tree, against each Murm tree with one `--config patch` per Murm package as in step 4; `cargo metadata --all-features` showed `mere-transport`, `murm-overlay`, `murm-relay` and `murm-sync` from the local path.
+
+### Murm
+
+| Command | Baseline `c7ffe45` | After `5081248` |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 139 passed; `both_ways` 1 passed, 1 ignored; `notochord` 3 passed; `unassociated_key` 3 passed; `seed_residue` fails in this run; doc 1 passed, 3 ignored, 2 compile-fail passed | the same, but `seed_residue` passes in this run |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 41 passed, 1 failed, 1 ignored; `carrier_facts` 2; `group_key` 1; `live_sync` 3; `space_converge` 6; `space_gate` 11; `space_join` 3; `stream_sync` 10; `sync_lane` 8 (all passed); `seed_residue` passes; doc 1 compile-fail passed | lib 44 passed, 1 failed, 1 ignored; `space_converge` 7 passed; `space_legs` 4 passed; the rest the same |
+| the same, at the lane split `ef638fe` | | the same as the baseline |
+| `cargo test -p murm-overlay --no-fail-fast` | lib 36 passed, 1 ignored; 1 passed; 5 passed | the same |
+| `cargo test -p murm-relay --features i2p` | 6 passed | 6 passed |
+| `cargo test -p murm-holder --features reticulum` | 8 passed | 8 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | 9 passed | 9 passed |
+| `cargo test -p mere-transport --no-default-features --features noise --lib` | 52 passed | 52 passed |
+| `cargo check --workspace --all-features --all-targets` | | exit 0 |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings, at the same files in the same counts; the same at `ef638fe` |
+| `cargo clippy -p murm-sync --features reticulum,i2p --all-targets`, `cargo clippy -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --all-targets` | | no warning in `space/host.rs`, `space/leg.rs`, `space/preference.rs`, `space/lane.rs`, `space/lane/`, `tests/space_legs.rs`, `memory.rs`, `reticulum_transport/routes.rs` or the new lines of `transport.rs` and `reticulum_transport.rs` |
+| `house line-ceiling` on every tracked and new `.rs` | | exit 0, at `ef638fe` and `5081248` |
+| `house convergence` | | `bans ok`, exit 0 |
+| `cargo fmt --all -- --check` | | four files, none touched in this step |
+
+murm-sync's one failure is `overlay::tests::live_rule::both_sides_dialling_at_once_stays_connected_while_the_link_delivers`, before and after. A sorted diff of the `FAILED` lines is empty for every command but mere-transport's, where the baseline has `seed_residue` failing on the 3,216-byte block and after has it passing; this step touched neither the iroh carrier nor that test.
+
+The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `space_converge::a_line_converges_over_iroh_then_both_then_reticulum` | done-condition 2: Ada on iroh alone, Bo one host on iroh and Reticulum over TCP, Cyd on Reticulum alone converge on prior history and on an operation Ada publishes, which reaches Cyd only through Bo; done-condition 1, accepting on each carrier |
+| `space_legs::a_host_given_two_keys_refuses_to_build` | a host given two Noise keys, or a native carrier and a Noise key that differ, refuses to build with `KeysDiffer`; a Noise carrier bound to another key builds when the key it proves matches; no carrier is `NoCarrier` |
+| `space_legs::a_host_dials_each_peer_on_a_carrier_that_holds_a_route_to_it` | done-condition 1, dialing: Bo on both carriers dials Ada on iroh and Cyd on Reticulum, the only carrier each is on; Bo's Reticulum, which its preference ranks first, says it holds no route to Ada, so the space forms well inside Reticulum's 60 s connect timeout |
+| `space_legs::a_doubly_reachable_peer_holds_one_session_on_the_carrier_the_preference_picks` | done-condition 3: Ada reaches Bo on both carriers; under the default both ends hold one session, on Reticulum (reported unmetered), and an operation crosses it live; after `set_preference(FastestFirst)` the next space's one session is on iroh (reported broadband), and the first stays on Reticulum |
+| `space_legs::peers_that_dial_each_other_on_two_carriers_keep_one_session` | done-condition 3 with the tie-break: Ada (the smaller id) picks Reticulum, Bo picks iroh, both dial; past the redial interval each end holds one session, on Reticulum, and a live operation crosses it |
+| three unit tests in `space::preference::tests` | the two orders, an unknown fact between the known ones, a carrier with no route last, ties in the owner's order |
+
+`space_legs` and `space_converge` ran six times in a row, and the mutual-dial test four more times with the smaller id on Reticulum, with no failure. As checks that the tests can fail: with `holds_route` ignored by the host, the route test fails, Bo's dial to Ada waiting 60.1 s on Reticulum (it waited 10.1 s, the default setup deadline, before Bo's Reticulum was made to report itself narrowband, so the test now uses that); with the preference ignored and the owner's order used, the preference test fails at its first session's carrier. Both were reverted before the commit.
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `c7ffe45` | After: on murm `5081248` |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 28 passed, 3 ignored | 28 passed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+| `cargo check --workspace --all-targets` | | exit 0 |
+
+Not run: turnstone, graphshell, knot-editor and isocosm were not built against the step. They were read at the `/tmp/rev` reference clones (Findings), not refreshed.
