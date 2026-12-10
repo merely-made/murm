@@ -184,3 +184,70 @@ The transport lib's 96 to 101: `noise/keys.rs`'s five tests went with the file; 
 The three that fail are those of steps 1 and 2, each at an iroh bind (`Failed to bind sockets` twice in each log); the three ignored need public I2P routers. The scripted SAM bridge tests, which run Noise on the I2P path, pass after: `i2p::scenario::scripted_sam_two_workers_keep_privacy_profile_and_fail_closed` and `host::worker_shutdown_drains_a_stalled_secure_setup`.
 
 The disk filled once during the after run of murm-sync. `target/build/debug/incremental` in Murm (9.8 GB) and in gemot (2.8 GB) were deleted, and the runs were repeated from the start with `CARGO_INCREMENTAL=0`; the counts above are from the repeat.
+
+## 2026-12-10: step 4, Mux
+
+Commits: murm `47c120a` (plan: seven choices), `9f2fc46` (the change), then this plan's landing commit. No other repository changed.
+
+Host: as for steps 1 to 3, with rustc 1.100.1. No `Cargo.lock` tracked or committed; the ignored local lock took yamux 0.14.1 and tokio-util's `compat` when Cargo resolved them.
+
+yamux was read at 0.14.1's source on crates.io (`src/lib.rs`, `src/connection.rs`, `src/connection/stream.rs`, `src/connection/stream/flow_control.rs`, `src/frame/io.rs`), not from memory of an older API.
+
+Baselines: murm `db80e32` extracted with `git archive` to one scratch tree with its own target directory, the local lock copied in, every Murm command run there with `CARGO_INCREMENTAL=0`. gemot `5410f54` in its working tree, against each Murm tree with one `--config patch.'https://github.com/merely-made/murm.git'.<package>.path=...` per Murm package (`murm-sync`, `mere-transport`, `murm-overlay`, `murm-resolve`, `murm-holder`, `murm-i2p`, `mere-comms`, `murm-webrtc`, `murm-ocapn`, `murm-relay`); `cargo metadata --all-features` showed the four in gemot's graph (`mere-transport`, `murm-overlay`, `murm-relay`, `murm-sync`) from the local path both times. The scratch tree and its target directory were deleted afterwards.
+
+### Murm
+
+| Command | Baseline `db80e32` | After `9f2fc46` |
+| --- | --- | --- |
+| `cargo test -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity --no-fail-fast` | lib 101 passed, 24 failed; `both_ways` 0 passed, 1 failed, 1 ignored; `notochord` 3 passed; `unassociated_key` 1 passed, 2 failed; `seed_residue` panics at an iroh bind; doc 3 ignored | lib 108 passed, 24 failed; the rest the same |
+| `cargo test -p murm-sync --features reticulum,i2p --no-fail-fast` | lib 24 passed, 18 failed, 1 ignored; `carrier_facts` 1/1; `group_key` 0/1; `live_sync` 2/1; `space_converge` 2/3; `space_gate` 10/1; `space_join` 3/0; `stream_sync` 10/0; `sync_lane` 6/2 (passed/failed); `seed_residue` panics at an iroh bind | the same |
+| `cargo test -p murm-relay --features i2p` | 6 passed | 6 passed |
+| `cargo test -p murm-holder --features reticulum` | `holder` 8 passed | 8 passed |
+| `cargo test -p murm-resolve --features reticulum,p2panda --no-fail-fast` | `resolve` 8 passed, 1 failed | the same |
+| `cargo test -p mere-transport --no-default-features --features noise --lib` | 53 passed | 52 passed |
+| `cargo check -p mere-transport --no-default-features --features <f> --all-targets`, for `mux`, `noise` and `i2p-transport` | | no warning |
+| `cargo clippy --workspace --all-targets` | exit 0, 259 warnings | exit 0, 259 warnings; the same count in every file |
+| `cargo clippy -p mere-transport --features reticulum,noise,notochord,i2p-transport,test-identity,directory --all-targets`, and with `--no-default-features --features mux` | | no warning in `mux.rs`, `mux/`, `noise.rs`, `noise/`, `i2p_transport.rs` or its tests |
+| `house line-ceiling` on every tracked and new `.rs` | | exit 0 |
+| `house convergence` | | `bans ok`, exit 0 |
+| `cargo deny --workspace --all-features check licenses bans` | `bans ok`; licences 1 error, `mock_instant` 0.6.1 `0BSD` | the same; yamux and its dependencies pass |
+| `cargo fmt --all -- --check` | six files | five files, none changed in this step; `noise/tests.rs`'s import order is now as rustfmt has it |
+
+The failing tests are the same 55 names before and after (a sorted diff of the `FAILED` lines is empty), and every one is an iroh bind: `Failed to bind sockets` appears 29 times in transport's log and 29 in murm-sync's, before and after, and once in murm-resolve's. Over the mux, murm-sync's `a_line_converges_over_i2p` and `i2p_peers_trade_operations_written_after_the_session_opened` pass, three runs each; so do the Noise-over-TCP lanes (`noise_over_loopback_tcp_converges_from_an_explicit_address`, `an_out_of_policy_operation_is_declined_over_noise`, murm-holder's `noise_tcp_holder_acquires_and_acknowledges`), which do not use the mux (Findings).
+
+The transport lib's 101 to 108: seven in `mux/tests.rs` and one in `i2p_transport_tests.rs` came, and `noise/tests.rs`'s `a_listener_hands_out_the_alpn_it_was_asked_for` went, rewritten as `each_stream_goes_to_its_protocols_queue_and_an_unserved_one_is_reset`. That test was in the `noise`-only run, which is the 53 to 52. The new tests:
+
+| Test | Shows |
+| --- | --- |
+| `i2p_transport::tests::several_alpns_share_one_sam_stream_and_one_handshake` | Mux done-condition 1: streams on two ALPNs, three in all, over one SAM stream (the fixture counts one stream connect) and one setup on each side, every stream with one handshake hash; accepted and outbound facts per stream as before |
+| `mux::tests::several_alpns_share_one_tcp_connection_and_one_handshake` | done-condition 2, for `NoiseListener`: one TCP connection set up on each side, one handshake hash; accepted facts as before |
+| `mux::tests::setup_budgets_count_connections_not_streams` | done-condition 3: with one setup lease, a silent TCP connection holds it, the next is dropped unread, and after the silent one's deadline one connection carries six streams on one lease (accept gate: 2 established, 1 admitted, 1 timed out, 1 refused at capacity) |
+| `mux::tests::each_stream_goes_to_its_protocols_queue_and_an_unserved_one_is_reset` | routing by queue in place of the parked list; a stream on an unserved protocol reads as reset and the connection still serves |
+| `mux::tests::racing_connects_to_one_address_make_one_connection` | three concurrent connects, one dial |
+| `mux::tests::an_idle_connection_closes_and_the_next_connect_dials_again` | a live stream holds the connection past its idle time; idle, it closes and the next connect dials |
+| `mux::tests::hosts_that_dial_each_other_keep_the_connection_the_smaller_peer_dialled` | two connections across directions, and both sides then open on the one the smaller `PeerID` dialled |
+| `mux::tests::a_full_connection_refuses_the_next_open_and_stays_up` | over a pipe at the `Constrained` settings: 24 streams open, the 25th is refused by Murm, and the connection takes a stream again once one goes |
+
+The new tests ran six times in a row with no failure. As a check that the done-condition tests can fail, `Mux::reuse` was made to ignore the live connection: the I2P test then counted 3 SAM stream connects and the TCP test 3 setups on each side, and both failed; the change was reverted before the commit.
+
+### transport-conformance
+
+| Command | Baseline: step 3's after (`f0f89de`; no code change to `db80e32`) | After `9f2fc46` |
+| --- | --- | --- |
+| `cargo test` | lib 10 passed; `noise_libp2p` 3 passed; bin 0; doc 0 | the same |
+| `cargo run -- --list` | exit 0 | exit 0 |
+| `cargo deny --all-features --manifest-path testing/transport-conformance/Cargo.toml check licenses bans`, from the repository root | `bans ok, licenses ok` | `bans ok, licenses ok` |
+| `house convergence --manifest testing/transport-conformance/Cargo.toml` | exit 0 | exit 0 |
+
+The conformance workspace takes `noise` alone, so it builds no yamux.
+
+### gemot
+
+| Command | Baseline: gemot `5410f54` on murm `db80e32` | After: on murm `9f2fc46` |
+| --- | --- | --- |
+| `cargo test -p gemot --features relay-pool-runner --lib moot::relay -- --test-threads=1` | 25 passed, 3 failed, 3 ignored | 25 passed, 3 failed, 3 ignored |
+| `cargo test -p gemot --features relay-pool-runner --example relay-pool` | 5 passed | 5 passed |
+
+The three that fail are those of steps 1 to 3, the same names, each at an iroh bind (`Failed to bind sockets` twice in each log); the three ignored need public I2P routers. The scripted SAM tests pass after: `i2p::scenario::scripted_sam_two_workers_keep_privacy_profile_and_fail_closed` and `host::worker_shutdown_drains_a_stalled_secure_setup`. yamux is not in gemot's graph.
+
+Not run: graphshell's `mere-cli` and knot-editor were not built. graphshell calls `I2pTransport::new` with the signature kept, and knot-editor `secure_initiator_with_facts` and `secure_responder_with_facts`, which did not change.
