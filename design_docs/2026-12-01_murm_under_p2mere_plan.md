@@ -463,6 +463,12 @@ Question: `JoinedSpace` has callers in Murm, Gemot, Graphshell, Distillery, Isoc
 
 Links: area transport · governs B4 · summary the new JoinedSpace, every consumer's move and the sync manager's deletion land together
 
+### murm_under_p2mere D46 — explicit LAN-only carrier
+
+**Ruled 2026-12-13: "Include Murm in scope and add an explicit LAN-only, no-port-mapping option before running the direct physical tests."** `IrohTransportBuilder::lan_only(ip)` selects one assigned private address and its local prefix. Remove wildcard transports, disable port mapping and relays, refuse additional lookup providers and off-link or mixed address hints. Host bind defaults cannot widen this choice. This constrains the endpoint and Murm's dial inputs, not a system firewall or a grant to read content. Ordinary connections retain their policy.
+
+Links: area transport · summary explicit single-interface LAN binds without port mapping for direct device tests
+
 ## Findings
 
 Verified against source during the audit.

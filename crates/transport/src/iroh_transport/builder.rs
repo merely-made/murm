@@ -55,6 +55,8 @@ pub struct IrohTransportBuilder<'a> {
     blobs: BlobServing<'a>,
     relay_urls: Vec<iroh::RelayUrl>,
     pub(super) bind: BindIps,
+    lan_ip: Option<std::net::IpAddr>,
+    extra_lookup: bool,
     pub(super) bind_port: Option<u16>,
     pub(super) network_id: NetworkId,
     keep_alive: Duration,
@@ -74,6 +76,8 @@ impl<'a> IrohTransportBuilder<'a> {
             blobs: BlobServing::None,
             relay_urls: Vec::new(),
             bind: BindIps::WILDCARD,
+            lan_ip: None,
+            extra_lookup: false,
             bind_port: None,
             network_id: DEFAULT_NETWORK_ID,
             keep_alive: DEFAULT_KEEP_ALIVE,
@@ -133,6 +137,8 @@ impl<'a> IrohTransportBuilder<'a> {
             blobs,
             relay_urls: self.relay_urls,
             bind: self.bind,
+            lan_ip: self.lan_ip,
+            extra_lookup: self.extra_lookup,
             bind_port: self.bind_port,
             network_id: self.network_id,
             keep_alive: self.keep_alive,
@@ -149,6 +155,15 @@ impl<'a> IrohTransportBuilder<'a> {
     /// reachable only at a directly routable address the other side knows.
     pub fn relay_url(mut self, url: iroh::RelayUrl) -> Self {
         self.relay_urls.push(url);
+        self
+    }
+
+    /// Restrict this endpoint to one assigned private IP and its interface
+    /// prefix. Disables router port mapping and relays. Additional lookups
+    /// or relay URLs fail the bind. Takes precedence over `bind_ips`, even
+    /// when a host policy reapplies its ordinary bind defaults afterwards.
+    pub fn lan_only(mut self, ip: std::net::IpAddr) -> Self {
+        self.lan_ip = Some(ip);
         self
     }
 
@@ -211,6 +226,7 @@ impl<'a> IrohTransportBuilder<'a> {
 
     /// Add an address lookup consulted after the transport's own store.
     pub fn address_lookup(mut self, lookup: impl AddressLookupBuilder) -> Self {
+        self.extra_lookup = true;
         self.steps
             .push(Box::new(move |builder| builder.address_lookup(lookup)));
         self
@@ -308,6 +324,7 @@ struct KeyedBind {
     lookup: MemoryLookup,
     open: OpenConnections,
     transport_config: QuicTransportConfig,
+    lan: Option<super::lan::Lan>,
     bind: BindIps,
     port: Option<u16>,
     steps: Vec<EndpointStep>,
@@ -329,6 +346,7 @@ impl KeyedBind {
             lookup,
             open,
             transport_config,
+            lan,
             bind,
             port,
             steps,
@@ -346,22 +364,39 @@ impl KeyedBind {
         // statement with no await and boxed, so it lives in its own
         // allocation, and the held seed is cleared once iroh has the key
         // (ruling 51).
-        let mut endpoint = iroh::Endpoint::builder(presets::Minimal)
+        let endpoint = iroh::Endpoint::builder(presets::Minimal)
             .relay_mode(iroh::RelayMode::Custom(relay_urls.into_iter().collect()))
             .address_lookup(lookup)
             .secret_key(iroh::SecretKey::from_bytes(&signing_seed))
             .transport_config(transport_config)
-            .hooks(open)
-            .portmapper_config(portmapper(bind))
-            .bind_addr(SocketAddrV4::new(bind.v4, port.unwrap_or(0)))
-            .map_err(invalid)?
-            // Required only where this host has IPv6 at that address
-            // (`BindIps::v6_available`); iroh skips a bind that is not.
-            .bind_addr_with_opts(
-                SocketAddrV6::new(bind.v6, port.unwrap_or(0), 0, 0),
-                BindOpts::default().set_is_required(bind.v6_available()),
-            )
-            .map_err(invalid)?;
+            .hooks(open);
+        let mut endpoint = if let Some(lan) = lan {
+            // Minimal still installs two wildcard IP transports by default.
+            endpoint
+                .clear_ip_transports()
+                .relay_mode(iroh::RelayMode::Disabled)
+                .portmapper_config(PortmapperConfig::Disabled)
+                .bind_addr_with_opts(
+                    std::net::SocketAddr::new(lan.0.addr(), port.unwrap_or(0)),
+                    BindOpts::default()
+                        .set_prefix_len(lan.0.prefix_len())
+                        .set_is_default_route(false)
+                        .set_is_required(true),
+                )
+                .map_err(invalid)?
+        } else {
+            endpoint
+                .portmapper_config(portmapper(bind))
+                .bind_addr(SocketAddrV4::new(bind.v4, port.unwrap_or(0)))
+                .map_err(invalid)?
+                // Required only where this host has IPv6 at that address
+                // (`BindIps::v6_available`); iroh skips a bind that is not.
+                .bind_addr_with_opts(
+                    SocketAddrV6::new(bind.v6, port.unwrap_or(0), 0, 0),
+                    BindOpts::default().set_is_required(bind.v6_available()),
+                )
+                .map_err(invalid)?
+        };
         for step in steps {
             endpoint = step(endpoint);
         }
@@ -399,6 +434,8 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         alpns,
         blobs,
         relay_urls,
+        lan_ip,
+        extra_lookup,
         bind,
         bind_port,
         network_id,
@@ -410,6 +447,9 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         bind_wipe,
         segmentation_offload,
     } = builder;
+    let lan = lan_ip
+        .map(|ip| super::lan::Lan::local(ip, !relay_urls.is_empty() || extra_lookup))
+        .transpose()?;
     let lookup = MemoryLookup::new();
     let open = OpenConnections::default();
     let keyed = KeyedBind {
@@ -419,6 +459,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         open: open.clone(),
         transport_config: quic_config(keep_alive, max_idle_timeout, segmentation_offload)?,
         bind,
+        lan,
         port: bind_port,
         steps,
     };
@@ -457,6 +498,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         endpoint,
         peer_id,
         network_id,
+        lan,
         lookup,
         queues,
         protocols,

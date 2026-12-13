@@ -35,6 +35,7 @@ use tokio::time::Instant;
 use zeroize::Zeroize;
 
 mod builder;
+mod lan;
 pub mod network;
 mod outcome;
 mod protocols;
@@ -64,6 +65,7 @@ pub struct IrohTransport {
     network_id: NetworkId,
     /// The address store iroh resolves dials from.
     lookup: MemoryLookup,
+    lan: Option<lan::Lan>,
     queues: AcceptQueues,
     protocols: Protocols,
     /// Connections open per remote, from the handshake hook.
@@ -150,6 +152,9 @@ impl IrohTransport {
     /// Add a peer's addresses to this transport's store, so a dial by
     /// [`PeerID`] resolves. Adds to what the store already holds.
     pub async fn add_peer(&self, addr: EndpointAddr) -> Result<(), TransportError> {
+        if let Some(lan) = self.lan {
+            lan.validate(&addr)?;
+        }
         self.lookup.add_endpoint_info(addr);
         Ok(())
     }
@@ -221,6 +226,9 @@ impl IrohTransport {
         wire_alpn: &[u8],
         config: Option<QuicTransportConfig>,
     ) -> Result<Connection, TransportError> {
+        if let Some(lan) = self.lan {
+            lan.validate(&addr)?;
+        }
         let peer = PeerID::from_bytes(addr.id.as_bytes())
             .map_err(|e| TransportError::Backend(format!("peer key: {e}")))?;
         let mut options = ConnectOptions::default();
