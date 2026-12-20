@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 #[cfg(test)]
 use mock_instant::thread_local::Instant;
 use std::collections::HashMap;
@@ -35,43 +33,29 @@ use crate::discovery::events::{DiscoveryEvent, SessionRole};
 use crate::iroh_endpoint::CarrierHandle;
 use crate::utils::{ShortFormat, to_verifying_key};
 
-/// Maximum duration of inactivity to accept before timing out the connection.
 pub const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub enum ToDiscoveryManager {
-    /// Accept incoming "discovery protocol" connection requests.
     Initiate,
 
-    /// Initiate a discovery session with the given node.
-    ///
-    /// A reference to the walker actor which initiated this session is kept, so the result of the
-    /// session can be reported back to it.
     InitiateSession(NodeId, ActorRef<ToDiscoveryWalker>),
 
-    /// Accept a discovery session coming in from a remote node.
     AcceptSession(NodeId, iroh::endpoint::Connection),
 
-    /// Received result from a successful discovery session.
     OnSuccess(
         ActorRef<ToDiscoverySession>,
         DiscoveryResult<NodeId, NodeInfo>,
     ),
 
-    /// Handle failed discovery session.
     OnFailure(
         ActorRef<ToDiscoverySession>,
         Box<dyn StdError + Send + Sync + 'static>,
     ),
 
-    /// Reset backoff logic of all walkers and make them start from the bootstrap set again. This
-    /// will allow them to do their work faster and can be used to improve the user experience in
-    /// moments where the application needs discovery.
     ResetWalkers,
 
-    /// Subscribe to system events.
     Events(RpcReplyPort<broadcast::Receiver<DiscoveryEvent>>),
 
-    /// Returns current metrics.
     Metrics(RpcReplyPort<DiscoveryMetrics>),
 }
 
@@ -91,14 +75,12 @@ pub struct DiscoveryManagerState {
 }
 
 impl DiscoveryManagerState {
-    /// Return next id for a discovery session.
     pub fn next_session_id(&mut self) -> DiscoverySessionId {
         let session_id = self.next_session_id;
         self.next_session_id += 1;
         session_id
     }
 
-    /// Continue random walk using the result of the last successful session.
     pub fn next_walk_step(
         &mut self,
         walker_ref: ActorRef<ToDiscoveryWalker>,
@@ -118,11 +100,6 @@ impl DiscoveryManagerState {
         info.last_result = Some(discovery_result);
     }
 
-    /// Continue random walk by re-using the previous result which hopefully came from a successful
-    /// session.
-    ///
-    /// The walker will then attempt continuing with other nodes. If there is none left it will
-    /// automatically start from scratch.
     pub fn repeat_last_walk_step(&self, walker_ref: ActorRef<ToDiscoveryWalker>) {
         let info = self
             .walkers
@@ -135,7 +112,6 @@ impl DiscoveryManagerState {
         ));
     }
 
-    /// Returns true if the given node is stale.
     pub async fn is_stale(&self, remote_node_id: NodeId) -> bool {
         let Ok(Some(node_info)) = self.address_book.node_info(remote_node_id).await else {
             return false;
@@ -147,13 +123,10 @@ impl DiscoveryManagerState {
 
 #[derive(Clone, Debug, Default)]
 pub struct DiscoveryMetrics {
-    /// Failed discovery sessions.
     pub failed_discovery_sessions: usize,
 
-    /// Successful discovery sessions.
     pub successful_discovery_sessions: usize,
 
-    /// Number of discovered transport infos which were actually new for us.
     pub newly_learned_transport_infos: usize,
 }
 
@@ -237,7 +210,6 @@ impl ThreadLocalActor for DiscoveryManager {
         let pool = ThreadLocalActorSpawner::new();
         let my_node_id = endpoint.node_id();
 
-        // Spawn random walkers. They automatically initiate discovery sessions.
         let mut walkers = HashMap::new();
         let walkers_reset = Arc::new(Notify::new());
         for walker_id in 0..config.random_walkers_count {
@@ -256,8 +228,6 @@ impl ThreadLocalActor for DiscoveryManager {
             )
             .await?;
 
-            // Start random walk from bootstrap nodes (if available), from now on it will run
-            // forever.
             walker_ref.send_message(ToDiscoveryWalker::NextNode(WalkFromHere::Bootstrap))?;
 
             walkers.insert(
@@ -271,16 +241,12 @@ impl ThreadLocalActor for DiscoveryManager {
             );
         }
 
-        // Custom QUIC transport parameters for discovery protocol. We don't want to wait too long
-        // for unreachable nodes. QUIC should tell us quickly about a timeout so we can mark this
-        // node as "stale".
         let quic_transport_config = QuicTransportConfig::builder()
             .max_idle_timeout(Some(
                 MAX_IDLE_TIMEOUT.try_into().expect("correct max idle value"),
             ))
             .build();
 
-        // Invoke the handler to register the discovery protocol and do other setups.
         let _ = myself.cast(ToDiscoveryManager::Initiate);
 
         let (events_tx, _) = broadcast::channel(64);
@@ -321,7 +287,6 @@ impl ThreadLocalActor for DiscoveryManager {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ToDiscoveryManager::Initiate => {
-                // Accept incoming "discovery protocol" connection requests.
                 state.endpoint.accept(
                     DISCOVERY_PROTOCOL_ID,
                     DiscoveryProtocolHandler {
@@ -329,10 +294,6 @@ impl ThreadLocalActor for DiscoveryManager {
                     },
                 );
 
-                // Watch for topic changes of our node (to find out if user subscribed to a new
-                // topic) and watch for transport info changing. If yes, we want to reset the
-                // backoff logic of the walkers to allow finding nodes "faster" for this newly
-                // subscribed topic or networking setup.
                 let mut topics_rx = state
                     .address_book
                     .watch_node_topics(state.my_node_id, true)
@@ -347,16 +308,12 @@ impl ThreadLocalActor for DiscoveryManager {
                     loop {
                         tokio::select! {
                             Some(event) = topics_rx.recv() => {
-                                // Reset walkers if topics have been _added_ to our set, ignore
-                                // removed topics.
                                 let difference = event.difference.unwrap_or_default();
                                 if difference.is_empty() || !difference.is_subset(&event.value) {
                                     continue;
                                 }
                             }
                             Some(event) = node_info_rx.recv() => {
-                                // Reset walkers if new transport info was set, ignore if we're
-                                // offline (and transport info is `None`).
                                 match event.value {
                                     Some(node_info) => if node_info.transports.is_none() {
                                         continue;
@@ -365,8 +322,6 @@ impl ThreadLocalActor for DiscoveryManager {
                                 }
                             }
                             else => {
-                                // When a watcher closed it's sender part, we know the address book
-                                // actor shut down and assume the process is closing for good.
                                 break;
                             }
                         }
@@ -383,7 +338,6 @@ impl ThreadLocalActor for DiscoveryManager {
                 state.watch_handle = Some(handle);
             },
             ToDiscoveryManager::InitiateSession(remote_node_id, walker_ref) => {
-                // Check if this node became stale in the meantime and cancel session if so.
                 if state.is_stale(remote_node_id).await {
                     state.repeat_last_walk_step(walker_ref);
                     return Ok(());
@@ -419,14 +373,12 @@ impl ThreadLocalActor for DiscoveryManager {
                     },
                 );
 
-                // Inform subscribers about this discovery "system" event.
                 let _ = state.events_tx.send(DiscoveryEvent::SessionStarted {
                     role: SessionRole::Initiated,
                     remote_node_id,
                 });
             },
             ToDiscoveryManager::AcceptSession(remote_node_id, connection) => {
-                // TODO: Have a max. of concurrently running discovery sessions.
                 let session_id = state.next_session_id();
 
                 let (session_ref, handle) = DiscoverySession::spawn_linked(
@@ -456,7 +408,6 @@ impl ThreadLocalActor for DiscoveryManager {
                     },
                 );
 
-                // Inform subscribers about this discovery "system" event.
                 let _ = state.events_tx.send(DiscoveryEvent::SessionStarted {
                     role: SessionRole::Accepted,
                     remote_node_id,
@@ -485,7 +436,6 @@ impl ThreadLocalActor for DiscoveryManager {
                 state.metrics.newly_learned_transport_infos += newly_learned_transport_infos;
 
                 if let DiscoverySessionInfo::Initiated { ref walker_ref, .. } = session_info {
-                    // Continue random walk.
                     state.next_walk_step(
                         walker_ref.clone(),
                         discovery_result.clone(),
@@ -493,7 +443,6 @@ impl ThreadLocalActor for DiscoveryManager {
                     );
                 }
 
-                // Inform subscribers about this discovery "system" event.
                 match session_info {
                     DiscoverySessionInfo::Initiated { remote_node_id, .. } => {
                         let _ = state.events_tx.send(DiscoveryEvent::SessionEnded {
@@ -530,11 +479,9 @@ impl ThreadLocalActor for DiscoveryManager {
                 );
 
                 if let DiscoverySessionInfo::Initiated { ref walker_ref, .. } = session_info {
-                    // Continue random walk.
                     state.repeat_last_walk_step(walker_ref.clone());
                 }
 
-                // Inform subscribers about this discovery "system" event.
                 match session_info {
                     DiscoverySessionInfo::Initiated { remote_node_id, .. } => {
                         let _ = state.events_tx.send(DiscoveryEvent::SessionFailed {
@@ -577,15 +524,10 @@ impl ThreadLocalActor for DiscoveryManager {
             SupervisionEvent::ActorTerminated(actor_cell, _, _)
                 if state.walkers.contains_key(&actor_cell.get_id()) =>
             {
-                // Shutting down a walker means we're shutting down the discovery system,
-                // including this manager.
                 myself.stop(Some("walker shutting down".into()));
             },
             SupervisionEvent::ActorFailed(actor_cell, err) => {
                 if state.walkers.contains_key(&actor_cell.get_id()) {
-                    // If an walker actor failed, we're expecting a bug in our system and escalate
-                    // the error to a parent supervisor which will probably restart the whole
-                    // thing.
                     return Err(ActorProcessingErr::from(format!(
                         "walker actor failed with error: {err}"
                     )));
@@ -602,13 +544,10 @@ impl ThreadLocalActor for DiscoveryManager {
     }
 }
 
-/// Populates the address book with results from discovery session and returns number of newly
-/// learned transport infos.
 async fn insert_address_book(
     state: &DiscoveryManagerState,
     discovery_result: DiscoveryResult<NodeId, NodeInfo>,
 ) -> usize {
-    // Populate address book with hopefully new transport info.
     let mut newly_learned_transport_infos = 0;
     for (node_id, transport_info) in &discovery_result.transport_infos {
         match state
@@ -622,10 +561,6 @@ async fn insert_address_book(
                 }
             },
             Err(AddressBookError::NodeInfo(_)) => {
-                // If this insertion fails we know that some of the given information was
-                // invalid (eg. wrong signature) and we stop here as we can't trust this node.
-                //
-                // TODO: Later we want to "report" this node as misbehaving.
                 return newly_learned_transport_infos;
             },
             Err(_) => {
@@ -634,7 +569,6 @@ async fn insert_address_book(
         }
     }
 
-    // Remember topics for this node.
     let _ = state
         .address_book
         .set_topics(discovery_result.remote_node_id, discovery_result.topics)

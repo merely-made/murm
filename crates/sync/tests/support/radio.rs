@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Reticulum over TCP for the radio key tests (layer_map D6): a hub, the
-//! device alias, endpoints of a graph's own, gated ends and their documents.
-
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,8 +35,6 @@ fn text(object: serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::Value::Object(object).to_string()
 }
 
-/// Persona `master`'s documents, its one device (by tag and document key)
-/// listing the carrier key of seed `carrier` under `label`.
 pub fn offer(master: u8, (tag, document_key): (&str, u8), label: &str, carrier: u8) -> Offered {
     let listing = PersonaDocument::new(public(master))
         .with_device(tag, public(document_key))
@@ -58,8 +47,6 @@ pub fn offer(master: u8, (tag, document_key): (&str, u8), label: &str, carrier: 
     Offered::Documents(Presented { persona, device })
 }
 
-/// A gate accepting the personas whose master seeds are `masters`,
-/// offering `ours`.
 pub fn gate(ours: Offered, masters: &'static [u8]) -> Arc<DocumentGate> {
     let accepts = move |id: &murm_sync::Uuid, master: &[u8; 32]| {
         masters
@@ -71,7 +58,6 @@ pub fn gate(ours: Offered, masters: &'static [u8]) -> Arc<DocumentGate> {
     }))
 }
 
-/// A routing node listening on `port`, which the others dial.
 pub async fn hub(port: u16) -> Endpoint {
     let hub = Endpoint::new(PrivateIdentity::from_secret_bytes(&[port as u8; 64]));
     hub.set_network_stamp_policy(NetworkStampPolicy::rns_1_6_0());
@@ -82,22 +68,18 @@ pub async fn hub(port: u16) -> Endpoint {
     hub
 }
 
-/// A TCP client interface to `port`.
 pub fn on(port: u16) -> ReticulumInterface {
     ReticulumInterface::TcpClient {
         addr: format!("127.0.0.1:{port}").parse().unwrap(),
     }
 }
 
-/// The options every endpoint here binds with, from `key`.
 pub fn builder(key: &Ed25519Keypair) -> transport::ReticulumTransportBuilder<'_> {
     ReticulumTransport::builder(key)
         .network_stamps(NetworkStampPolicy::rns_1_6_0())
         .announce_interval(Duration::from_secs(1))
 }
 
-/// An endpoint bound to `key`, serving the space sync protocol on
-/// `interface`.
 pub async fn endpoint(
     key: &Ed25519Keypair,
     interface: ReticulumInterface,
@@ -111,8 +93,6 @@ pub async fn endpoint(
     Arc::new(bound)
 }
 
-/// The device alias on `port`: an unassociated key, bound with
-/// `builder_for`, shared.
 pub async fn bind_alias(port: u16) -> (UnassociatedKeypair, SharedCarrier<ReticulumTransport>) {
     let alias = UnassociatedKeypair::generate();
     let carrier = ReticulumTransport::builder_for(&alias)
@@ -126,7 +106,6 @@ pub async fn bind_alias(port: u16) -> (UnassociatedKeypair, SharedCarrier<Reticu
     (alias, SharedCarrier::new(Arc::new(carrier)))
 }
 
-/// A graph's host on the alias, proving the key of seed `seed`.
 pub fn on_alias(alias: &SharedCarrier<ReticulumTransport>, name: [u8; 32], seed: u8) -> SpaceHost {
     SpaceHost::builder()
         .graph_name(name)
@@ -135,8 +114,6 @@ pub fn on_alias(alias: &SharedCarrier<ReticulumTransport>, name: [u8; 32], seed:
         .expect("a graph on the alias")
 }
 
-/// A graph's host on an endpoint of its own, proving the key of seed
-/// `seed`.
 pub fn on_own(carrier: &Arc<ReticulumTransport>, name: [u8; 32], seed: u8) -> SpaceHost {
     SpaceHost::builder()
         .graph_name(name)
@@ -145,8 +122,6 @@ pub fn on_own(carrier: &Arc<ReticulumTransport>, name: [u8; 32], seed: u8) -> Sp
         .expect("a graph on its own endpoint")
 }
 
-/// A graph's peer on the alias: the carrier dials the alias, and the key
-/// proven inside is the graph's.
 pub fn through(alias: &SharedCarrier<ReticulumTransport>, graph_key: PeerID) -> SpacePeer {
     SpacePeer {
         carrier: alias.carrier().local_peer_id(),
@@ -154,7 +129,6 @@ pub fn through(alias: &SharedCarrier<ReticulumTransport>, graph_key: PeerID) -> 
     }
 }
 
-/// Wait until `carrier` holds a route to `peer`.
 pub async fn hears(carrier: &ReticulumTransport, peer: PeerID) {
     tokio::time::timeout(Duration::from_secs(30), async {
         while carrier.holds_route(peer) != Some(true) {
@@ -165,7 +139,6 @@ pub async fn hears(carrier: &ReticulumTransport, peer: PeerID) {
     .expect("an announce names the peer");
 }
 
-/// One end of one graph: its store, its host, whom it dials.
 pub struct End {
     pub peer: Peer,
     pub host: SpaceHost,
@@ -181,7 +154,6 @@ impl End {
         }
     }
 
-    /// Join `lane`, gated if a gate is given.
     pub async fn join(&self, lane: &[u8], gate: Option<Arc<DocumentGate>>) -> JoinedSpace<()> {
         let (store, topic) = (self.peer.store.clone(), self.peer.topic);
         let hooks = SyncHooksList::<Topic>::new();
@@ -215,8 +187,6 @@ impl End {
     }
 }
 
-/// Three peers of one topic: the first holding three operations, the
-/// second two, the third none.
 pub async fn graph_peers() -> (Peer, Peer, Peer) {
     let topic = Topic::random();
     let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
@@ -226,7 +196,6 @@ pub async fn graph_peers() -> (Peer, Peer, Peer) {
     (left, right, third)
 }
 
-/// The peers `space` holds a session with, and on which carrier.
 pub fn sessions(space: &JoinedSpace<()>) -> Vec<(PeerID, TransportKind)> {
     space
         .sessions()
@@ -235,7 +204,6 @@ pub fn sessions(space: &JoinedSpace<()>) -> Vec<(PeerID, TransportKind)> {
         .collect()
 }
 
-/// Wait until `done`, for at most 90 s.
 pub async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(90), async {
         while !done() {

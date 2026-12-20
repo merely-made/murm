@@ -1,58 +1,29 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Custody acknowledgement: a holder's signed statement that it holds a log.
-//!
-//! The statement names the holder key, the log key, the newest edition hash
-//! and sequence it verified, and a challenge the publisher chose for this one
-//! request. The challenge is the session binding: an acknowledgement captured
-//! from one request cannot answer another. Drop receipts carry no peer
-//! identity by design, so this is the accepted-transfer fact for ordinary
-//! sites. It says the holder had the editions at the time it signed; it
-//! promises nothing about later retention or service.
-
 use identity::{Ed25519Keypair, Ed25519PublicKey, Ed25519Signature};
 
 const DOMAIN: &[u8] = b"murm-holder/ack/v1";
 
-/// Encoded length of an [`Ack`].
 pub const ACK_LEN: usize = 32 * 4 + 4 + 64;
 
-/// Why an acknowledgement is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AckError {
-    /// The bytes are not an acknowledgement.
     #[error("malformed acknowledgement")]
     Malformed,
-    /// Signed by a key other than the configured holder.
     #[error("acknowledgement is from a different holder")]
     WrongHolder,
-    /// About a different log.
     #[error("acknowledgement is for a different log")]
     WrongLog,
-    /// Answers a different request.
     #[error("acknowledgement does not answer this challenge")]
     WrongChallenge,
-    /// The signature does not verify.
     #[error("acknowledgement signature does not verify")]
     BadSignature,
 }
 
-/// A holder-signed custody statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
-    /// The holder's key, the one its Noise sessions prove.
     pub holder: [u8; 32],
-    /// The release log's key.
     pub log: [u8; 32],
-    /// Hash of the newest edition the holder verified.
     pub head: [u8; 32],
-    /// That edition's sequence number.
     pub seq: u32,
-    /// The publisher's per-request challenge.
     pub challenge: [u8; 32],
     signature: [u8; 64],
 }
@@ -73,7 +44,6 @@ fn signing_bytes(
 }
 
 impl Ack {
-    /// Sign a statement as `holder`.
     pub fn sign(
         holder: &Ed25519Keypair,
         log: [u8; 32],
@@ -95,10 +65,6 @@ impl Ack {
         }
     }
 
-    /// Check this answers `challenge` for `log` and was signed by `holder`.
-    ///
-    /// # Errors
-    /// The first field that differs from what was asked, or a bad signature.
     pub fn verify(
         &self,
         holder: &[u8; 32],
@@ -129,7 +95,6 @@ impl Ack {
         }
     }
 
-    /// The wire form.
     pub fn encode(&self) -> [u8; ACK_LEN] {
         let mut out = [0u8; ACK_LEN];
         let mut at = 0;
@@ -142,10 +107,6 @@ impl Ack {
         out
     }
 
-    /// Parse the wire form. The signature is checked by [`verify`](Self::verify).
-    ///
-    /// # Errors
-    /// The length is wrong.
     pub fn decode(bytes: &[u8]) -> Result<Self, AckError> {
         if bytes.len() != ACK_LEN {
             return Err(AckError::Malformed);

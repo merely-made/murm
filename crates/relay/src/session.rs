@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use super::leg::{RelayLeg, RelayLegs, Security};
 use super::{DeviceBudget, FlowLimits, RECIPIENT_PROTOCOL, RELAY_PROTOCOL, RelayError};
 use super::{budget::PoolBudget, channel};
@@ -16,43 +13,27 @@ use transport::{
     AcceptedSession, Alpn, IngressContext, IrohStream, IrohTransport, PeerID, Transport,
 };
 
-/// A registered logical target; never a client-supplied arbitrary address.
 #[derive(Clone, Copy, Debug)]
 pub struct RelayTarget {
-    /// Target ID in this pool's policy.
     pub id: [u8; 32],
-    /// Host-authorized carrier route for that target.
     pub peer: PeerID,
 }
 
-/// A client's fixed-size routing request, carried inside the secure session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelayRequest {
-    /// Exact community pool.
     pub pool: [u8; 32],
-    /// Registered target ID.
     pub target: [u8; 32],
 }
 
-/// Host authorization snapshot, refreshed while the flow is active.
 #[derive(Clone, Copy, Debug)]
 pub struct RelayGrant {
-    /// Changes whenever any authority/route/limit affecting this grant changes.
     pub revision: [u8; 32],
-    /// Current pool contribution's concurrent-flow ceiling.
     pub max_sessions: usize,
-    /// Combined byte ceiling, intersected with the worker's own flow limit.
     pub max_bytes: u64,
-    /// Combined forwarding rate allowed by the current contribution/use policy.
     pub bytes_per_second: u64,
-    /// Monotonic authority/contribution/availability deadline.
     pub expires: Instant,
 }
 
-/// A reusable secure channel and its bounded Notochord admission gate.
-///
-/// `connect`, `accept` and `open` run over iroh, on its own proof; the `_on`
-/// forms run on any [`RelayLeg`], secured as the leg is.
 #[derive(Clone)]
 pub struct RelayChannel {
     protocol: Alpn,
@@ -61,7 +42,6 @@ pub struct RelayChannel {
 }
 
 impl RelayChannel {
-    /// Create one channel per service; clones share pending setup capacity.
     pub fn new(protocol: &[u8], max_pending: usize, limits: SetupLimits) -> Self {
         Self {
             protocol: Alpn::from_bytes(protocol.to_vec()),
@@ -78,8 +58,6 @@ impl RelayChannel {
         }
     }
 
-    /// Dial, secure and admit, keeping the setup lease and the outbound
-    /// session's context.
     async fn connect_pending<C: Transport, I: IdentityProvider>(
         &self,
         carrier: &C,
@@ -104,8 +82,6 @@ impl RelayChannel {
         Ok((stream, guard, context))
     }
 
-    /// Dial and admit on one leg, returning the stream and the outbound
-    /// session's context.
     pub(crate) async fn connect_leg<C: Transport, I: IdentityProvider>(
         &self,
         leg: &RelayLeg<C>,
@@ -119,11 +95,6 @@ impl RelayChannel {
         Ok((stream, context))
     }
 
-    /// Connect and complete secure admission to a registered recipient host
-    /// over iroh.
-    ///
-    /// # Errors
-    /// `Setup` on carrier, security or setup-budget failure; `Unauthorized` when refused.
     pub async fn connect<I: IdentityProvider>(
         &self,
         carrier: &IrohTransport,
@@ -137,12 +108,6 @@ impl RelayChannel {
         Ok(stream)
     }
 
-    /// [`connect`](Self::connect) on any leg, secured as the leg is: on its
-    /// carrier's own proof, or with Noise as the leg's key, the recipient
-    /// proving `peer`.
-    ///
-    /// # Errors
-    /// As [`Self::connect`].
     pub async fn connect_on<C: Transport, I: IdentityProvider>(
         &self,
         leg: &RelayLeg<C>,
@@ -168,12 +133,6 @@ impl RelayChannel {
         channel::admit(secured, &facts, admission).await
     }
 
-    /// Accept an independently admitted recipient channel over iroh; the
-    /// target still authenticates the final requester through the inner
-    /// encrypted session.
-    ///
-    /// # Errors
-    /// `Setup` on security or setup-budget failure; `Unauthorized` when the rule refuses.
     pub async fn accept(
         &self,
         accepted: AcceptedSession<IrohStream>,
@@ -186,11 +145,6 @@ impl RelayChannel {
         Ok((stream, principal))
     }
 
-    /// [`accept`](Self::accept) a session that arrived on `leg`, secured as
-    /// the leg is.
-    ///
-    /// # Errors
-    /// As [`Self::accept`].
     pub async fn accept_on<C: Transport>(
         &self,
         leg: &RelayLeg<C>,
@@ -204,11 +158,6 @@ impl RelayChannel {
         Ok((stream, principal))
     }
 
-    /// Open a relay stream over iroh. No application bytes are sent until
-    /// its route is accepted.
-    ///
-    /// # Errors
-    /// As [`Self::connect`], and `Unauthorized` when the relay refuses the route.
     pub async fn open<I: IdentityProvider>(
         &self,
         carrier: &IrohTransport,
@@ -220,11 +169,6 @@ impl RelayChannel {
             .await
     }
 
-    /// [`open`](Self::open) on any leg, secured as the leg is; with Noise the
-    /// relay must prove `peer`.
-    ///
-    /// # Errors
-    /// As [`Self::open`].
     pub async fn open_on<C: Transport, I: IdentityProvider>(
         &self,
         leg: &RelayLeg<C>,
@@ -253,9 +197,6 @@ impl RelayChannel {
     }
 }
 
-/// A worker for one pool, with a carrier for the leg its clients reach it on
-/// and one for the leg it dials its targets on (layer_map, phase Relay). It
-/// opens no endpoint and spawns no tasks.
 pub struct RelayService<E: Transport = IrohTransport, T: Transport = IrohTransport> {
     pool: [u8; 32],
     targets: BTreeMap<[u8; 32], PeerID>,
@@ -269,11 +210,6 @@ impl<C: Transport> RelayService<C, C>
 where
     C::Stream: NativeSecured,
 {
-    /// Register the complete allow-list and inject the host's shared
-    /// resources, with one carrier for both legs, on its own proof.
-    ///
-    /// # Errors
-    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or over-256 target list.
     pub fn new(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
@@ -287,15 +223,6 @@ where
 }
 
 impl<E: Transport, T: Transport> RelayService<E, T> {
-    /// Register the complete allow-list and inject the host's shared
-    /// resources, with a leg for each side. What each leg's carrier reports
-    /// the other side learns must pass the legs' rule.
-    ///
-    /// # Errors
-    /// `InvalidLimits` for invalid flow limits or an empty, duplicate or
-    /// over-256 target list; `HiddenToAddress` when one leg would hide this
-    /// host from its peers and the other show them its address, or either
-    /// could, and the owner has not allowed it.
     pub fn bridge(
         pool: [u8; 32],
         targets: Vec<RelayTarget>,
@@ -322,18 +249,6 @@ impl<E: Transport, T: Transport> RelayService<E, T> {
         })
     }
 
-    /// Admit, resolve a registered target and forward opaque bytes. The owner
-    /// must refresh the authorization view; failure/expiry cancels active work.
-    ///
-    /// The legs' rule is read again for each flow: before the target is
-    /// dialled, from the entry session's context and the target carrier's
-    /// report, and after, from the target session's context. A session that
-    /// reports nothing is read as its carrier reports.
-    ///
-    /// # Errors
-    /// Refuses failed setup, unavailable authority/target, exhausted limits,
-    /// a flow whose sessions break the legs' rule (`HiddenToAddress`) and
-    /// interrupted forwarding.
     pub async fn serve<I, F>(
         &self,
         accepted: AcceptedSession<E::Stream>,

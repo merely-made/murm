@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 
@@ -26,13 +24,10 @@ pub use carrier::{IrohConfig, TestCarrier, TestEndpoint, TestEndpointBuilder};
 
 pub const TEST_NETWORK_ID: NetworkId = [1; 32];
 
-/// A fresh in-memory SQLite address book store; the library itself has no default store.
 pub async fn test_address_book_store() -> AddressBookStoreHandle {
     AddressBookStoreHandle::with_transactions(SqliteStore::temporary().await)
 }
 
-/// Address a local test endpoint through its actual IPv4 loopback socket.
-/// Fixtures need no relay discovery or access through the machine's LAN NIC.
 pub fn loopback_addr(endpoint: &iroh::Endpoint) -> iroh::EndpointAddr {
     let socket = endpoint
         .bound_sockets()
@@ -153,7 +148,6 @@ pub fn test_args_from_seed(seed: [u8; 32]) -> ApplicationArguments {
             bind_port_v4: test_port(Ipv4Addr::LOCALHOST.into(), &mut rng),
             bind_ip_v6: Ipv6Addr::LOCALHOST,
             bind_port_v6: test_port(Ipv6Addr::LOCALHOST.into(), &mut rng),
-            // A loopback endpoint has no gateway to map (long-runs L2).
             portmapper: false,
             ..Default::default()
         })
@@ -162,13 +156,10 @@ pub fn test_args_from_seed(seed: [u8; 32]) -> ApplicationArguments {
         .build()
 }
 
-/// Fixed test ports sit below the OS ephemeral ranges (Windows 49152+, Linux 32768+), so a
-/// port-0 bind elsewhere in the run cannot take one between this probe and the bind.
 const TEST_PORTS: std::ops::Range<u16> = 20000..32768;
 
 fn test_port(address: IpAddr, rng: &mut ChaCha20Rng) -> u16 {
     let start = rng.random_range(TEST_PORTS);
-    // No IPv6 on this host: the carrier binds IPv4 alone and reads no port.
     if let IpAddr::V6(ip) = address
         && !carrier::ipv6_available(ip)
     {
@@ -211,7 +202,6 @@ impl TestNode {
         node_info: Option<NodeInfo>,
     ) -> Self {
         let client = TestClient::new(
-            // The identity of the "author" or client has a different private key from the node.
             SigningKey::from_bytes(&args.rng.random::<[u8; 32]>()),
         )
         .await;
@@ -222,10 +212,6 @@ impl TestNode {
             .await
             .unwrap();
 
-        // Insert provided node info into the address book.
-        //
-        // This is useful for informing the local node of a remote node manually, before the
-        // discovery services have been spawned.
         if let Some(info) = node_info {
             address_book.insert_node_info(info).await.unwrap();
         }
@@ -290,10 +276,6 @@ pub type TestExtensions = ();
 
 pub type TestLogId = u64;
 
-/// Client abstraction used in tests.
-///
-/// Contains a private key, store and topic map, produces sessions for either log or topic sync
-/// protocols.
 #[derive(Clone)]
 pub struct TestClient {
     pub store: SqliteStore,
@@ -307,12 +289,10 @@ impl TestClient {
         Self { store, signing_key }
     }
 
-    /// The public key of this client.
     pub fn id(&self) -> VerifyingKey {
         self.signing_key.verifying_key()
     }
 
-    /// Create and insert an operation to the store.
     pub async fn create_operation(
         &mut self,
         body: &[u8],
@@ -332,7 +312,6 @@ impl TestClient {
         (header, header_bytes, body)
     }
 
-    /// Create an operation but don't insert it in the store.
     pub async fn create_operation_no_insert(
         &mut self,
         body: &[u8],
@@ -367,7 +346,6 @@ impl TestClient {
     }
 }
 
-/// Create a single operation.
 pub fn create_operation(
     signing_key: &SigningKey,
     body: &[u8],

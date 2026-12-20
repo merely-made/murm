@@ -1,27 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The no-residue tracker (vault lock plan, ruling 6), shared by personae's
-//! instrument and castellan's (L2), which includes this file by path.
-//!
-//! A tracking global allocator owns the binary's heap. Canary keys are
-//! planted; while armed, every freed block is scanned before it reaches the
-//! system allocator, and at disarm every block still live is scanned too. A
-//! hit is a canary (any 16-byte window of it, raw or as serde_json's decimal
-//! array) left in memory nobody owns. Stack copies and memory the OS
-//! allocates are outside what this can see.
-
-// Each includer uses its own subset.
 #![allow(dead_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-// ─── The tracker ──────────────────────────────────────────────────────────
 
 const WINDOW: usize = 16;
 const MAX_CANARY: usize = 64;
@@ -33,11 +14,8 @@ const MAX_HITS: usize = 64;
 struct Canary {
     bytes: [u8; MAX_CANARY],
     len: usize,
-    /// Byte positions by value (raw match anchors).
     at: [[u8; 4]; 256],
     at_count: [u8; 256],
-    /// Unique position per value when the canary's bytes are distinct
-    /// (needed for the decimal-array match), else -1.
     unique: [i16; 256],
     json: bool,
 }
@@ -49,7 +27,6 @@ pub struct Hit {
     pub canary: usize,
     pub json: bool,
     pub size: usize,
-    /// The phase the block was allocated in; `UNTRACKED` if before arming.
     pub born: usize,
 }
 
@@ -67,7 +44,6 @@ struct State {
 }
 
 struct Shared(UnsafeCell<State>);
-// Every access holds `LOCK`.
 unsafe impl Sync for Shared {}
 
 static STATE: Shared = Shared(UnsafeCell::new(State {
@@ -116,7 +92,6 @@ impl State {
         self.overflow = true;
     }
 
-    /// Forget a block; returns the phase it was born in.
     fn remove(&mut self, ptr: usize) -> usize {
         if self.tracked == 0 {
             return UNTRACKED;
@@ -176,7 +151,6 @@ fn raw_hit(c: &Canary, block: &[u8]) -> bool {
     false
 }
 
-/// Any 16 consecutive canary bytes written as `a,b,c,...` decimals.
 fn json_hit(c: &Canary, block: &[u8]) -> bool {
     let mut run = 0usize;
     let mut expect: i32 = -1;
@@ -225,8 +199,6 @@ unsafe impl GlobalAlloc for Tracker {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() && ARMED.load(Ordering::Relaxed) {
-            // Fresh blocks start zeroed while armed, so a hit is never stale
-            // heap left from before arming.
             unsafe { std::ptr::write_bytes(ptr, 0, layout.size()) };
             with_state(|s| s.insert(ptr as usize, layout.size()));
         }
@@ -244,14 +216,10 @@ unsafe impl GlobalAlloc for Tracker {
         });
         unsafe { System.dealloc(ptr, layout) }
     }
-    // `realloc` keeps the default: alloc, copy, dealloc, so the old block is
-    // scanned like any other free.
 }
 
 #[global_allocator]
 static GLOBAL: Tracker = Tracker;
-
-// ─── Harness ──────────────────────────────────────────────────────────────
 
 pub fn plant(index: usize, label: &'static str, bytes: &[u8], json: bool) {
     LABELS.lock().unwrap()[index] = label;
@@ -266,7 +234,6 @@ pub fn plant(index: usize, label: &'static str, bytes: &[u8], json: bool) {
     };
     canary.bytes[..bytes.len()].copy_from_slice(bytes);
     for (j, &b) in bytes.iter().enumerate() {
-        // A fifth repeat of one byte value only loses that anchor.
         let n = &mut canary.at_count[b as usize];
         if *n < 4 {
             canary.at[b as usize][*n as usize] = j as u8;
@@ -283,7 +250,6 @@ pub fn plant(index: usize, label: &'static str, bytes: &[u8], json: bool) {
     with_state(|s| s.canaries[index] = Some(canary));
 }
 
-/// Stop looking for canary `index`.
 pub fn forget_canary(index: usize) {
     with_state(|s| s.canaries[index] = None);
 }
@@ -300,7 +266,6 @@ pub fn arm() {
     ARMED.store(true, Ordering::SeqCst);
 }
 
-/// Scan what is still live, disarm, and return every hit.
 pub fn disarm() -> (Vec<Hit>, bool) {
     PHASE.store(99, Ordering::SeqCst);
     let (hits, overflow) = with_state(|s| {
@@ -327,7 +292,6 @@ pub fn phase(n: usize) {
     PHASE.store(n, Ordering::SeqCst);
 }
 
-/// Distinct bytes with no visible pattern: an odd-step walk of 0..=255.
 pub fn canary_bytes<const N: usize>(offset: usize) -> [u8; N] {
     let mut out = [0u8; N];
     for (i, b) in out.iter_mut().enumerate() {
@@ -336,7 +300,6 @@ pub fn canary_bytes<const N: usize>(offset: usize) -> [u8; N] {
     out
 }
 
-/// What each canary slot holds in the current scenario, for the report.
 pub static LABELS: std::sync::Mutex<[&str; MAX_CANARIES]> =
     std::sync::Mutex::new(["-"; MAX_CANARIES]);
 
@@ -372,9 +335,6 @@ impl Report {
     }
 }
 
-/// The instrument proves itself in the same process before any scenario:
-/// an uncleared Vec, raw and as decimal JSON, must be found, a `Zeroizing`
-/// one must not, and a live one must be. Panics when it fails.
 pub fn positive_control(seed: &[u8; 32]) {
     plant(0, "master seed", seed, true);
     arm();

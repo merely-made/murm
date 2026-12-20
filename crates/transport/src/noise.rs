@@ -1,88 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Noise: an encrypted, mutually authenticated **session layer** that composes
-//! over any byte stream.
-//!
-//! ## What this is, and what it is not
-//!
-//! This is not a carrier competing with the iroh lane. iroh is the byte plane:
-//! it owns QUIC, NAT traversal, relays, and discovery, and nothing here moves
-//! bytes off it. What the [Noise Protocol Framework](https://noiseprotocol.org/)
-//! adds is a second, *application-layer* handshake that runs **inside** a
-//! stream the carrier already opened.
-//!
-//! [`handshake`] is generic over `S: AsyncRead + AsyncWrite + Unpin`, which is
-//! the whole design. Hand it an iroh stream and you get Noise over iroh; hand
-//! it a TCP stream and you get the standalone case (`NoiseListener`, which
-//! puts yamux over one session per peer under feature `mux`); hand it a
-//! Reticulum link and you get Noise over the mesh. The layer never learns
-//! what is underneath it.
-//!
-//! ## What composing it over iroh buys
-//!
-//! Iroh already encrypts traffic end to end, including through its relays.
-//! Inner Noise supplies an independent application identity and trust boundary,
-//! or protects a channel through an application proxy that terminates an outer
-//! connection. It is not needed to hide iroh plaintext from its relay.
-//!
-//! **Layered identity.** This is the part worth being precise about, because
-//! the two keys answer different questions:
-//!
-//! - The **carrier identity** (iroh's endpoint key, an Ed25519 public half)
-//!   answers *where do packets go*. It is routing and traversal machinery, it
-//!   is visible to relays, and it is long-lived because reachability depends on
-//!   its stability.
-//! - The **Noise identity** (whatever keypair is passed to [`handshake`])
-//!   answers *who is speaking*. It can be a persona, one agent acting for a
-//!   persona, or an identity that exists only for this session.
-//!
-//! Collapsing them is a choice, not a default: pass the same keypair and you
-//! get one identity in two places. A child or ephemeral application key can be
-//! independent of the carrier key. The remote carrier endpoint still knows
-//! which endpoint it reached; this separation does not hide that network path.
-//!
-//! ## libp2p's Noise spec
-//!
-//! The handshake is libp2p's (`libp2p/specs`, `noise/README.md`), so a peer
-//! built on rust-libp2p's `libp2p-noise` completes it with this code
-//! (carriers_under_iroh D3; the reference test is in
-//! `testing/transport-conformance`). Every detail below is the spec's:
-//!
-//! - **The suite** ([`NOISE_PARAMS`]) is `Noise_XX_25519_ChaChaPoly_SHA256`,
-//!   with an empty prologue. `XX` is the mutual-unknown pattern: neither side
-//!   needs the other's key in advance, both transmit theirs encrypted during
-//!   the handshake, and both end up holding the other's proven static key.
-//! - **Framing** ([`stream`]): every Noise message, handshake and transport
-//!   alike, follows a 2-byte big-endian length.
-//! - **Identity**: Noise proves an X25519 static key; Mere's [`PeerID`] is an
-//!   Ed25519 key. Messages two and three carry a `NoiseHandshakePayload`, the
-//!   sender's Ed25519 key and its signature over the sender's static key;
-//!   message one carries nothing. See [`payload`].
-//!
-//! Each session makes a fresh static key, which the spec permits and
-//! rust-libp2p does; only the Ed25519 identity lasts.
-//!
-//! The caller must still check the intended peer or explicitly establish and
-//! persist a trust-on-first-use decision; XX does not perform either policy
-//! operation by itself.
-//!
-//! What follows the handshake is Murm's own: the initiator declares its
-//! protocol as the first message inside the session ([`secure_initiator`]),
-//! where libp2p would run multistream-select. On the stream carriers that
-//! protocol is yamux (`crate::mux`), and each stream then declares its own.
-//!
-//! ## On SHA-256, since our stack is BLAKE3
-//!
-//! The hash is part of the suite name and is **not negotiated**: libp2p's spec
-//! names one suite, and both ends use it or they do not interoperate. BLAKE3
-//! is our *content addressing* choice, which is ours precisely because it
-//! never appears on a wire. SHA-256 here is *wire description*, which the spec
-//! dictates.
-
 mod facts;
 #[cfg(feature = "mux")]
 mod listener;
@@ -108,16 +23,12 @@ pub use payload::ProofError;
 pub(crate) use stream::MAX_PLAINTEXT;
 pub use stream::NoiseStream;
 
-/// The Noise suite this layer speaks, libp2p's only one. Not negotiated: a
-/// peer built against a different suite cannot complete a handshake, by
-/// design.
 pub const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_SHA256";
 
 fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
     TransportError::Backend(format!("noise: {context}: {error}"))
 }
 
-/// Write one handshake message carrying `payload`.
 async fn send_message<S>(
     state: &mut HandshakeState,
     inner: &mut S,
@@ -135,7 +46,6 @@ where
         .map_err(|e| backend("frame write", e))
 }
 
-/// Read one handshake message, returning the payload it carried.
 async fn receive_message<S>(
     state: &mut HandshakeState,
     inner: &mut S,
@@ -153,7 +63,6 @@ where
     Ok(scratch[..read].to_vec())
 }
 
-/// Check a peer's payload against the static key its message just proved.
 fn verify_payload(state: &HandshakeState, theirs: &[u8]) -> Result<PeerID, TransportError> {
     let remote_static = state
         .get_remote_static()
@@ -161,26 +70,6 @@ fn verify_payload(state: &HandshakeState, theirs: &[u8]) -> Result<PeerID, Trans
     payload::verify(theirs, remote_static).map_err(|e| backend("peer identity", e))
 }
 
-/// Run libp2p's Noise `XX` handshake over `inner`.
-///
-/// This is the composable core: `inner` is any byte stream, so the same call
-/// secures an iroh stream, a TCP socket, or a Reticulum link.
-///
-/// `identity` is the keypair this side proves to the peer, and it is
-/// deliberately a parameter rather than the carrier's key. Passing a distinct
-/// keypair -- [`Ed25519Keypair::derive_child`] for a durable application
-/// identity, [`Ed25519Keypair::generate`] for one that lives only as long as
-/// the session -- is what makes the identity a *layer* rather than a second
-/// copy of the carrier's. Passing the carrier's own keypair is legitimate and
-/// collapses the two.
-///
-/// The returned stream is encrypted and the returned [`PeerID`] is proven, not
-/// claimed.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity.
 pub async fn handshake<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -193,16 +82,6 @@ where
     Ok((stream, facts.peer()))
 }
 
-/// Run the handshake and retain its verified binding.
-///
-/// The handshake hash is fresh per connection, as the static keys are.
-/// Both roles receive the same role-ordered participant identities and hash.
-/// Expected-peer checks and authorization remain the caller's responsibility.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity.
 pub async fn handshake_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -225,8 +104,6 @@ where
 {
     let params = NOISE_PARAMS.parse().map_err(|e| backend("params", e))?;
     let builder = Builder::new(params);
-    // A static key made for this session alone: the identity key vouches for
-    // it, so it need not last, and the spec permits one per session.
     let mut local = builder
         .generate_keypair()
         .map_err(|e| backend("static key", e))?;
@@ -243,9 +120,6 @@ where
     let mut state = built.map_err(|e| backend("build", e))?;
     let ours = payload::encode(identity, &local.public);
 
-    // XX is three messages: -> e; <- e, ee, s, es; -> s, se. The second and
-    // third carry their sender's payload, each checked as soon as it arrives,
-    // and the first carries none.
     let mut scratch = vec![0u8; max_message];
     let peer = if initiator {
         send_message(&mut state, &mut inner, &[], &mut scratch).await?;
@@ -267,7 +141,6 @@ where
     };
     drop(scratch);
 
-    // Both sides derive the same hash, which names this handshake alone.
     let handshake_hash: [u8; 32] = state
         .get_handshake_hash()
         .try_into()
@@ -275,8 +148,6 @@ where
     let session = state
         .into_transport_mode()
         .map_err(|e| backend("transport mode", e))?;
-    // The setup I/O adapter enforces its small frame cap before allocation.
-    // The completed stream keeps the original application frame budget.
     let stream = NoiseStream::new(inner, session);
 
     let local = PeerID::from_public_key(identity.public_key());
@@ -296,18 +167,6 @@ where
     ))
 }
 
-/// Secure a stream the carrier already opened, and announce a protocol.
-///
-/// The composition this module exists for: the carrier dialled and knows where
-/// the bytes go; this adds the second handshake inside. Over iroh that means
-/// the carrier already selected its ALPN. `alpn` here is a second, encrypted
-/// declaration, so an opaque outer protocol may carry another inner service.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity, or
-/// the protocol declaration cannot be written.
 pub async fn secure_initiator<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -320,16 +179,6 @@ where
     Ok((stream, facts.peer()))
 }
 
-/// [`secure_initiator`] retaining verified handshake and protocol facts.
-///
-/// The wire is [`secure_initiator`]'s. This adapter output can be bound to admission while
-/// leaving the original carrier authentication and shared link untouched.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity, or
-/// the protocol declaration cannot be written.
 pub async fn secure_initiator_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -339,8 +188,6 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let (mut stream, handshake) = handshake_with_facts(identity, inner, true).await?;
-    // Noise has no ALPN concept, so the protocol name is a framed message
-    // inside the session. This authenticates the independent inner declaration.
     write_len_prefixed(&mut stream, alpn.as_bytes())
         .await
         .map_err(|e| backend("alpn write", e))?;
@@ -353,13 +200,6 @@ where
     ))
 }
 
-/// The responder half of [`secure_initiator`], returning the protocol asked for.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity, or
-/// the protocol declaration is missing or over 512 bytes.
 pub async fn secure_responder<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -371,13 +211,6 @@ where
     Ok((stream, facts.peer(), facts.protocol().clone()))
 }
 
-/// [`secure_responder`] retaining verified handshake and protocol facts.
-///
-/// # Errors
-/// [`TransportError::Backend`] when the stream fails, a handshake message is
-/// malformed or over the size limit, or the peer's payload does not prove its
-/// identity, or
-/// the protocol declaration is missing or over 512 bytes.
 pub async fn secure_responder_with_facts<S>(
     identity: &Ed25519Keypair,
     inner: S,
@@ -398,11 +231,6 @@ where
     ))
 }
 
-/// Write a 2-byte-length-prefixed message *inside* the encrypted session.
-///
-/// The Noise framing below carries whole messages, but a byte-stream reader
-/// still needs to know where one logical message ends, so short control
-/// messages (the ALPN) carry their own length.
 pub(crate) async fn write_len_prefixed<S>(stream: &mut S, message: &[u8]) -> std::io::Result<()>
 where
     S: AsyncWrite + Unpin,
@@ -414,7 +242,6 @@ where
     stream.flush().await
 }
 
-/// Read a length-prefixed control message, refusing anything over `max`.
 pub(crate) async fn read_len_prefixed<S>(stream: &mut S, max: usize) -> std::io::Result<Vec<u8>>
 where
     S: AsyncRead + Unpin,

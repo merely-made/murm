@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::require;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::Deserialize;
@@ -39,7 +33,6 @@ pub(super) fn blake3_vectors() -> Result<Value, String> {
             vector.input_len <= 1_000_000,
             "vector input budget exceeded",
         )?;
-        // The official corpus defines byte i as i modulo 251.
         let input: Vec<u8> = (0..vector.input_len).map(|i| (i % 251) as u8).collect();
         for (mode, mut hasher, expected) in [
             ("hash", blake3::Hasher::new(), &vector.hash),

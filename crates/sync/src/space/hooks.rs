@@ -1,36 +1,19 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Hooks to intercept incoming and outgoing sync sessions.
-//!
-//! Moved from the overlay's sync manager with it (murm_under_p2mere B4). A
-//! joined space runs its hooks on the authenticated peer and the space's
-//! topic before a session carries any operation, in both directions.
 use std::pin::Pin;
 
-/// The peer a hook judges: its authenticated key.
 pub type NodeId = p2panda_core::VerifyingKey;
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Outcome of [`SyncHooks::after_handshake`]
 #[derive(Debug)]
 pub enum AfterHandshakeOutcome {
-    /// Accept the sync attempt.
     Accept,
 
-    /// Reject the sync attempt.
     Reject,
 }
 
-/// Sync hooks intercept the sync session establishment process.
 pub trait SyncHooks: std::fmt::Debug + Send + Sync {
-    /// Payload which was delivered during sync session handshake.
-    ///
-    /// Usually this contains what is being synced, like a topic.
     type Handshake: std::fmt::Debug + Send + Sync;
 
-    /// Intercept outgoing or incoming sync session before it is started and actual application data
-    /// is exchanged.
     fn after_handshake<'a>(
         &'a self,
         _remote_node_id: NodeId,
@@ -70,7 +53,6 @@ impl<H> Clone for Box<dyn DynSyncHooks<H>> {
     }
 }
 
-/// Hooks run in order; the first rejection ends the check.
 #[derive(Debug, Default, Clone)]
 pub struct SyncHooksList<H> {
     inner: Vec<Box<dyn DynSyncHooks<H>>>,
@@ -80,12 +62,10 @@ impl<H> SyncHooksList<H>
 where
     H: std::fmt::Debug + Send + Sync,
 {
-    /// No hooks: every session is accepted.
     pub fn new() -> Self {
         Self { inner: Vec::new() }
     }
 
-    /// Add a hook, run after those already in the list.
     pub fn push(&mut self, hook: impl SyncHooks<Handshake = H> + 'static + Clone) {
         let hook = Box::new(hook);
         self.inner.push(hook);

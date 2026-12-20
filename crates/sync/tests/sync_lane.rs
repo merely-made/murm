@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Catch-up sync through the shared setup gate, one test per carrier.
-//!
-//! Each pairs two in-process peers holding different halves of one log set and
-//! requires both to end with all of it. Memory and Reticulum run Noise over the
-//! carrier's stream, TCP runs Noise over a loopback socket, and iroh runs
-//! native iroh security. Reticulum is behind its own feature.
-
 #![cfg(feature = "sync-lane")]
 
 mod support;
@@ -234,8 +221,6 @@ mod iroh_carrier {
 
     use super::*;
 
-    // The client holds its FIN until the holder's session has returned. This is
-    // the ordering hit by an empty reader catching up from a multi-edition log.
     struct FinishHolder(tokio::sync::oneshot::Sender<()>);
 
     impl StreamSession for FinishHolder {

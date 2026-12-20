@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bounded message framing for LogSync over a byte stream.
-//!
-//! One frame is a four-byte big-endian length and that many bytes of CBOR.
-//! The declared length is checked before any body is buffered, and the bytes a
-//! session may read in total are capped, so a peer cannot make the reader
-//! allocate or loop without bound. A refusal is recorded in a shared [`Fault`]
-//! because the protocol flattens codec errors into strings.
-//!
-//! Once a session goes live ([`LiveWindow`]), the budget stops being a total
-//! and becomes a rate: it renews at the start of every window, so a live
-//! session may read at most the budget per window (murm_under_p2mere D37).
-
 use std::io;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,16 +12,12 @@ use tokio_util::codec::{Decoder, Encoder};
 
 const PREFIX: usize = 4;
 
-/// Why the codec refused a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FaultKind {
-    /// A frame, declared or about to be sent, exceeds the frame ceiling.
     Oversize,
-    /// The session read more bytes than its budget.
     Budget,
 }
 
-/// The first refusal a codec made, readable after the protocol has failed.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Fault(Arc<Mutex<Option<FaultKind>>>);
 
@@ -59,8 +37,6 @@ impl Fault {
     }
 }
 
-/// Set when a session enters live mode; from then on the read budget renews
-/// every `window`.
 #[derive(Clone, Debug)]
 pub(crate) struct LiveWindow {
     started: Arc<AtomicBool>,
@@ -75,8 +51,6 @@ impl LiveWindow {
         }
     }
 
-    /// Mark the session live. Bytes read before this count against the
-    /// catch-up budget.
     pub(crate) fn start(&self) {
         self.started.store(true, Ordering::Release);
     }
@@ -109,7 +83,6 @@ impl<M> CborCodec<M> {
         }
     }
 
-    /// In live mode, start a fresh window's budget when the last one ended.
     fn renew(&mut self) {
         if !self.live.is_live() {
             return;

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-
-"""One bounded design experiment against the persistent retained peer.
-
-This exercises host process state and actual codec output. It starts no radio,
-network service or application store, and is not a conformance campaign.
-"""
 
 import argparse
 import datetime
@@ -20,6 +9,12 @@ from pathlib import Path
 import selectors
 import subprocess
 import time
+
+CLI_DESCRIPTION = """One bounded design experiment against the persistent retained peer.
+
+This exercises host process state and actual codec output. It starts no radio,
+network service or application store, and is not a conformance campaign.
+"""
 
 SCHEMA = "retinue.retained-peer/v1"
 LINE_CAP = 65536
@@ -159,8 +154,6 @@ def experiment(peer):
     deliveries = {1: {"manifest": 0, "fresh": 0, "repair": 0},
                   2: {"manifest": 0, "fresh": 0, "repair": 0}}
     dropped_a_fresh = 0
-    # A's late receiver takes only channel 0 from slot 10 onward. B's fast
-    # receiver takes channels 1..3. Both are host opportunities, not radios.
     for slot in range(2, 80):
         for channel in range(4):
             generation = 1 if channel == 0 else 2
@@ -231,7 +224,7 @@ def experiment(peer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=CLI_DESCRIPTION)
     parser.add_argument("--peer", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

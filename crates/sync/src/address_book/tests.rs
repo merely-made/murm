@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use muniment::{JsonCodec, MemoryBackend};
 use p2panda_core::SigningKey;
 
@@ -23,7 +17,6 @@ async fn insert_reports_new_then_update() {
     let info = node();
 
     assert!(book.insert_node_info_tx(info.clone()).await.unwrap());
-    // Same node again is an update, not an insert.
     assert!(!book.insert_node_info_tx(info.clone()).await.unwrap());
     assert_eq!(book.all_nodes_len().await.unwrap(), 1);
     assert_eq!(book.node_info(&info.node_id).await.unwrap(), Some(info));
@@ -38,8 +31,6 @@ async fn insert_if_absent_writes_only_a_missing_record() {
     assert_eq!(book.node_info(&info.node_id).await.unwrap(), Some(info));
 }
 
-/// The case it exists for: a record written between a caller's check and
-/// its write survives, rather than being replaced by a bare one.
 #[tokio::test]
 async fn insert_if_absent_keeps_a_record_already_there() {
     let book = book();
@@ -172,8 +163,6 @@ async fn selected_node_infos_skips_unknown_ids() {
     assert_eq!(found[0].node_id, known.node_id);
 }
 
-/// Writes a record stamped in the past, which is the only way to age an
-/// entry without waiting. Mirrors what `write_record` stores.
 async fn insert_aged(
     book: &MunimentAddressBook<MemoryBackend, JsonCodec>,
     info: NodeInfo,
@@ -223,9 +212,6 @@ async fn remove_older_than_keeps_same_second_entries() {
     let book = book();
     book.insert_node_info_tx(node()).await.unwrap();
 
-    // The comparison is strict, matching the SQLite backend's
-    // `updated_at < UNIXEPOCH() - ?`, so an entry written this second
-    // survives even a zero-length window.
     assert_eq!(book.remove_older_than_tx(Duration::ZERO).await.unwrap(), 0);
     assert_eq!(book.all_nodes_len().await.unwrap(), 1);
 }

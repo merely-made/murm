@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Session bounds from carrier facts (murm_under_p2mere B1).
-//!
-//! One catch-up runs over iroh, Reticulum on TCP and Reticulum through
-//! retinue's deterministic lossy oracle (20% loss and up to 40 ms delay each
-//! way), with iroh on its native profile and the others on Noise. No test passes limits: each lane
-//! derives them from the facts its carrier reported. A best-effort Reticulum
-//! link over a packet bearer says it may drop bytes, and both ends refuse it
-//! by name.
-
 #![cfg(feature = "reticulum")]
 
 mod support;
@@ -30,8 +15,6 @@ use transport::{
 
 use support::*;
 
-/// Run one catch-up between two bound carriers through Noise, and return the
-/// context the server's carrier reported and the bounds its lane derived.
 async fn catch_up<T: Transport>(server: &T, client: &T) -> (IngressContext, StreamSyncLimits) {
     let (left, right) = halves().await;
     let alpn = Alpn::new(PROTOCOL);
@@ -57,9 +40,6 @@ async fn catch_up<T: Transport>(server: &T, client: &T) -> (IngressContext, Stre
     finish(&left, &right, serving, dialing).await
 }
 
-/// The same catch-up on iroh, through its native security profile. Noise
-/// over iroh would also run, but only the native path holds the connection
-/// until the dialer has closed it.
 async fn catch_up_iroh(
     server: &IrohTransport,
     client: &IrohTransport,
@@ -152,8 +132,6 @@ async fn reticulum_tcp_pair(port: u16) -> (ReticulumTransport, ReticulumTranspor
     (server, client)
 }
 
-/// Two Reticulum carriers joined only by packet interfaces through `model`
-/// each way: retinue's lossy oracle, driven through the transport's seam.
 async fn reticulum_packet_pair(
     reliable: bool,
     model: impl Fn(u64) -> LossModel,
@@ -169,8 +147,6 @@ async fn reticulum_packet_pair(
     (server, client)
 }
 
-/// Move packets one way, dropping and delaying as `model` says. Delayed
-/// packets travel on their own task, so later ones can overtake them.
 async fn pump(mut out: OutboundPackets, sink: InterfaceSink, mut model: LossModel) {
     while let Some(packet) = out.recv().await {
         if model.should_drop() {
@@ -230,8 +206,6 @@ async fn a_stream_that_may_drop_is_refused_at_both_ends() {
     let (dialer_key, server_key) = (key(81), key(82));
     let (server_lane, dial_lane) = (lane(), lane());
 
-    // The dialer's carrier says so before any link: the lane refuses
-    // without dialing and without taking a setup lease.
     assert!(client.carrier_context().may_drop());
     let dialed = dial_lane
         .dial_noise(
@@ -243,8 +217,6 @@ async fn a_stream_that_may_drop_is_refused_at_both_ends() {
         )
         .await;
 
-    // A link opened outside the lane reaches the server, whose lane refuses
-    // it on the accepted session's facts.
     let serving = async {
         let accepted = server.accept(alpn.clone()).await.expect("accept");
         assert!(accepted.ingress.may_drop());

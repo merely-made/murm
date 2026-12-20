@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A joined space converges the same way on every carrier
-//! (murm_under_p2mere B4).
-//!
-//! Three peers in a line: Ada and Cyd each know only Bo, and Bo knows no
-//! one. Ada and Cyd dial Bo; Bo syncs with both because they dialed in.
-//! History each side wrote before joining reaches all three, and an
-//! operation Ada publishes afterwards reaches Cyd only through Bo's relay.
-//! Only the carrier changes between the tests. iroh and I2P hosts admit on
-//! the carrier's own proof; Reticulum's prove a key inside the link through
-//! Noise (layer_map, phase Once). One line mixes them: Ada on iroh, Bo on
-//! both, Cyd on Reticulum (layer_map, phase Legs).
-
 #![cfg(all(feature = "reticulum", feature = "i2p"))]
 
 mod support;
@@ -42,8 +24,6 @@ use support::*;
 
 const LANE: &[u8] = b"murm/test/space-converge/v1";
 
-/// Ada, Bo and Cyd on `hosts`, in a line through Bo, whose session key is
-/// `bo`.
 async fn line_converges(hosts: [SpaceHost; 3], bo: SpacePeer) {
     let topic = Topic::random();
     let (ada_key, cyd_key) = (SigningKey::generate(), SigningKey::generate());
@@ -141,17 +121,12 @@ async fn a_line_converges_over_reticulum() {
             .await
             .expect("bind reticulum");
         ids.push(carrier.local_peer_id());
-        // The Mere convention: the transport identity is the session key.
         hosts.push(SpaceHost::noise(Arc::new(carrier), key(seed)));
     }
     line_converges(hosts.try_into().unwrap(), SpacePeer::new(ids[1])).await;
     drop(hub);
 }
 
-/// Ada on iroh alone, Bo on iroh and Reticulum, Cyd on Reticulum alone
-/// (layer_map, phase Legs). Bo is one host proving one key on both
-/// carriers, so what reaches it from Ada on iroh is relayed to Cyd on
-/// Reticulum.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_line_converges_over_iroh_then_both_then_reticulum() {
     let port = 47_897;
@@ -191,7 +166,6 @@ async fn a_line_converges_over_iroh_then_both_then_reticulum() {
     ada.add_peer(bo_iroh.endpoint_addr().await.unwrap())
         .await
         .unwrap();
-    // Both of Bo's carriers were built from Bo's key, so they share its id.
     assert_eq!(bo_iroh.local_peer_id(), bo_reticulum.local_peer_id());
     let bo = SpaceHost::builder()
         .native(Arc::clone(&bo_iroh))
@@ -236,8 +210,6 @@ async fn a_line_converges_over_i2p() {
         dialer.add_peer_ticket(&ticket).expect("ticket");
         dialers.push(dialer);
     }
-    // On the native path the carrier key is the session key; the
-    // destination stays a route.
     let bo_peer = SpacePeer::new(bo.local_peer_id());
     let [ada, cyd]: [I2pTransport; 2] = dialers.try_into().ok().unwrap();
     let carriers = [Arc::new(ada), Arc::new(bo), Arc::new(cyd)];
@@ -246,9 +218,6 @@ async fn a_line_converges_over_i2p() {
         .map(|carrier| SpaceHost::native(Arc::clone(carrier)));
     line_converges(hosts, bo_peer).await;
 
-    // One Noise handshake per connection: Bo set up the two connections Ada
-    // and Cyd dialled, and each of them one. The native host runs none
-    // inside a session (`SetupGuard::native` reads no byte).
     let [ada, bo, cyd] = &carriers;
     let accepted = bo.accept_setup_stats();
     assert_eq!((accepted.established, accepted.admitted), (2, 2));
@@ -259,8 +228,6 @@ async fn a_line_converges_over_i2p() {
     fixture.shutdown().await;
 }
 
-/// Compiles only for a carrier whose streams carry no proof of their own:
-/// where that bound holds, the second impl makes `probe` ambiguous.
 trait ProvesNoPeer<Marker> {
     fn probe() {}
 }
@@ -273,21 +240,15 @@ where
 {
 }
 
-/// Reticulum reports no proved peer, so `SpaceHost::native` does not take
-/// it: the check is the compiler's. It still serves through Noise, as the
-/// Reticulum line above does.
 #[test]
 fn a_carrier_that_proves_no_peer_cannot_take_the_native_path() {
     <ReticulumTransport as ProvesNoPeer<_>>::probe();
     <MemoryTransport as ProvesNoPeer<_>>::probe();
-    // The carriers whose streams prove their peer do.
     let _: fn(Arc<I2pTransport>) -> SpaceHost = SpaceHost::native;
     let _: fn(Arc<IrohTransport>) -> SpaceHost = SpaceHost::native;
     let _ = |carrier: Arc<ReticulumTransport>| SpaceHost::noise(carrier, key(1));
 }
 
-/// Two peers that each list the other dial at once; both keep the session
-/// the smaller id dialed, and stay live on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peers_that_dial_each_other_keep_one_session() {
     let mut carriers = Vec::new();
@@ -333,8 +294,6 @@ async fn peers_that_dial_each_other_keep_one_session() {
     }
     let refs: Vec<&Peer> = sides.iter().collect();
     wait_for(&refs, 5, "mutual catch-up").await;
-    // Past the redial interval: a losing session that kept redialing would
-    // churn here, and the live one must still carry a new operation.
     tokio::time::sleep(Duration::from_secs(6)).await;
     let late = sides[0].write(&ada, 3, ada_head).await;
     joined[0].publish(late).unwrap();
@@ -349,8 +308,6 @@ async fn peers_that_dial_each_other_keep_one_session() {
     }
 }
 
-/// The overlay's own host, with gossip neighbours as the peer source: what
-/// a Mere node runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gossip_neighbours_converge_through_the_overlay_host() {
     let topic = Topic::random();

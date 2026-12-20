@@ -1,4 +1,3 @@
-# mere/design_docs/mere_docs/implementation_strategy/2026-10-30_house_style_plan.md (H2); all physical source lines count.
 ceiling = 600
 
 [[exception]]
@@ -18,16 +17,8 @@ path = "crates/transport/src/security.rs"
 reason = "Exact owner-selected security profiles and bounded setup leases. Existing source-size debt; a responsibility split must preserve SecurityMode, SetupLimits, ServiceSecurityPolicy and existing module visibility."
 
 [[exception]]
-path = "crates/webrtc-carrier/src/browser/initiator.rs"
-reason = "The browser initiator: a web_sys::RtcPeerConnection driven from Rust. Existing source-size debt; a responsibility split must preserve IceCandidate, IceServer, IceTransportPolicy and existing module visibility."
-
-[[exception]]
 path = "crates/webrtc-carrier/src/invite.rs"
 reason = "Invitation identifiers and the C2 invitation payload. Existing source-size debt; a responsibility split must preserve InviteId, InviteV1 and existing module visibility."
-
-[[exception]]
-path = "crates/webrtc-carrier/src/native/driver.rs"
-reason = "The Sans-IO driver: the loop str0m does not write for you. Existing source-size debt; a responsibility split must preserve Wake, Driver and existing module visibility."
 
 [[exception]]
 path = "crates/webrtc-carrier/src/native/session.rs"
@@ -39,10 +30,6 @@ reason = "The native C1 receipts: two str0m peers, one loopback UDP pair, real D
 
 [[exception]]
 path = "crates/overlay/src/addrs.rs"
-reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
-
-[[exception]]
-path = "crates/overlay/src/discovery/actors/manager.rs"
 reason = "Moved from p2panda-net and kept in p2panda's file shape so upstream fixes port by diff (murm_under_p2mere D15)."
 
 [[exception]]

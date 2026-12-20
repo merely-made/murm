@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::time::Duration;
 
 use iroh::endpoint::Connection;
@@ -14,7 +12,6 @@ use crate::{
     hash_protocol_id_with_network_id,
 };
 
-/// Upstream p2panda-net's salted gossip ALPN: BLAKE3 over the ALPN and the network id.
 fn upstream_gossip_alpn() -> Vec<u8> {
     Hash::digest([iroh_gossip::ALPN, DEFAULT_NETWORK_ID.as_slice()].concat())
         .as_bytes()
@@ -61,7 +58,6 @@ fn salted_gossip_alpn_is_upstreams() {
         hash_protocol_id_with_network_id(iroh_gossip::ALPN, DEFAULT_NETWORK_ID),
         upstream_gossip_alpn()
     );
-    // The default network id is upstream's constant, byte for byte.
     assert_eq!(
         hex::encode(DEFAULT_NETWORK_ID),
         "f745f8f284789fe66264d6c84e284f5eae080c1b54c3f69f84f04fd0012b8476"
@@ -93,7 +89,6 @@ async fn gossip_registers_the_salted_alpn_with_the_carrier() {
     );
 }
 
-/// Echoes one stream, then waits for the peer to close.
 #[derive(Clone, Debug)]
 struct Echo;
 
@@ -112,7 +107,6 @@ impl ProtocolHandler for Echo {
 
 const ECHO_ALPN: &[u8] = b"murm-overlay/test/echo";
 
-/// Dial `to`'s echo protocol from `from` and check the reply.
 async fn echo(from: &TestCarrier, to: &TestCarrier) -> bool {
     let Ok(connection) = from
         .connect(loopback_addr(&to.endpoint()), ECHO_ALPN.to_vec(), None)
@@ -160,7 +154,6 @@ async fn dropping_the_overlay_leaves_the_carrier_open() {
         let gossip_alpn = upstream_gossip_alpn();
         assert!(wait_for(|| carrier.alpns().contains(&gossip_alpn)).await);
 
-        // Positive control: the carrier carries while the overlay is mounted.
         assert!(echo(&peer, &carrier).await, "echo with the overlay mounted");
         assert!(
             echo(&carrier, &peer).await,
@@ -168,7 +161,6 @@ async fn dropping_the_overlay_leaves_the_carrier_open() {
         );
     }
 
-    // Every overlay protocol is withdrawn; the carrier's own stays.
     assert!(
         wait_for(|| carrier.alpns() == vec![ECHO_ALPN.to_vec()]).await,
         "carrier still holds {:?}",
@@ -184,7 +176,6 @@ async fn dropping_the_overlay_leaves_the_carrier_open() {
         "dial out after the overlay dropped"
     );
 
-    // The check can fail: a closed endpoint does not echo.
     carrier.endpoint().close().await;
     let closed = tokio::time::timeout(Duration::from_secs(5), echo(&peer, &carrier)).await;
     assert!(

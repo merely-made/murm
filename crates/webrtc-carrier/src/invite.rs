@@ -1,59 +1,14 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Invitation identifiers and the C2 invitation payload.
-//!
-//! [`InviteId`] is the identifier: opaque, 16 bytes, no internal structure
-//! this crate reads, no version byte, no checksum. Whoever mints one decides
-//! what it means. It is what the carrier core needs to bind *which*
-//! invitation a channel belongs to, and it is bound into
-//! [`LinkChallenge`](crate::LinkChallenge) without ever carrying the
-//! invitation's authority.
-//!
-//! [`InviteV1`] is that authority: the redemption secret, the expected host
-//! key, network and profile references, the permitted service action, the
-//! expiry and use ceiling, and a [`ReleaseRefV1`]
-//! naming the release the
-//! inviter claims to be running (browser WebRTC carrier plan §5). It is a
-//! bounded, versioned payload meant to travel in a URL fragment — see
-//! [`InviteV1::to_fragment`] — never in a query string, a referrer, or a log
-//! line, because it carries [`InviteV1::redemption_seed`].
-//!
-//! Two more transcripts live here alongside it, both over a
-//! [`LinkChallenge`](crate::LinkChallenge): [`challenge_signature_bytes`] is
-//! what the host signs to vouch for a link, and [`redemption_signing_bytes`]
-//! is what the browser's ephemeral redemption key signs to prove possession
-//! of the invite's secret without ever handing that secret, or the key, to
-//! the host. Three domain strings —
-//! [`INVITE_DESCRIPTOR_DOMAIN`], [`HOST_CHALLENGE_SIGNATURE_DOMAIN`], and
-//! [`REDEMPTION_PROOF_DOMAIN`] — keep those three signable byte strings from
-//! ever colliding with each other or with [`SHARED_LINK_DOMAIN`](crate::SHARED_LINK_DOMAIN),
-//! even though more than one of them wraps the same [`LinkChallenge::encode`](crate::LinkChallenge::encode)
-//! transcript.
-
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
 
-/// A reference to one signed release: which manifest, signed by which
-/// publisher. A claim to display and look up, never an authorization.
-///
-/// The field set is fixed by [`InviteV1`]'s canonical encoding. A different
-/// field set is a `ReleaseRefV2`, never an edit here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ReleaseRefV1 {
-    /// The BLAKE3 digest of the exact signed manifest bytes.
     pub manifest_blake3: [u8; 32],
-    /// Identifies the publisher key a verifier looks up trust for, not the
-    /// key itself.
     pub publisher_key_id: [u8; 32],
 }
 
 impl ReleaseRefV1 {
-    /// The encoded width of a reference: two 32-byte identities.
     pub const ENCODED_BYTES: usize = 64;
 }
 
@@ -61,51 +16,28 @@ use crate::challenge::{LinkChallenge, MAX_TRANSCRIPT_FIELD_BYTES};
 use crate::codec::{b64url_decode, b64url_encode, ct_eq, hex_digit, push_field, to_hex_lower};
 use crate::error::{InviteError, InviteIdError};
 
-/// Width of an invitation identifier.
-///
-/// 16 bytes, matching Notochord's link identifier: wide enough that a public
-/// rendezvous reference cannot be guessed, narrow enough to sit in a URL
-/// fragment beside the redemption secret without the fragment becoming a
-/// paragraph.
 pub const INVITE_ID_BYTES: usize = 16;
 
-/// The public reference to one invitation.
-///
-/// Equality is constant-time. The identifier is a public rendezvous reference
-/// rather than a secret — the secret is the redemption value C2 adds — but it
-/// is compared against attacker-supplied input on the accept path, and a
-/// comparison that leaks its match prefix through timing is a habit worth not
-/// having in a carrier.
 #[derive(Clone, Copy, Eq)]
 pub struct InviteId([u8; INVITE_ID_BYTES]);
 
 impl InviteId {
-    /// Wraps 16 raw bytes.
     pub const fn from_bytes(bytes: [u8; INVITE_ID_BYTES]) -> Self {
         Self(bytes)
     }
 
-    /// Borrows the raw bytes.
     pub const fn as_bytes(&self) -> &[u8; INVITE_ID_BYTES] {
         &self.0
     }
 
-    /// Copies the raw bytes out.
     pub const fn to_bytes(&self) -> [u8; INVITE_ID_BYTES] {
         self.0
     }
 
-    /// Renders the identifier as 32 lowercase hex characters.
     pub fn to_hex(&self) -> String {
         to_hex_lower(&self.0)
     }
 
-    /// Parses 32 hex characters, either case, no separators.
-    ///
-    /// Case-insensitive on purpose, and this is not a hole in the strictness
-    /// the fingerprint parser insists on: the transcript binds
-    /// [`as_bytes`](Self::as_bytes), so two spellings of one identifier
-    /// produce one transcript. Nothing about the text is wire-visible.
     pub fn parse_hex(text: &str) -> Result<Self, InviteIdError> {
         let bytes = text.as_bytes();
         if bytes.len() != INVITE_ID_BYTES * 2 {
@@ -154,62 +86,20 @@ impl From<[u8; INVITE_ID_BYTES]> for InviteId {
     }
 }
 
-/// The wire version [`InviteV1::encode`] opens every invite with.
 pub const INVITE_V1_VERSION: u16 = 1;
 
-/// Ceiling on the *encoded* invite, in bytes.
-///
-/// This bounds the whole wire form [`InviteV1::encode`] produces, not any
-/// one field — [`InviteV1::decode`] rejects a slice longer than this before
-/// it reads even the version, and [`InviteV1::new`] refuses to construct an
-/// invite whose own encoding would break it. In practice the four bounded
-/// string fields (each capped at [`MAX_TRANSCRIPT_FIELD_BYTES`]) keep every
-/// legal invite well under this ceiling; it exists as the hard, checked
-/// number a decoder trusts before allocating or parsing anything, not as a
-/// limit invites are expected to approach.
 pub const MAX_INVITE_BYTES: usize = 2048;
 
-/// The URL-fragment tag [`InviteV1::to_fragment`] prepends and
-/// [`InviteV1::parse_fragment`] requires.
 pub const INVITE_FRAGMENT_PREFIX: &str = "mwi1.";
 
-/// Domain separator for [`InviteV1::signing_bytes`].
 pub const INVITE_DESCRIPTOR_DOMAIN: &str = "mere.webrtc-carrier/invite-descriptor/v1";
 
-/// Domain separator for [`challenge_signature_bytes`] — what the host signs.
 pub const HOST_CHALLENGE_SIGNATURE_DOMAIN: &str = "mere.webrtc-carrier/host-challenge-signature/v1";
 
-/// Domain separator for [`redemption_signing_bytes`] — what the browser's
-/// redemption key signs.
 pub const REDEMPTION_PROOF_DOMAIN: &str = "mere.webrtc-carrier/redemption-proof/v1";
 
-/// Ceiling on the base64url text [`InviteV1::parse_fragment`] will decode.
-///
-/// Derived from [`MAX_INVITE_BYTES`]: `ceil(4n/3)`, computed as
-/// `(4n + 2) / 3` under integer division — the exact length an unpadded
-/// base64url encoding of `n` bytes produces, for every remainder `n` can
-/// leave mod 3. That makes this the largest body [`InviteV1::to_fragment`]
-/// could ever produce, not merely a round number above it. Checked before
-/// any base64 decoding happens, so a fragment whose body is already too
-/// long to be a real invite is rejected on a string length, not on the
-/// bytes it would have produced.
 const MAX_FRAGMENT_BODY_BYTES: usize = (MAX_INVITE_BYTES * 4 + 2) / 3;
 
-/// The C2 invitation: everything a browser needs to redeem a capability into
-/// a narrow, expiring delegation, and nothing an application ever executes on
-/// trust alone.
-///
-/// Every field here is an input the inviter chose, in the same spirit as
-/// [`LinkChallenge`]: this crate computes over the invite, it does not mint
-/// the redemption seed, pick the expiry, or generate the release reference.
-/// [`InviteV1::new`] only checks shape — nonempty, bounded strings, and an
-/// encoding that fits [`MAX_INVITE_BYTES`] — never freshness or authority.
-///
-/// [`redemption_seed`](InviteV1::redemption_seed) is the one field this type
-/// treats as a secret rather than a plain fact: it is what
-/// [`redemption_signing_bytes`] proves possession of, it must never reach a
-/// log, and this type's `Debug` implementation is written by hand so that
-/// deriving it later cannot quietly put it back.
 pub struct InviteV1 {
     rendezvous: InviteId,
     redemption_seed: [u8; 32],
@@ -226,16 +116,6 @@ pub struct InviteV1 {
 }
 
 impl InviteV1 {
-    /// Assembles an invite, checking the bounded string fields and that the
-    /// result encodes within [`MAX_INVITE_BYTES`].
-    ///
-    /// `profile_id`, `domain`, `path`, and `action` must each be nonempty
-    /// and no longer than [`MAX_TRANSCRIPT_FIELD_BYTES`] — the same ceiling
-    /// [`LinkChallenge::new`] holds its own string fields to, reused rather
-    /// than duplicated. Every other field is accepted as given: this
-    /// constructor validates shape, not meaning — an already-expired
-    /// `expires_at_ms` or a `max_uses` of zero is a policy question for the
-    /// host that mints the invite, not a shape this type refuses.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         rendezvous: InviteId,
@@ -286,81 +166,54 @@ impl InviteV1 {
         Ok(invite)
     }
 
-    /// The public rendezvous identifier this invitation belongs to.
     pub const fn rendezvous(&self) -> InviteId {
         self.rendezvous
     }
 
-    /// The redemption secret. Possession of this, proved against a
-    /// [`LinkChallenge`] via [`redemption_signing_bytes`], is what lets a
-    /// browser turn this invite into a delegation. It must never be logged;
-    /// see this type's hand-written `Debug` implementation below.
     pub const fn redemption_seed(&self) -> &[u8; 32] {
         &self.redemption_seed
     }
 
-    /// The native host public key the browser expects to see sign the link
-    /// challenge.
     pub const fn expected_host_key(&self) -> &[u8; 32] {
         &self.expected_host_key
     }
 
-    /// The Notochord network this invitation admits into.
     pub const fn network(&self) -> &[u8; 32] {
         &self.network
     }
 
-    /// The Personae profile this invitation redeems against.
     pub fn profile_id(&self) -> &str {
         &self.profile_id
     }
 
-    /// The profile revision this invitation was minted against.
     pub const fn profile_revision(&self) -> u64 {
         self.profile_revision
     }
 
-    /// The rendezvous domain, e.g. `mer3ly.net`.
     pub fn domain(&self) -> &str {
         &self.domain
     }
 
-    /// The join path under `domain`.
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// The one Graphshell service action this invitation permits.
     pub fn action(&self) -> &str {
         &self.action
     }
 
-    /// When this invitation stops being redeemable, in Unix milliseconds.
     pub const fn expires_at_ms(&self) -> u64 {
         self.expires_at_ms
     }
 
-    /// The configurable ceiling on how many sessions this invitation may
-    /// redeem.
     pub const fn max_uses(&self) -> u32 {
         self.max_uses
     }
 
-    /// The release this invitation claims to be running.
-    ///
-    /// See [`ReleaseRefV1`]: display and lookup only, never an admission
-    /// input. The carrier carries it and never interprets it.
     pub const fn release(&self) -> ReleaseRefV1 {
         self.release
     }
 
-    /// The canonical encoding: a `u16`-le version, then every field behind
-    /// its own length prefix, in declared order.
-    ///
-    /// Fixed-width fields are length-prefixed too, for the reason
-    /// [`LinkChallenge::encode`] gives its own: with no unprefixed run
-    /// anywhere in the transcript, no regrouping of the same bytes across
-    /// two fields can produce an identical encoding.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&INVITE_V1_VERSION.to_le_bytes());
@@ -380,17 +233,6 @@ impl InviteV1 {
         out
     }
 
-    /// Parses [`encode`](Self::encode)'s output back into an invite.
-    ///
-    /// Strict, in the order that matters: `bytes.len()` is checked against
-    /// [`MAX_INVITE_BYTES`] before a single field is read, so an oversize
-    /// slice is refused on its length alone rather than by allocating or
-    /// parsing into it. Then the version must match exactly, every field's
-    /// declared length must fit what remains of the buffer (a fixed-width
-    /// field whose declared length is not exactly its width is refused, not
-    /// truncated or padded), and no bytes may follow the last field. The
-    /// parsed fields are handed to [`Self::new`], so a decoded invite obeys
-    /// exactly the bounds a freshly constructed one does.
     pub fn decode(bytes: &[u8]) -> Result<Self, InviteError> {
         if bytes.len() > MAX_INVITE_BYTES {
             return Err(InviteError::Oversize {
@@ -443,9 +285,6 @@ impl InviteV1 {
         )
     }
 
-    /// The bytes a host signs (or a browser verifies) to vouch for this
-    /// invite descriptor: [`INVITE_DESCRIPTOR_DOMAIN`], then
-    /// [`Self::encode`], each length-prefixed.
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         push_field(&mut out, INVITE_DESCRIPTOR_DOMAIN.as_bytes());
@@ -453,22 +292,10 @@ impl InviteV1 {
         out
     }
 
-    /// Renders this invite as a URL fragment: [`INVITE_FRAGMENT_PREFIX`]
-    /// followed by unpadded base64url of [`Self::encode`].
-    ///
-    /// The caller is what puts this behind a `#` in an actual URL; this type
-    /// has no notion of a URL beyond the fragment text itself.
     pub fn to_fragment(&self) -> String {
         format!("{INVITE_FRAGMENT_PREFIX}{}", b64url_encode(&self.encode()))
     }
 
-    /// Parses [`Self::to_fragment`]'s output, with or without a leading `#`.
-    ///
-    /// Order matters here too: the prefix is checked first, then the
-    /// base64url body's *text* length is capped before any decoding is
-    /// attempted, then the body is decoded with a strict alphabet (no
-    /// padding, no characters outside the 64-symbol set), and only then is
-    /// [`Self::decode`] asked to parse the resulting bytes.
     pub fn parse_fragment(fragment: &str) -> Result<Self, InviteError> {
         let text = fragment.strip_prefix('#').unwrap_or(fragment);
         let body = text
@@ -489,10 +316,6 @@ impl InviteV1 {
 
 impl fmt::Debug for InviteV1 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Hand-written, not derived, and that is the whole point: a derived
-        // `Debug` would print `redemption_seed` as a plain byte array, and
-        // this is the one field the fragment-hygiene done-condition says
-        // must never reach a log. Every other field renders normally.
         f.debug_struct("InviteV1")
             .field("rendezvous", &self.rendezvous)
             .field("redemption_seed", &"[redacted; 32 bytes]")
@@ -524,8 +347,6 @@ fn check_field(name: &'static str, value: &str) -> Result<(), InviteError> {
     Ok(())
 }
 
-/// Reads the raw two-byte little-endian version prefix. Not length-prefixed
-/// like the fields after it — it is what says how to interpret them.
 fn read_u16_le(bytes: &[u8], pos: &mut usize) -> Result<u16, InviteError> {
     let end = pos.checked_add(2).ok_or(InviteError::Malformed)?;
     let slice = bytes.get(*pos..end).ok_or(InviteError::Malformed)?;
@@ -534,10 +355,6 @@ fn read_u16_le(bytes: &[u8], pos: &mut usize) -> Result<u16, InviteError> {
     Ok(value)
 }
 
-/// Reads one `push_field`-encoded field: an 8-byte little-endian length,
-/// then that many bytes. `None` from `bytes.get` (a length prefix that runs
-/// past the buffer, or a declared length longer than what remains) becomes
-/// `Malformed` rather than a panic or a short read.
 fn read_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8], InviteError> {
     let len_end = pos.checked_add(8).ok_or(InviteError::Malformed)?;
     let len_bytes = bytes.get(*pos..len_end).ok_or(InviteError::Malformed)?;
@@ -552,9 +369,6 @@ fn read_field<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8], InviteEr
     Ok(field)
 }
 
-/// Reads a length-prefixed field whose declared length must be exactly `N`.
-/// A fixed-width field is not truncated or padded to fit — a length prefix
-/// that disagrees with `N` is `Malformed`.
 fn read_fixed_field<const N: usize>(bytes: &[u8], pos: &mut usize) -> Result<[u8; N], InviteError> {
     let field = read_field(bytes, pos)?;
     <[u8; N]>::try_from(field).map_err(|_| InviteError::Malformed)
@@ -573,14 +387,6 @@ fn read_string_field(bytes: &[u8], pos: &mut usize) -> Result<String, InviteErro
     String::from_utf8(field.to_vec()).map_err(|_| InviteError::Malformed)
 }
 
-/// The bytes the HOST signs to vouch for one [`LinkChallenge`]:
-/// [`HOST_CHALLENGE_SIGNATURE_DOMAIN`], then the challenge's own
-/// [`encode`](LinkChallenge::encode), each length-prefixed.
-///
-/// Distinct from the bare transcript [`LinkChallenge::shared_link`] hashes
-/// and from [`redemption_signing_bytes`] below: three different domain
-/// strings wrap overlapping bytes, so a signature meant for one can never be
-/// replayed as a signature — or a hash — meant for another.
 pub fn challenge_signature_bytes(challenge: &LinkChallenge) -> Vec<u8> {
     let mut out = Vec::new();
     push_field(&mut out, HOST_CHALLENGE_SIGNATURE_DOMAIN.as_bytes());
@@ -588,17 +394,6 @@ pub fn challenge_signature_bytes(challenge: &LinkChallenge) -> Vec<u8> {
     out
 }
 
-/// The bytes the BROWSER's ephemeral redemption key signs to prove
-/// possession of the invite's redemption seed, bound to both the link
-/// challenge and the subject the delegation will name:
-/// [`REDEMPTION_PROOF_DOMAIN`], then the challenge's
-/// [`encode`](LinkChallenge::encode), then `subject`, each length-prefixed.
-///
-/// Binding `subject` is what stops a captured redemption proof from being
-/// replayed for a different ephemeral Personae subject; binding the
-/// challenge is what stops it from being replayed on a second WebRTC
-/// connection. The host never sees the private key that signs this — only
-/// these bytes and the signature over them.
 pub fn redemption_signing_bytes(challenge: &LinkChallenge, subject: &[u8; 32]) -> Vec<u8> {
     let mut out = Vec::new();
     push_field(&mut out, REDEMPTION_PROOF_DOMAIN.as_bytes());
@@ -652,9 +447,6 @@ mod tests {
     use crate::challenge::NONCE_BYTES;
     use crate::fingerprint::{DTLS_FINGERPRINT_BYTES, DtlsFingerprint, FingerprintRole};
 
-    /// Every `InviteV1` constructor argument, gathered so a single-field
-    /// variant can be built by cloning this and mutating one line — the same
-    /// shape `tests/vectors.rs` uses for `LinkChallenge`.
     #[derive(Clone)]
     struct SampleParams {
         rendezvous: InviteId,
@@ -788,9 +580,6 @@ mod tests {
             .strip_prefix(INVITE_FRAGMENT_PREFIX)
             .unwrap()
             .to_owned();
-        // Same length as a real body, but the last character is padding
-        // rather than a length%4==1 shortcut catching it for the wrong
-        // reason.
         body.pop();
         body.push('=');
         let padded = format!("{INVITE_FRAGMENT_PREFIX}{body}");
@@ -818,9 +607,6 @@ mod tests {
 
     #[test]
     fn fragment_rejects_an_oversize_body_before_decoding() {
-        // Well past MAX_FRAGMENT_BODY_BYTES; if the cap ran after decoding
-        // instead of before, `got` below would be a decoded byte count, not
-        // this string's own character count.
         let huge_body = "A".repeat(MAX_INVITE_BYTES * 2);
         let fragment = format!("{INVITE_FRAGMENT_PREFIX}{huge_body}");
         match InviteV1::parse_fragment(&fragment) {
@@ -834,9 +620,6 @@ mod tests {
 
     #[test]
     fn decode_rejects_oversize_input_before_parsing() {
-        // All zero bytes: if the oversize check ran after even the version
-        // were read, this would fail as `BadVersion { got: 0 }` instead,
-        // which is exactly how this test proves the ordering.
         let bytes = vec![0u8; MAX_INVITE_BYTES + 1];
         assert_eq!(
             InviteV1::decode(&bytes).unwrap_err(),
@@ -974,11 +757,7 @@ mod tests {
         let rendered = format!("{invite:?}");
         assert!(rendered.contains("[redacted; 32 bytes]"));
         assert!(!rendered.contains(&crate::codec::to_hex_lower(&seed)));
-        // Not just the hex form: the raw derive-style array rendering must
-        // not leak either.
         assert!(!rendered.contains(&format!("{seed:?}")));
-        // A sibling 32-byte field DOES render normally, proving the
-        // omission is deliberate rather than every field being suppressed.
         assert!(rendered.contains(&format!("{host_key:?}")));
     }
 

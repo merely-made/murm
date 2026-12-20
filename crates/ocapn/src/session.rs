@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{
     Bootstrap, BoxFuture, CallContext, CallError, Capability, HostObject, Limits, PeerLocator,
     Profile, SessionAuthority, SessionError, SessionId, Value,
@@ -32,8 +26,6 @@ pub struct SessionConfig {
     pub profile: Profile,
     pub limits: Limits,
     pub local_locator: PeerLocator,
-    /// A locator policy supplied by the admitted stream's owner. A CapTP
-    /// signature alone does not authenticate a locator's real-world owner.
     pub expected_remote: Option<PeerLocator>,
     pub authority: SessionAuthority,
 }
@@ -184,8 +176,6 @@ impl SessionHandle {
     pub fn is_closed(&self) -> bool {
         *self.shared.closed.borrow()
     }
-    /// The peer's implicit bootstrap capability. This grants no access to a
-    /// registered object without its host-selected swiss capability.
     pub fn bootstrap(&self) -> Capability {
         self.shared.target(0)
     }
@@ -429,18 +419,11 @@ impl Resolver {
             Ok(v) | Err(CallError::Broken(v)) => v.check(&self.shared.limits, self.shared.id)?,
             Err(CallError::Session(_)) => (),
         }
-        // Serialize graph inspection and publication across all resolvers in
-        // this session, including callers settling from other OS threads.
-        // Without this guard two simultaneous p1=>p2 / p2=>p1 settlements
-        // could each inspect the other's old unresolved state.
         let _resolution = self
             .shared
             .resolution_lock
             .lock()
             .map_err(|_| protocol("resolution lock poisoned"))?;
-        // A remote resolver argument may echo our own promise back to us.
-        // Reject direct and indirect local promise cycles before storing a
-        // strong reference in the cell; otherwise Arc cycles survive close.
         if let Ok(value) | Err(CallError::Broken(value)) = &result {
             check_promise_graph(value, &self.cell, &self.shared.limits)?;
         }

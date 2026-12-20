@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use serde_json::{Value, json};
 
 use super::actor::Actor;
@@ -102,8 +96,6 @@ fn persistent_inventory_deferred_token_and_actual_repair_recovery() {
         )["status"],
         "ok"
     );
-    // That accepted first manifest was never delivered. The late collector
-    // learns a repeated signed manifest and receives repair symbols only.
     let recovered = command(&mut actor, 11, 3, json!({"op":"recover","generation":1}));
     assert_eq!(recovered["status"], "ok");
     assert_eq!(

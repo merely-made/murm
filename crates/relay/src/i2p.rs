@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! An I2P-only relay profile. Both legs use injected SAM sessions, with no
-//! native endpoint, IP route, ticket parser or weaker security fallback.
-
 use super::{
     DeviceBudget, FlowLimits, RelayError, RelayGrant, RelayRequest, budget::PoolBudget, channel,
 };
@@ -19,23 +13,16 @@ use transport::security::{
     PreparedStream, ServiceSecurityPolicy, SetupGate, SetupGuard, SetupLimits,
 };
 
-/// Exact application profile, negotiated inside Noise over SAM.
 pub const I2P_RELAY_PROTOCOL: &[u8] = b"murm/relay/i2p/stream/v1";
-/// Independently admitted relay-to-recipient leg, also exclusively I2P.
 pub const I2P_RECIPIENT_PROTOCOL: &[u8] = b"murm/relay/i2p/recipient/v1";
-/// An admitted encrypted SAM stream; applications still add their inner E2E session.
 pub type I2pRelayStream = PreparedStream<I2pStream>;
 
-/// An authorized I2P-only route and independently expected service key.
 #[derive(Clone, Debug)]
 pub struct I2pRoute {
-    /// Canonical service alias, deliberately separate from owner identity.
     pub address: I2pAddress,
-    /// Expected application Noise identity, verified independently of SAM.
     pub service_key: [u8; 32],
 }
 
-/// Noise and Notochord admission over an injected I2P session.
 #[derive(Clone)]
 pub struct I2pRelayChannel {
     protocol: Alpn,
@@ -43,7 +30,6 @@ pub struct I2pRelayChannel {
     limits: SetupLimits,
 }
 impl I2pRelayChannel {
-    /// One channel per service; clones share pending setup capacity.
     pub fn new(protocol: &[u8], max_pending: usize, limits: SetupLimits) -> Self {
         Self::shared(protocol, SetupGate::new(max_pending), limits)
     }
@@ -80,15 +66,9 @@ impl I2pRelayChannel {
             .noise_initiator(key, stream)
             .await
             .map_err(RelayError::SecureSetup)?;
-        // SAM did not authenticate a Personae identity. Noise supplies the
-        // separate channel proof; no destination is forged into a root key.
         let facts = SessionFacts::new(self.protocol.as_bytes().to_vec(), CarrierKind::Other);
         channel::initiate(secured, facts.proof_binding(), credentials).await
     }
-    /// Connect to a registered recipient service and complete outer admission.
-    ///
-    /// # Errors
-    /// Refuses carrier, security, setup-budget and admission failures.
     pub async fn connect<I: IdentityProvider>(
         &self,
         session: &I2pSession,
@@ -120,10 +100,6 @@ impl I2pRelayChannel {
         let facts = SessionFacts::new(self.protocol.as_bytes().to_vec(), CarrierKind::Other);
         channel::admit(secured, &facts, admission).await
     }
-    /// Accept an independent outer channel; recipient application policy still applies.
-    ///
-    /// # Errors
-    /// Refuses failed Noise, admission or exhausted setup limits.
     pub async fn accept(
         &self,
         stream: I2pStream,
@@ -134,10 +110,6 @@ impl I2pRelayChannel {
         guard.admitted().map_err(RelayError::SecureSetup)?;
         Ok((stream, principal))
     }
-    /// Open a routed stream only after service authentication and live authorization.
-    ///
-    /// # Errors
-    /// Refuses carrier/key/profile mismatches, expired setup or refused routing.
     pub async fn open<I: IdentityProvider>(
         &self,
         session: &I2pSession,
@@ -155,8 +127,6 @@ impl I2pRelayChannel {
     }
 }
 
-/// A worker whose entry and every registered target leg are strictly I2P.
-/// It owns no router, accept loop, identity custody or group state.
 pub struct I2pRelayService {
     pool: [u8; 32],
     session: I2pSession,
@@ -166,10 +136,6 @@ pub struct I2pRelayService {
     target_channel: I2pRelayChannel,
 }
 impl I2pRelayService {
-    /// Register approved I2P targets and inject the host's shared device allowance.
-    ///
-    /// # Errors
-    /// Refuses invalid limits, duplicate/empty/excessive targets or unpublished ingress.
     pub fn new(
         pool: [u8; 32],
         session: I2pSession,
@@ -192,12 +158,6 @@ impl I2pRelayService {
             budget: PoolBudget::new(device, flow)?,
         })
     }
-    /// Serve an accepted SAM stream, enforcing the same limits/rechecks as native
-    /// forwarding. `service_key` is a scoped public-service key, not an owner root.
-    ///
-    /// # Errors
-    /// Refuses failed setup, unavailable authority/target, exhausted limits,
-    /// provider termination and interrupted forwarding.
     pub async fn serve<I, F>(
         &self,
         stream: I2pStream,

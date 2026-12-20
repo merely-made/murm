@@ -1,16 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const SCHEMA: &str = "retinue.retained-peer/v1";
-/// Includes the newline terminator. Parsing never receives a larger line.
 pub const MAX_LINE_BYTES: usize = 64 * 1024;
-/// Each direction has its own budget, including hello and line terminators.
 pub const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_REQUESTS: usize = 4096;
 pub(crate) const MAX_ORIGINAL_BYTES: usize = 16 * 1024;

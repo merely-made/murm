@@ -12,11 +12,7 @@ categories = ["network-programming"]
 
 [features]
 default = []
-# The I2P-only relay profile (`murm_relay::i2p`): both legs on injected SAM
-# sessions, Noise inside each stream.
 i2p = ["transport/i2p"]
-# The relay's tests over Reticulum (over TCP) and over `I2pTransport`
-# (layer_map, phase Relay). A leg takes any `Transport` without them.
 reticulum = ["transport/reticulum"]
 i2p-transport = ["i2p", "transport/i2p-transport"]
 
@@ -24,8 +20,6 @@ i2p-transport = ["i2p", "transport/i2p-transport"]
 identity.workspace = true
 insigne.workspace = true
 notochord = { workspace = true, features = ["tokio"] }
-# The native relay rides iroh; every leg sets up through the shared security
-# gate (Noise and native iroh) and admits through Notochord secure v2.
 transport = { workspace = true, features = ["iroh", "noise", "notochord"] }
 tokio = { version = "1", features = ["io-util", "macros", "sync", "time"] }
 thiserror = "2"

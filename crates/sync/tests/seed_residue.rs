@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What mounting the overlay leaves of the carrier's signing seed (vault lock
-//! ruling 51), the overlay half. The carrier half is `mere-transport`'s
-//! `tests/seed_residue.rs`, whose tracker this includes by path.
-//!
-//! The baseline is the carrier alone, bound, asked its questions, signing
-//! once through its address signer, and closed. The measured shape mounts
-//! the overlay on that carrier (address book and its lookup, discovery,
-//! gossip), tags a topic, subscribes, drops the overlay, then closes the
-//! carrier. Neither the overlay nor the host holds a key of its own
-//! (decision 2), so a block, freed or live, whose size is in every overlay
-//! run and in no baseline run fails. Each shape runs twenty times, each run
-//! after its own positive control, and every hit prints the step it was
-//! seen in and the step its block was allocated in. mDNS is not
-//! mounted: it opens a socket on every interface, which the single-host
-//! tests do not (long-runs D1).
-//!
-//! No libtest harness: the allocator is process-wide.
-
 #[path = "../../transport/tests/residue/mod.rs"]
 mod residue;
 
@@ -56,8 +32,6 @@ fn step(phase: usize) -> &'static str {
     }
 }
 
-/// One armed run: the sizes of blocks freed uncleared, and of blocks still
-/// live at disarm, that held the seed.
 struct Run {
     freed: Vec<usize>,
     live: Vec<usize>,
@@ -76,7 +50,6 @@ where
             phase(0);
             arm();
             rt.block_on(async { tokio::spawn(future).await.unwrap() });
-            // Let the runtime's workers finish what the close handed them.
             rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(300)).await });
             let (hits, overflow) = disarm();
             assert!(!overflow, "{name}: the allocation table overflowed");
@@ -116,7 +89,6 @@ async fn bind(seed: &'static [u8; 32]) -> IrohTransport {
         .unwrap()
 }
 
-/// The questions both shapes ask the carrier, and one signature.
 async fn ask(carrier: &IrohTransport) {
     let me = carrier.local_peer_id();
     carrier.endpoint_addr().await.unwrap();
@@ -125,7 +97,6 @@ async fn ask(carrier: &IrohTransport) {
     carrier.peer_paths(me).await.unwrap();
 }
 
-/// The baseline: the carrier alone.
 async fn carrier_alone(seed: &'static [u8; 32]) {
     phase(1);
     let carrier = bind(seed).await;
@@ -136,7 +107,6 @@ async fn carrier_alone(seed: &'static [u8; 32]) {
     drop(carrier);
 }
 
-/// The overlay mounted on the carrier, used, and dropped before the close.
 async fn overlay_mounted(seed: &'static [u8; 32]) {
     phase(1);
     let carrier = Arc::new(bind(seed).await);
@@ -171,7 +141,6 @@ async fn overlay_mounted(seed: &'static [u8; 32]) {
     drop(carrier);
 }
 
-/// Blocks, `(live, size)`, in every measured run and in no baseline run.
 fn overlays_own(runs: &[Run], baseline: &[Run]) -> BTreeSet<(bool, usize)> {
     let blocks = |run: &Run| -> BTreeSet<(bool, usize)> {
         let freed = run.freed.iter().map(|&size| (false, size));
@@ -196,7 +165,6 @@ fn main() {
         .enable_all()
         .build()
         .unwrap();
-    // Borrowed by every run; allocated before arming, so never scanned.
     let seed: &'static [u8; 32] = Box::leak(Box::new(seed));
     plant(0, "carrier seed", seed, true);
 

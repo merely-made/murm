@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bounded signed snapshot of scheduler, captured delivery queue and receivers.
-//! Decoder internals are reconstructed from authenticated collected packets;
-//! resume then starts at next_slot, without rerunning earlier transmission slots.
-
 use super::receiver::{Receiver, ReceiverSave};
 use super::scheduler::{Scheduler, SchedulerSave};
 use super::types::{DemandSample, MAX_PEER_BYTES, RunReport, Scenario};
@@ -82,7 +72,6 @@ pub fn resume(checkpoint: &Checkpoint) -> Result<RunReport, String> {
         .map_err(|e| e.to_string())?
         .try_into()
         .map_err(|_| "checkpoint signature length")?;
-    // Authenticate the entire snapshot before parsing its source/receiver state.
     wire::verify_checkpoint(&state, &signature)?;
     let snapshot: Snapshot = serde_json::from_slice(&state).map_err(|e| e.to_string())?;
     snapshot.scenario.validate()?;
@@ -127,7 +116,6 @@ pub fn resume(checkpoint: &Checkpoint) -> Result<RunReport, String> {
             "checkpoint demand sample bounds/order",
         )?;
     }
-    // Every receiver manifest and collected packet was validated before any decoder.
     let scheduler = Scheduler::restore(snapshot.scheduler, &snapshot.scenario, snapshot.next_slot)?;
     let mut receivers = Vec::new();
     let mut replay_work = 0;

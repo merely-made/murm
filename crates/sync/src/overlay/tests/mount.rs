@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The mount: what starts on a bound carrier, what the carrier and the
-//! overlay agree on, and what dropping the overlay leaves.
-
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use transport::Alpn;
 use transport::iroh_transport::network::salted_alpn;
@@ -74,9 +65,6 @@ async fn mounts_with_mdns_and_random_walk_together() {
     assert!(overlay.endpoint_addr().await.is_ok());
 }
 
-/// Dropping the overlay stops gossip and leaves the carrier's endpoint open:
-/// the same carrier still accepts its own protocol, and the peer's dial of the
-/// gossip ALPN, accepted before the drop, is refused after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dropping_the_overlay_leaves_the_carrier_up() {
     let alpn = Alpn::new("mere/test/after-overlay/v1");
@@ -109,7 +97,6 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
     let alice_handle = alice.subscribe(topic).await.unwrap();
     delivered(&alice_handle, &bob_handle, b"before the drop", "gossip").await;
 
-    // The control: Alice's carrier accepts the gossip ALPN while mounted.
     let gossip_wire = salted_alpn(GOSSIP_ALPN, &carrier.network_id());
     let dial_gossip = || bob.carrier().connect_exact(alice_id, &gossip_wire);
     let before = within("gossip dial", Duration::from_secs(10), dial_gossip()).await;
@@ -124,14 +111,11 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
         "the endpoint is still open"
     );
 
-    // The overlay's actors hold clones of the mount until they stop, shortly
-    // after the drop.
     within("gossip refusal", Duration::from_secs(10), async {
         while dial_gossip().await.is_ok() {}
     })
     .await;
 
-    // The carrier's own protocol still accepts and carries bytes both ways.
     let listener = Arc::clone(&carrier);
     let serve = tokio::spawn({
         let alpn = alpn.clone();
@@ -141,7 +125,6 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
             accepted.stream.read_exact(&mut buf).await.expect("read");
             accepted.stream.write_all(&buf).await.expect("echo");
             accepted.stream.flush().await.expect("flush");
-            // Hold the stream until Bob is done reading.
             let _ = accepted.stream.read(&mut [0u8; 1]).await;
             buf
         }
@@ -169,8 +152,6 @@ async fn dropping_the_overlay_leaves_the_carrier_up() {
     close_quietly(&bob, "bob").await;
 }
 
-/// A clone of the first overlay's mount outlives it, into a second overlay on
-/// the same carrier. Dropping the clone leaves the second one's gossip mounted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_clone_leaves_the_next_overlays_protocols() {
     let (builder, _) = carrier_builder([72; 32]);
@@ -180,8 +161,6 @@ async fn a_late_clone_leaves_the_next_overlays_protocols() {
     let first = mount().await.expect("first mount");
     let held = first.handle().clone();
     drop(first);
-    // Long enough for the first overlay's actors to stop: `held` is then the
-    // last clone, and dropping it is the withdrawal.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let second = mount().await.expect("second mount");
@@ -198,12 +177,8 @@ async fn a_late_clone_leaves_the_next_overlays_protocols() {
     dial().await.expect("the second mount still accepts");
 }
 
-/// iroh-gossip's ALPN, which the overlay salts and mounts.
 const GOSSIP_ALPN: &[u8] = b"/iroh-gossip/1";
 
-/// Alice mounted with `capacity` observed addresses; Bob, a bare carrier she
-/// has no address for, dials her once on a Mere ALPN. Then Alice dials Bob
-/// back by id on that ALPN and they exchange a byte.
 async fn dial_back(seeds: (u8, u8), capacity: usize) -> Result<(), String> {
     let alpn = Alpn::new("mere/test/dial-back/v1");
     let (builder, _) = carrier_builder([seeds.0; 32]);
@@ -244,7 +219,6 @@ async fn dial_back(seeds: (u8, u8), capacity: usize) -> Result<(), String> {
         back.stream.read_u8().await.map_err(|e| e.to_string())
     };
     let dial = async {
-        // The observed address reaches the cache through the outcome feed.
         let mut last = String::new();
         for _ in 0..25 {
             match alice.connect(bob_id, alpn.clone()).await {
@@ -269,9 +243,6 @@ async fn dial_back(seeds: (u8, u8), capacity: usize) -> Result<(), String> {
     outcome
 }
 
-/// A peer known only from an authenticated inbound connection is dialled
-/// back on a Mere ALPN, as the old endpoint actor resolved: the address book,
-/// then observed addresses. The control turns the observed addresses off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_seen_only_inbound_is_dialled_back() {
     dial_back(
@@ -289,8 +260,6 @@ async fn a_peer_seen_only_inbound_is_dialled_back() {
     );
 }
 
-/// The overlay's signer signs with the carrier's key, and signs nothing once
-/// the carrier is gone (decision 2).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_signer_fails_once_the_carrier_is_gone() {
     let (builder, _) = carrier_builder([66; 32]);

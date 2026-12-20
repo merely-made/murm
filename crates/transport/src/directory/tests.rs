@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Two devices of one persona on the memory mesh, each dialed by its own
-//! author key and admitted by its carrier key; a dropped device, an unlisted
-//! carrier and a contested key refused.
-
 use std::convert::Infallible;
 
 use identity::Ed25519Keypair;
@@ -50,7 +40,6 @@ fn text(object: serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::Value::Object(object).to_string()
 }
 
-/// A persona document by master `master`, listing each tag's document key.
 fn listing(master: u8, devices: &[(&str, u8)]) -> PersonaDocument {
     let mut document = PersonaDocument::new(public(master));
     for (tag, seed) in devices {
@@ -64,8 +53,6 @@ fn signed_listing(master: u8, devices: &[(&str, u8)], created: &str) -> String {
     text(document.sign(created, signer(&key(master))).unwrap())
 }
 
-/// A device's document: its author and carrier keys under `mesh`, and its
-/// memory address when `address` is given.
 fn signed_device(
     listing: &PersonaDocument,
     (tag, document_key): (&str, u8),
@@ -83,8 +70,6 @@ fn signed_device(
     text(document.sign(CREATED, signer(&key(document_key))).unwrap())
 }
 
-/// The mesh: the dialler's device D, the persona's devices A and B, and X,
-/// which no document lists.
 struct Mesh {
     d: MemoryTransport,
     a: MemoryTransport,
@@ -100,7 +85,6 @@ fn mesh() -> Mesh {
 
 const PERSONA: [(&str, u8); 2] = [(TAG_A, 2), (TAG_B, 3)];
 
-/// What device D holds: the persona of A and B, with both device documents.
 fn of_the_persona(mesh: &Mesh) -> Directory {
     let mut directory = Directory::new();
     directory
@@ -118,7 +102,6 @@ fn of_the_persona(mesh: &Mesh) -> Directory {
     directory
 }
 
-/// What A and B hold: the dialler's persona, with device D.
 fn of_the_dialler() -> Directory {
     let devices = [(TAG_D, 6)];
     let mut directory = Directory::new();
@@ -145,7 +128,6 @@ async fn each_device_is_dialed_by_its_own_author_key_and_admits_the_dialler() {
         assert_eq!(routed.persona, persona_uuid(&public(1)));
         assert_eq!(routed.carrier, device.local_peer_id());
         assert_eq!(routed.addresses.len(), 1);
-        // The control: no address is taken until the dial.
         assert!(!mesh.d.knows_address(routed.carrier));
 
         let mut outbound = dial(&mesh.d, &routed, alpn()).await.expect("dial");
@@ -167,7 +149,6 @@ async fn each_device_is_dialed_by_its_own_author_key_and_admits_the_dialler() {
 async fn a_dropped_device_is_no_longer_dialed_and_its_session_is_refused() {
     let mesh = mesh();
     let mut persona = of_the_persona(&mesh);
-    // The control: before the newer document, B's session is admitted.
     let peer_d = mesh.d.local_peer_id();
     mesh.b.connect(peer_d, alpn()).await.unwrap();
     let before = mesh.d.accept(alpn()).await.unwrap();
@@ -182,7 +163,6 @@ async fn a_dropped_device_is_no_longer_dialed_and_its_session_is_refused() {
     assert_eq!(admit(&persona, &after), Err(Refused::Unlisted));
     assert_eq!(admit(&persona, &before), Err(Refused::Unlisted));
 
-    // Device A is still dialed and still admitted.
     let routed = route(&persona, &public(10)).unwrap();
     dial(&mesh.d, &routed, alpn()).await.expect("dial A");
     mesh.a.connect(peer_d, alpn()).await.unwrap();
@@ -201,7 +181,6 @@ async fn a_carrier_no_document_lists_is_refused_at_admission() {
     let session = mesh.d.accept(alpn()).await.unwrap();
     assert_eq!(session.peer, Some(mesh.x.local_peer_id()));
     assert_eq!(admit(&persona, &session), Err(Refused::Unlisted));
-    // A session the transport authenticated nobody for is refused unread.
     let ingress = IngressContext::bare(TransportKind::Reticulum);
     let anonymous = AcceptedSession::new((), alpn(), None, ingress);
     assert_eq!(admit(&persona, &anonymous), Err(Refused::Unauthenticated));
@@ -213,7 +192,6 @@ async fn a_carrier_no_document_lists_is_refused_at_admission() {
 async fn a_key_two_personas_list_is_dialed_and_admitted_only_by_name() {
     let mesh = mesh();
     let mut persona = of_the_persona(&mesh);
-    // Another persona lists device A's author and carrier keys as its own.
     let devices = [(TAG_C, 8)];
     persona
         .take_persona(&signed_listing(7, &devices, CREATED))
@@ -232,7 +210,6 @@ async fn a_key_two_personas_list_is_dialed_and_admitted_only_by_name() {
     let first = persona_uuid(&public(1));
     assert_eq!(route_of(&persona, &first, &public(10)).unwrap().tag, TAG_A);
     assert_eq!(admit_of(&persona, &first, &session).unwrap().tag, TAG_A);
-    // Device B, which nobody else claims, is untouched.
     assert_eq!(route(&persona, &public(20)).unwrap().tag, TAG_B);
 }
 
@@ -251,15 +228,12 @@ async fn an_address_naming_another_peer_stops_the_dial() {
         directory.take_device(&text).unwrap();
         route(&directory, &public(10)).unwrap()
     };
-    // Device A's document gives device B's address.
     let wrong = published(CARRIER_NAME, mesh.b.address());
     assert!(dial(&mesh.d, &wrong, alpn()).await.is_err());
     assert!(!mesh.d.knows_address(wrong.carrier));
-    // Another carrier's address is not this transport's to read.
     let other = published("iroh", "not a memory address".into());
     dial(&mesh.d, &other, alpn()).await.expect("dial");
     assert!(!mesh.d.knows_address(other.carrier));
-    // The control: its own address is taken.
     let right = published(CARRIER_NAME, mesh.a.address());
     dial(&mesh.d, &right, alpn()).await.expect("dial");
     assert!(mesh.d.knows_address(right.carrier));
@@ -280,8 +254,6 @@ fn an_author_with_no_carrier_key_is_not_routed() {
     assert_eq!(route(&directory, &public(10)), Err(Refused::NoCarrier));
 }
 
-/// On live loopback iroh: the ticket a device published is all the dialler
-/// has, and the dial reaches it.
 #[cfg(feature = "iroh")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_iroh_device_is_dialed_at_the_ticket_its_document_gives() {
@@ -303,7 +275,6 @@ async fn an_iroh_device_is_dialed_at_the_ticket_its_document_gives() {
         .take_persona(&signed_listing(1, &devices, CREATED))
         .unwrap();
 
-    // A ticket naming another peer stops the dial before any connect.
     let stray = Some((IROH, dialler.ticket().await.unwrap()));
     let text = signed_device(&listing(1, &devices), devices[0], keys, stray);
     let mut misled = directory.clone();
@@ -326,6 +297,5 @@ async fn an_iroh_device_is_dialed_at_the_ticket_its_document_gives() {
     let mut session = device.accept(alpn()).await.unwrap();
     assert_eq!(session.peer, Some(dialler.local_peer_id()));
     assert_eq!(session.stream.read_u8().await.unwrap(), b't');
-    // The dialler is in no document the device holds.
     assert_eq!(admit(&directory, &session), Err(Refused::Unlisted));
 }

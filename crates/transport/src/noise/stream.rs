@@ -1,26 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A byte stream over a completed Noise session.
-//!
-//! ## Framing, as libp2p's Noise spec has it
-//!
-//! Noise messages are **discrete and capped at 65535 bytes**; TCP is a byte
-//! stream with no message boundaries. The Noise specification leaves the
-//! reconciliation to the application, and libp2p's Noise spec settles it
-//! ("Wire Format"): a **2-byte big-endian length** ahead of each Noise
-//! message, handshake and transport messages alike.
-//!
-//! ## The plaintext budget
-//!
-//! A Noise message holds 65535 bytes, of which 16 are the authentication tag,
-//! so at most [`MAX_PLAINTEXT`] bytes of payload ride in one frame. Writes
-//! larger than that are split across frames; a reader sees a byte stream and
-//! never has to know.
-
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -28,12 +5,9 @@ use std::task::{Context, Poll};
 use snow::TransportState;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 
-/// The largest Noise message, per the Noise and libp2p specifications.
 pub(super) const MAX_MESSAGE: usize = 65535;
-/// Payload budget once the 16-byte AEAD tag is accounted for.
 pub(crate) const MAX_PLAINTEXT: usize = MAX_MESSAGE - 16;
 
-/// Refuse a declared frame past the setup budget before allocating its body.
 pub(super) async fn read_frame_limited<S>(stream: &mut S, maximum: usize) -> io::Result<Vec<u8>>
 where
     S: AsyncRead + Unpin,
@@ -54,7 +28,6 @@ where
     Ok(frame)
 }
 
-/// Write one length-prefixed Noise message to `stream`.
 pub(super) async fn write_frame<S>(stream: &mut S, message: &[u8]) -> io::Result<()>
 where
     S: AsyncWrite + Unpin,
@@ -66,20 +39,12 @@ where
     stream.flush().await
 }
 
-/// An encrypted byte stream over a completed Noise handshake.
-///
-/// Implements [`AsyncRead`] and [`AsyncWrite`], so everything above it -- the
-/// ALPN exchange, and whatever protocol runs on top -- is written against
-/// ordinary tokio I/O and never sees a Noise message.
 pub struct NoiseStream<S> {
     inner: S,
     session: TransportState,
-    /// Decrypted bytes not yet handed to a reader.
     plaintext: Vec<u8>,
     plaintext_at: usize,
-    /// The frame currently being read: its declared length, then its body.
     read_state: ReadState,
-    /// Ciphertext queued for writing, and how much has gone out.
     pending_write: Vec<u8>,
     pending_at: usize,
 }
@@ -105,7 +70,6 @@ impl<S> NoiseStream<S> {
         }
     }
 
-    /// The peer's Noise static public key, as proven by the handshake.
     pub fn peer_static_key(&self) -> Option<&[u8]> {
         self.session.get_remote_static()
     }
@@ -113,7 +77,6 @@ impl<S> NoiseStream<S> {
 
 impl<S> std::fmt::Debug for NoiseStream<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Deliberately opaque: a session's buffers hold plaintext.
         f.debug_struct("NoiseStream").finish_non_exhaustive()
     }
 }
@@ -130,7 +93,6 @@ where
         let this = self.get_mut();
 
         loop {
-            // Hand over buffered plaintext first.
             if this.plaintext_at < this.plaintext.len() {
                 let available = &this.plaintext[this.plaintext_at..];
                 let take = available.len().min(buf.remaining());
@@ -143,7 +105,6 @@ where
                 return Poll::Ready(Ok(()));
             }
 
-            // Otherwise pull the next frame, a piece at a time.
             match &mut this.read_state {
                 ReadState::Length { buffer, filled } => {
                     let mut read = ReadBuf::new(&mut buffer[*filled..]);
@@ -152,7 +113,6 @@ where
                         Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                         Poll::Ready(Ok(())) => {
                             let got = read.filled().len();
-                            // A clean end of stream between frames is EOF.
                             if got == 0 {
                                 return Poll::Ready(if *filled == 0 {
                                     Ok(())
@@ -191,8 +151,6 @@ where
                         let written = this
                             .session
                             .read_message(buffer, &mut plaintext)
-                            // A decryption failure is a torn or tampered
-                            // frame, and the session cannot continue.
                             .map_err(|e| io::Error::other(format!("noise decrypt: {e}")))?;
                         plaintext.truncate(written);
                         this.plaintext = plaintext;
@@ -219,7 +177,6 @@ where
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
 
-        // Finish flushing any frame already encrypted before taking more.
         while this.pending_at < this.pending_write.len() {
             match Pin::new(&mut this.inner).poll_write(cx, &this.pending_write[this.pending_at..]) {
                 Poll::Pending => return Poll::Pending,
@@ -235,7 +192,6 @@ where
             return Poll::Ready(Ok(0));
         }
 
-        // One frame per poll; a longer write is split and the caller loops.
         let take = buf.len().min(MAX_PLAINTEXT);
         let mut ciphertext = vec![0u8; take + 16];
         let written = this
@@ -249,7 +205,6 @@ where
         this.pending_write.extend_from_slice(&length.to_be_bytes());
         this.pending_write.extend_from_slice(&ciphertext[..written]);
 
-        // Push what we can now; the rest drains on the next call or flush.
         while this.pending_at < this.pending_write.len() {
             match Pin::new(&mut this.inner).poll_write(cx, &this.pending_write[this.pending_at..]) {
                 Poll::Pending => break,
@@ -258,8 +213,6 @@ where
                 Poll::Ready(Ok(n)) => this.pending_at += n,
             }
         }
-        // The plaintext is committed to the session's nonce sequence, so it
-        // must be reported as accepted even if its ciphertext is still queued.
         Poll::Ready(Ok(take))
     }
 

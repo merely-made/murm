@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Loopback-only independent-suite fixtures. Not part of production bootstrap.
 use murm_ocapn::{
     Bootstrap, BoxFuture, CallContext, CallError, HostObject, PeerLocator, Resolver,
     SessionAuthority, SessionConfig, Value, attach,

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{
     Error, ExpiryReport, FrameToken, MAX_EPOCH_TICK, MAX_ESI, MAX_FRAME_OCTETS, MAX_OBJECTS,
     MAX_RETAINED_ORIGINAL_OCTETS, ObjectMetadata, Profile, check_clock, wire,
@@ -62,7 +56,6 @@ struct Source {
     manifest_queued: bool,
 }
 
-/// Four-object producer. A prepared frame is local custody, not transmit authority.
 pub struct Producer {
     profile: Profile,
     key: SigningKey,
@@ -121,7 +114,6 @@ impl Producer {
         self.pending.as_ref()
     }
 
-    /// Expiry is explicit and bounded. Unqueued preparation is invalidated visibly.
     pub fn advance(&mut self, now: u32) -> Result<ExpiryReport, Error> {
         check_clock(self.now, now)?;
         if self.now != Some(now) {
@@ -161,7 +153,6 @@ impl Producer {
         Ok(())
     }
 
-    /// Reject capacity before constructing an encoder; publication never silently evicts.
     pub fn publish(
         &mut self,
         now: u32,
@@ -242,8 +233,6 @@ impl Producer {
         Ok(PublishOutcome::Inserted(metadata))
     }
 
-    /// One opportunity per logical channel/tick. None uses cadence/floor fairness;
-    /// a requested generation is an explicit exact-inventory selection.
     pub fn prepare(
         &mut self,
         now: u32,
@@ -388,7 +377,6 @@ impl Producer {
         })
     }
 
-    /// Accept means the caller's bounded sink took custody, never remote admission.
     pub fn settle(
         &mut self,
         now: u32,

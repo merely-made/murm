@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use identity::delegation::Issue;
 use identity::{IdentityProvider, InMemoryProvider};
 use insigne::delegation::{
@@ -52,8 +46,6 @@ async fn a_peer_that_never_discloses_its_first_stream_releases_ingress_capacity(
             .register(&server, 1, Duration::from_millis(100))
             .await
             .unwrap();
-        // QUIC opens this stream lazily. Retaining it without writing forces
-        // the route's first-stream wait, before any setup/admission guard exists.
         let _silent = client
             .connect(server.local_peer_id(), service.protocol().clone())
             .await
@@ -261,8 +253,6 @@ async fn native_admission_and_captp_reuse_the_endpoint_alongside_another_service
             value => panic!("unexpected echo: {value:?}"),
         }
 
-        // An existing unrelated service remains usable on exactly these endpoints
-        // while the admitted CapTP session and all its state remain live.
         let (accepted, outgoing) = tokio::join!(
             async {
                 let mut stream = server.accept(other.clone()).await.unwrap().stream;

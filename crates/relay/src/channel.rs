@@ -1,7 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Shared admitted-stream ceremony for native and SAM relay channels.
 use super::{RelayError, RelayRequest};
 use crate::{Admission, Credentials};
 use identity::IdentityProvider;

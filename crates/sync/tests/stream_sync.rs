@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Two in-process peers catch up over a plain duplex stream.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -54,7 +46,6 @@ fn signed(key: &SigningKey, seq: u32, backlink: Option<p2panda_core::Hash>) -> O
     }
 }
 
-/// `count` chained operations by `key`, stored the way a local author stores.
 async fn author(store: &Store, topic: &Topic, key: &SigningKey, count: u32) {
     let mut backlink = None;
     for seq in 0..count {
@@ -92,7 +83,6 @@ fn session(topic: &Topic, peer: &Peer) -> impl StreamSession {
     )
 }
 
-/// Both ends of a live session over a duplex, and their handles.
 fn live(topic: &Topic, peer: &Peer) -> (impl StreamSession, murm_sync::LiveSender<()>) {
     StreamSync::<_, u64, (), _>::new(
         topic.clone(),
@@ -189,8 +179,6 @@ async fn peers_with_different_halves_converge() {
     assert_eq!(right.store.operation_count().await.unwrap(), 5);
 }
 
-/// `accept` stalls on its first operation while the remote sends more than the
-/// 4096-event backlog holds; the session waits for it instead of dropping.
 #[tokio::test]
 async fn a_slow_accept_past_the_backlog_loses_nothing() {
     const SENT: u32 = 4096 + 1000;
@@ -223,7 +211,6 @@ async fn a_slow_accept_past_the_backlog_loses_nothing() {
     assert_eq!(receiver.accepted, u64::from(SENT / 2));
 }
 
-/// One wire frame as a remote would write it: length prefix, then CBOR.
 fn frame(message: &TopicLogSyncMessage<u64>) -> Vec<u8> {
     let body = encode_cbor(message).unwrap();
     let mut out = (body.len() as u32).to_be_bytes().to_vec();
@@ -249,15 +236,11 @@ async fn a_forged_operation_ends_the_session_after_policy_ran_on_the_rest() {
     let honest = peer(&topic, &[&ada]);
 
     let genuine = signed(&ada, 0, None);
-    // Out of policy: validly signed, but by an author the policy does not admit.
     let unlisted = signed(&outsider, 0, None);
-    // Forged: Mallory's operation carrying Ada's key, so the signature fails.
     let mut forged = signed(&mallory, 0, None);
     forged.header.verifying_key = ada.verifying_key();
     forged.hash = forged.header.hash();
 
-    // A hostile remote speaks the protocol by hand; a stickleback store would
-    // refuse to serve a forgery, so it cannot be the sender.
     let (a, mut b) = duplex(64 * 1024);
     let ops = [genuine, unlisted, forged];
     let hostile = async move {
@@ -280,8 +263,6 @@ async fn a_forged_operation_ends_the_session_after_policy_ran_on_the_rest() {
         session(&topic, &honest).run(a, StreamSyncLimits::default()),
         hostile
     );
-    // The protocol verifies each header as it decodes it, so the forgery ends
-    // the session; what arrived before it went through the policy.
     let error = outcome.unwrap_err();
     assert!(
         matches!(&error, StreamSyncError::Protocol(text) if text.contains("invalid signature")),
@@ -333,7 +314,6 @@ async fn an_oversize_frame_is_refused_before_it_is_buffered() {
     let limits = StreamSyncLimits::new(4096, 1 << 20, Duration::from_secs(5)).unwrap();
     let attacker = async move {
         b.write_all(&(1_000_000u32).to_be_bytes()).await.unwrap();
-        // Hold the stream open: the refusal must not wait for the body.
         let mut sink = [0u8; 64];
         let _ = b.read(&mut sink).await;
         let _ = b.read(&mut sink).await;

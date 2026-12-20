@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A live stream across carriers (layer_map, phase Relay): Ada on iroh
-//! alone, Bo on iroh and Reticulum, Cyd on Reticulum alone (over TCP). Bo's
-//! relay takes Ada's stream on its iroh leg, on iroh's own proof, and dials
-//! Cyd on its Reticulum leg with Noise inside the link; Ada and Cyd then run
-//! Noise end to end through it.
-
 #![cfg(feature = "reticulum")]
 
 mod support;
@@ -73,7 +64,6 @@ async fn iroh(seed: u8, serves: bool) -> Arc<IrohTransport> {
     )
 }
 
-/// Serve one flow on Bo's iroh leg, granting Ada her route.
 fn serve_one(
     carrier: Arc<IrohTransport>,
     service: Arc<RelayService<IrohTransport, ReticulumTransport>>,
@@ -96,8 +86,6 @@ fn serve_one(
     })
 }
 
-/// Cyd takes one relayed session on Reticulum, with Noise inside the link,
-/// reports what it saw of it, and echoes what Ada sends end to end.
 fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver<Seen>) {
     let (seen, saw) = oneshot::channel();
     let task = tokio::spawn(async move {
@@ -109,7 +97,6 @@ fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver
         );
         let policy = policy(false);
         let ledger = RevocationLedger::default();
-        // Cyd's carrier proves no peer, so its leg runs Noise as Cyd's key.
         let leg = RelayLeg::noise(cyd, identity(CYD).master_keypair().clone());
         let (outer, principal) = RelayChannel::new(RECIPIENT_PROTOCOL, 2, setup())
             .accept_on(&leg, accepted, admission(&policy, &ledger))
@@ -126,7 +113,6 @@ fn recipient(cyd: Arc<ReticulumTransport>) -> (JoinHandle<()>, oneshot::Receiver
     (task, saw)
 }
 
-/// What Cyd saw of the session Bo's relay opened to it.
 struct Seen {
     transport: TransportKind,
     resolution: Option<Resolution>,
@@ -148,17 +134,12 @@ async fn a_live_stream_bridges_an_iroh_host_and_a_reticulum_host_through_one_hol
         let bo_iroh = iroh(BO, true).await;
         let bo_reticulum = reticulum(BO, port, false).await;
         let cyd = reticulum(CYD, port, true).await;
-        // Bo's two carriers were built from Bo's key, so they share its id;
-        // Ada holds no Reticulum and Cyd no iroh.
         assert_eq!(bo_iroh.local_peer_id(), bo_reticulum.local_peer_id());
         ada.add_peer(bo_iroh.endpoint_addr().await.unwrap())
             .await
             .unwrap();
         let cyd_peer = bo_reticulum.add_route(&cyd.route()).unwrap();
         assert_eq!(cyd_peer, cyd.local_peer_id());
-        // Each leg's peers learn Bo's address: iroh's endpoint, and on
-        // Reticulum over TCP, possibly the far end of a TCP connection. So
-        // the legs pass the relay's rule as the owner left it.
         for reported in [
             bo_iroh.carrier_context().resolution,
             bo_reticulum.carrier_context().resolution,
@@ -208,14 +189,12 @@ async fn a_live_stream_bridges_an_iroh_host_and_a_reticulum_host_through_one_hol
         assert!(!seen.carrier_peer_proved, "Reticulum proves no peer");
         assert_eq!(seen.subject, root(BO), "Cyd admits Bo, the relay");
 
-        // Ada and Cyd prove each other end to end; Bo forwards ciphertext.
         let mut stream = inner_initiator(outer, ADA, CYD).await;
         round_trip(&mut stream, b"from iroh to Reticulum and back").await;
         round_trip(&mut stream, &[7u8; 3000]).await;
         assert!(device.stats().charged_bytes > 6000);
         assert_eq!(device.stats().active, 1);
 
-        // Ada closes her side; Cyd's echo closes its own, and the flow ends.
         stream.shutdown().await.unwrap();
         let mut rest = Vec::new();
         stream.read_to_end(&mut rest).await.unwrap();

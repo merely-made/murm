@@ -1,13 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{BoxFuture, CallError, SessionError, SessionHandle, Value};
 use std::{any::Any, collections::BTreeMap, sync::Arc};
 
-/// Trusted host-supplied receiving-session context. Never encoded on the wire.
 #[derive(Clone)]
 pub struct SessionAuthority(pub(crate) Arc<dyn Any + Send + Sync>);
 
@@ -32,8 +25,6 @@ impl CallContext {
     }
 }
 
-/// Only explicitly registered implementations are callable. Argument symbols
-/// confer no ambient authority and there is no reflection or code evaluation.
 pub trait HostObject: Send + Sync + 'static {
     fn call<'a>(
         &'a self,

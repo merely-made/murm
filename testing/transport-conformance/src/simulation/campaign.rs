@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Authored design experiments. Observations describe the current model shape.
-
 use super::types::{MAX_ACTIVE, MAX_DECODE_WORK, MAX_FRAME_BYTES, MAX_GENERATED, MAX_PACKETS};
 use super::{MAX_PEER_BYTES, RunReport, Scenario, checkpoint_at, resume, simulate};
 use crate::require;

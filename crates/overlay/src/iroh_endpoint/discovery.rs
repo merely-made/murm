@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
@@ -19,18 +17,8 @@ use crate::addrs::{NodeTransportInfo, UnsignedTransportInfo};
 use crate::iroh_endpoint::Signer;
 use crate::utils::{from_verifying_key, to_verifying_key};
 
-/// The address book a lookup reads, emptied when the overlay goes.
-///
-/// iroh cannot remove a lookup from a running endpoint, so the overlay detaches it instead: an
-/// empty slot publishes nothing and resolves nothing, and holds no address book alive.
 pub(crate) type AddressBookSlot = Arc<RwLock<Option<AddressBook>>>;
 
-/// Discovery service for iroh connecting iroh's endpoint with our address book actor. This
-/// implements iroh's `Discovery` trait.
-///
-/// The endpoint can "resolve" node ids to iroh's endpoint addresses and inform the address book
-/// about our own, changed address (for example if the home relay changed or we got an direct IP
-/// address, etc., in iroh this is called "publish").
 pub struct AddressBookDiscovery {
     node_id: NodeId,
     signer: Signer,
@@ -38,14 +26,12 @@ pub struct AddressBookDiscovery {
     semaphore: Arc<Semaphore>,
 }
 
-// Required by iroh's `Discovery` trait.
 impl std::fmt::Debug for AddressBookDiscovery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AddressBookDiscovery").finish()
     }
 }
 
-/// Identifies source of discovered item.
 const PROVENANCE: &str = "address_book";
 
 impl AddressBookDiscovery {
@@ -74,8 +60,6 @@ impl AddressLookup for AddressBookDiscovery {
         let semaphore = self.semaphore.clone();
 
         tokio::task::spawn(async move {
-            // Get current transport info state and strictly serialize reading it to avoid race
-            // conditions where multiple spawned "publish" tasks race against each other.
             let Ok(_permit) = semaphore.acquire().await else {
                 error!("failed acquiring semaphore permit");
                 return;
@@ -87,9 +71,6 @@ impl AddressLookup for AddressBookDiscovery {
             };
             let previous_transport_info = node_info.and_then(|info| info.transports());
 
-            // Create transport info with iroh endpoint addresses if given. If no address exists
-            // (because we are not reachable) we're explicitly making the address array empty to inform
-            // other nodes about this.
             let Ok(transport_info) = if data.has_addrs() {
                 UnsignedTransportInfo::from_addrs([iroh::EndpointAddr {
                     id: from_verifying_key(verifying_key),
@@ -105,15 +86,12 @@ impl AddressLookup for AddressBookDiscovery {
                 return;
             };
 
-            // Ignore endpoint data from iroh if nothing has changed.
             if let Some(previous) = previous_transport_info
                 && transport_info.addresses() == previous.addresses()
             {
                 return;
             }
 
-            // Update entry about ourselves in address book to allow this information to propagate
-            // in other discovery mechanisms or side-channels outside of iroh.
             if let Err(err) = address_book
                 .insert_transport_info(verifying_key, transport_info.clone().into())
                 .await
@@ -148,7 +126,6 @@ impl AddressLookup for AddressBookDiscovery {
                     .filter_map(|event| async {
                         match event.value {
                             Some(node_info) => {
-                                // Abort resolving if node info has been marked as "stale".
                                 if node_info.is_stale() {
                                     return Some(Err(AddressLookupError::from_err_any(
                                         PROVENANCE,
@@ -162,15 +139,11 @@ impl AddressLookup for AddressBookDiscovery {
                                         Some(Ok(AddressLookupItem::new(info, PROVENANCE, None)))
                                     },
                                     Err(_) => {
-                                        // No iroh-related transport information was available,
-                                        // ignore this event and wait ..
                                         None
                                     },
                                 }
                             },
                             None => {
-                                // No node info was available in the address book yet, ignore this
-                                // event and wait ..
                                 None
                             },
                         }

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The iroh-blobs protocol handlers both iroh carriers serve.
-
 use std::sync::Arc;
 
 use iroh::endpoint::Connection;
@@ -14,21 +6,11 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use crate::blob_source::{SharedBlobSource, StoreBlobSource, plan_request};
 use crate::blobs::{BlobPeerAuthorizer, BlobReadAuthorizer, BlobScope, BlobStore};
 
-/// Domain-authorized wrapper around the ordinary iroh-blobs protocol.
-///
-/// Authorization is evaluated from the transport-authenticated remote key
-/// before the peer can name or read any hash in the store.
 pub(crate) struct AuthorizedBlobsProtocol {
     pub(crate) inner: iroh_blobs::BlobsProtocol,
     pub(crate) authorizer: BlobPeerAuthorizer,
 }
 
-/// Hash-scoped provider for iroh-blobs requests.
-///
-/// iroh authenticates the remote endpoint and parses each request. Murm asks
-/// the [`BlobSource`](crate::blob_source::BlobSource) about every named hash
-/// before any byte is written, then writes the source's verified stream for
-/// each blob in wire order.
 pub(crate) struct ScopedBlobsProtocol {
     pub(crate) source: SharedBlobSource,
     pub(crate) scope: BlobScope,
@@ -123,26 +105,14 @@ impl ProtocolHandler for AuthorizedBlobsProtocol {
     }
 }
 
-/// How, and to whom, a transport serves iroh-blobs.
-///
-/// One choice rather than a store plus two optional authorizers: the three were
-/// mutually exclusive in every builder method that set them, and the reader of
-/// the bind path had to reconstruct that from a priority chain of `if let`s.
 pub(crate) enum BlobServing<'a> {
-    /// Do not register the blobs protocol at all.
     None,
-    /// Serve the store to any peer that connects.
     Plain(&'a BlobStore),
-    /// Serve only peers the domain-owned authorizer admits.
     Authorized(&'a BlobStore, BlobPeerAuthorizer),
-    /// Serve only hashes retained by one scope, to that scope's readers.
     Scoped(&'a BlobStore, BlobScope, BlobReadAuthorizer),
-    /// Serve only what a source allows for one scope, with no store in this
-    /// process.
     Source(SharedBlobSource, BlobScope),
 }
 
-/// The one blobs handler a [`BlobServing`] choice registers.
 #[derive(Debug)]
 pub(crate) enum BlobHandler {
     Plain(iroh_blobs::BlobsProtocol),
@@ -151,7 +121,6 @@ pub(crate) enum BlobHandler {
 }
 
 impl BlobHandler {
-    /// The handler for `serving`, or `None` when nothing is served.
     pub(crate) fn from_serving(serving: BlobServing<'_>) -> Option<Self> {
         Some(match serving {
             BlobServing::None => return None,

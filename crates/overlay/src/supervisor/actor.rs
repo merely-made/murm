@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -127,10 +125,8 @@ impl ThreadLocalActor for SupervisorActor {
                         let mut next_children = HashMap::new();
 
                         for (_, mut child_state) in state.children.drain() {
-                            // Terminate this actor.
                             child_state.actor_cell.stop(None);
 
-                            // .. and restart it directly again.
                             if child_state.actor_cell == actor_cell {
                                 child_state.failures += 1;
                             }

@@ -1,62 +1,19 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Reassembling whole frames out of an `onmessage` byte stream.
-//!
-//! A WebRTC "message" is not guaranteed to line up 1:1 with one
-//! [`encode_frame`](crate::encode_frame) call once native and browser stacks
-//! are interoperating — see the frame module's own doc comment. This is the
-//! browser side's fix: buffer whatever arrives, in order, and drain complete
-//! frames as soon as they are available.
-//!
-//! The ordering that matters is inherited straight from
-//! [`FrameHeader::decode`]: an oversize declared length is rejected the
-//! moment its four-byte prefix is complete, before this assembler waits for
-//! (or grows its buffer toward) a payload that will only be refused. A
-//! misbehaving peer cannot make this end buffer toward a length it announced
-//! but never intends to send.
-
 use crate::{FRAME_HEADER_BYTES, FrameError, FrameHeader};
 
-/// A growable receive buffer that yields whole frame payloads.
 #[derive(Debug, Default)]
 pub struct FrameAssembler {
     buf: Vec<u8>,
 }
 
 impl FrameAssembler {
-    /// An empty assembler.
     pub fn new() -> Self {
         Self { buf: Vec::new() }
     }
 
-    /// Bytes buffered toward a frame that has not yet completed.
-    ///
-    /// Never exceeds one frame's worth for a peer speaking the protocol,
-    /// because a completed frame is drained the moment it is available —
-    /// exposed mainly so a caller can assert that invariant rather than take
-    /// it on faith.
     pub fn pending_len(&self) -> usize {
         self.buf.len()
     }
 
-    /// Appends one received chunk and drains every whole frame now
-    /// available, in arrival order.
-    ///
-    /// Returns as many frames as are complete after this call — zero, one,
-    /// or several, if a single chunk happened to complete more than one.
-    ///
-    /// An oversize declared length is a hard error, returned instead of any
-    /// frames. The chunk that revealed it is still appended first — those
-    /// bytes were genuinely received, so buffering them is not the cost this
-    /// crate guards against — but nothing further is buffered toward that
-    /// declared length, and no attempt is made to allocate or return a
-    /// payload for it. A caller that receives this error should treat the
-    /// connection as done: the peer has violated the frame ceiling, and
-    /// there is no partial-progress state worth resuming from.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, FrameError> {
         self.buf.extend_from_slice(chunk);
         let mut frames = Vec::new();
@@ -64,10 +21,6 @@ impl FrameAssembler {
             if self.buf.len() < FRAME_HEADER_BYTES {
                 break;
             }
-            // Never `ShortHeader` here — the length check above already
-            // guarantees a full prefix — so this is `Ok` or `Oversize`, and
-            // `Oversize` fires from the four-byte prefix alone, before any
-            // payload byte is inspected.
             let header = FrameHeader::decode(&self.buf)?;
             let end = header.frame_len();
             if self.buf.len() < end {
@@ -121,9 +74,6 @@ mod tests {
     fn an_oversize_declared_length_is_rejected_from_the_prefix_alone() {
         let mut assembler = FrameAssembler::new();
         let declared = (MAX_FRAME_PAYLOAD_BYTES as u32) + 1;
-        // Only the four-byte prefix arrives. No payload exists to wait for,
-        // and the assembler must not sit buffering toward one that will
-        // only be refused.
         let err = assembler
             .push(&declared.to_be_bytes())
             .expect_err("oversize prefix must be rejected immediately");

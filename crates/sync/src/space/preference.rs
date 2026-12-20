@@ -1,44 +1,13 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Which carrier a host of several dials a peer on (layer_map, phase Legs).
-//!
-//! The order reads what each carrier reports of itself
-//! ([`Transport::carrier_context`](transport::Transport::carrier_context)),
-//! never which carrier it is. A carrier that knows it holds no route to the
-//! peer goes last. Carriers the order ties keep the order the owner gave
-//! them.
-
 use transport::{IngressContext, RateClass};
 
-/// Which of its carriers a space host dials a peer on first, read from the
-/// facts each carrier reports: whether it is metered and how fast it is.
-///
-/// A dial tries the carriers in this order and runs on the first that
-/// answers. A session, once running, stays on its carrier until it ends.
-/// When both ends dial each other, the session the smaller peer id dialled
-/// is kept, on the carrier its dialler's preference chose.
-///
-/// An unknown fact sorts between the known ones: an unknown `metered` after
-/// unmetered and before metered, an unknown rate after broadband and before
-/// constrained.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CarrierPreference {
-    /// Unmetered before metered, then faster before slower. The default: a
-    /// space syncs in the background, unasked, so it spends nothing that
-    /// costs the owner money or quota while a carrier that costs nothing
-    /// can carry it.
     #[default]
     UnmeteredFirst,
-    /// Faster before slower, then unmetered before metered.
     FastestFirst,
 }
 
-/// Lower is cheaper: unmetered, unknown, metered.
 fn cost(context: &IngressContext) -> u8 {
     match context.metered {
         Some(false) => 0,
@@ -47,7 +16,6 @@ fn cost(context: &IngressContext) -> u8 {
     }
 }
 
-/// Lower is faster: broadband, unknown, constrained, narrowband.
 fn slowness(context: &IngressContext) -> u8 {
     match context.rate {
         Some(RateClass::Broadband) => 0,
@@ -65,11 +33,8 @@ impl CarrierPreference {
         }
     }
 
-    /// The order to try carriers in, as indexes into `carriers`: for each,
-    /// whether it holds a route to the peer and what it reports of itself.
     pub(super) fn order(self, carriers: &[(Option<bool>, IngressContext)]) -> Vec<usize> {
         let mut order: Vec<usize> = (0..carriers.len()).collect();
-        // A stable sort: carriers that tie keep the owner's order.
         order.sort_by_key(|&index| {
             let (route, context) = &carriers[index];
             (*route == Some(false), self.rank(context))
@@ -131,7 +96,6 @@ mod tests {
         ] {
             assert_eq!(preference.order(&carriers), [1, 2, 0]);
         }
-        // No route beats a better carrier: a dial would only wait on it.
         let fast_but_lost = (
             Some(false),
             carrier(Some(RateClass::Broadband), Some(false)),

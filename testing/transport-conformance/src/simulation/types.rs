@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{Oti, require};
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +52,6 @@ pub struct GenerationSpec {
     pub publish_slot: u32,
     pub expires_slot: u32,
     pub object_octets: u32,
-    /// Opaque original application bytes. Absence selects the authored recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_hex: Option<String>,
 }
@@ -280,7 +273,6 @@ pub struct GenerationRxReport {
     pub manifest_seen: bool,
     pub completion_slot: Option<u32>,
     pub reconstructed_blake3: Option<String>,
-    /// Exact recovered bytes for an external original; this grants no admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovered_object_hex: Option<String>,
     pub expired: bool,

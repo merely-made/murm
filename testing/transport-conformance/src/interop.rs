@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Process adapter for independent encoder/decoder campaigns.
-//! RQI1/RQO1 is a harness protocol, never an RFC6330 content-delivery transport.
-
 use super::{Oti, PROFILE_MAX_ESI, checked_packet_for_alignment, parse_payload_id, require};
 use raptorq::{Decoder, Encoder, EncodingPacket, PayloadId};
 
@@ -98,7 +89,6 @@ pub fn run_request(request: &[u8]) -> Result<Vec<u8>, String> {
                 ids.push(id);
             }
             input.complete()?;
-            // Allocation and assertion-based codec entry happens after all request checks.
             let encoder = Encoder::new(object, oti.to_crate()?);
             let packets = encode_ids(&encoder, &ids)?;
             output.extend_from_slice(&(packets.len() as u16).to_be_bytes());

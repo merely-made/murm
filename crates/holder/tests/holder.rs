@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Holders in process: acquire, retain, acknowledge, over memory and Noise/TCP.
-
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
@@ -55,7 +47,6 @@ fn body(seed: u8) -> EditionBody {
     }
 }
 
-/// A publisher's log and the means to extend it.
 struct Publisher {
     signer: SigningKey,
     writer: EditionWriter,
@@ -114,7 +105,6 @@ fn node(seed: u8) -> HolderNode<MemoryBackend> {
     HolderNode::new(MemoryBackend::new(), key(seed), 8)
 }
 
-/// Serve one memory session from a publisher's store.
 async fn publisher_serves(
     publisher: &Publisher,
     transport: &MemoryTransport,
@@ -129,7 +119,6 @@ async fn publisher_serves(
     let _ = tokio::time::timeout(Duration::from_secs(10), served).await;
 }
 
-/// Serve one memory session from a holder node.
 async fn holder_serves(
     node: &HolderNode<MemoryBackend>,
     transport: &MemoryTransport,
@@ -144,7 +133,6 @@ async fn holder_serves(
     let _ = tokio::time::timeout(Duration::from_secs(10), served).await;
 }
 
-/// The holder pulls from the publisher over memory.
 async fn pull_memory(
     node: &HolderNode<MemoryBackend>,
     publisher: &Publisher,
@@ -161,7 +149,6 @@ async fn pull_memory(
     acquired
 }
 
-/// The publisher asks the holder for an acknowledgement over memory.
 async fn ask_memory(
     node: &HolderNode<MemoryBackend>,
     replication: &mut Replication,
@@ -194,7 +181,6 @@ async fn memory_holder_acquires_and_publishing_is_pending_until_it_acknowledges(
         ReplicationStatus::Pending { .. }
     ));
 
-    // The holder holds nothing yet: it cannot acknowledge.
     let rounds = ask_memory(&holder, &mut replication, 2).await;
     assert!(matches!(
         rounds[0].result,
@@ -214,7 +200,6 @@ async fn memory_holder_acquires_and_publishing_is_pending_until_it_acknowledges(
     assert!(rounds[0].result.is_ok(), "{rounds:?}");
     assert_eq!(replication.status(), ReplicationStatus::Replicated);
 
-    // A new edition resets the acknowledgement until the holder catches up.
     publisher.publish(4).await;
     let (head, seq) = publisher.head();
     replication.advance(head, seq);
@@ -265,7 +250,6 @@ async fn holder_serves_what_it_holds_and_only_what_it_agreed_to() {
         2
     );
 
-    // Lapse the agreement: the data goes and the holder says not held.
     assert_eq!(holder.sweep(u64::MAX).await, vec![publisher.log()]);
     assert!(read(publisher.log()).await.is_err());
     assert_eq!(holder.head(&publisher.log()).await.unwrap(), None);
@@ -308,7 +292,6 @@ async fn a_conflicting_log_for_the_same_key_is_refused_and_a_shorter_one_adds_no
     holder.agree(publisher.log(), forever()).unwrap();
     pull_memory(&holder, &publisher).await.unwrap();
 
-    // The same key signing different editions at the same positions.
     let mut rival = Publisher {
         writer: EditionWriter::new(publisher.signer.clone()),
         signer: publisher.signer.clone(),
@@ -324,7 +307,6 @@ async fn a_conflicting_log_for_the_same_key_is_refused_and_a_shorter_one_adds_no
     ));
     assert_eq!(holder.head(&publisher.log()).await.unwrap().unwrap().1, 2);
 
-    // A prefix of what is held is valid and changes nothing.
     let mut prefix = Publisher {
         writer: EditionWriter::new(publisher.signer.clone()),
         signer: publisher.signer.clone(),
@@ -397,14 +379,12 @@ fn acknowledgements_bind_holder_log_head_and_challenge() {
         ack.verify(&[1; 32], &log, &challenge),
         Err(AckError::WrongHolder)
     );
-    // Changing the head or sequence after signing breaks the signature.
     let mut bytes = ack.encode();
     bytes[64] ^= 1;
     assert_eq!(
         Ack::decode(&bytes).unwrap().verify(&who, &log, &challenge),
         Err(AckError::BadSignature)
     );
-    // A holder outside the configured set cannot acknowledge.
     let mut replication = Replication::new(log, head, 3, vec![[5; 32]]);
     assert_eq!(
         replication.accept(&ack, &challenge),
@@ -491,8 +471,6 @@ async fn noise_tcp_holder_acquires_and_acknowledges() {
     assert!(rounds[0].result.is_ok(), "{rounds:?}");
     assert_eq!(replication.status(), ReplicationStatus::Replicated);
 
-    // A holder that is not the configured one cannot answer for it: the
-    // dialer requires the configured key, so Noise refuses.
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let other_addr = other.local_addr().unwrap();
     let impostor = node(8);

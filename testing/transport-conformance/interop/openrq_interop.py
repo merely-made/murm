@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Regenerate independent OpenRQ vectors and compare two process peers.
-
-The default checks the committed corpus without modifying it. External source,
-JDK archives and build output stay in the explicitly supplied tools directory.
-"""
-
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -22,6 +11,12 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
+
+CLI_DESCRIPTION = """Regenerate independent OpenRQ vectors and compare two process peers.
+
+The default checks the committed corpus without modifying it. External source,
+JDK archives and build output stay in the explicitly supplied tools directory.
+"""
 
 HERE = Path(__file__).resolve().parent
 SUITE = HERE.parent
@@ -73,7 +68,6 @@ def download(path, url, expected):
 
 
 def extract(archive, destination, omit=()):
-    # Validate paths and links before extraction; neither external archive is a git input.
     with tarfile.open(archive, "r:gz") as contents:
         root = destination.resolve()
         members = [member for member in contents.getmembers() if member.name not in omit]
@@ -105,7 +99,6 @@ def tree_digest(root):
 def prepare_peer(cache, bootstrap):
     require(platform.system() == "Darwin" and platform.machine() == "arm64",
             "infrastructure unavailable: pinned portable JDK profile is macOS arm64")
-    # Permit an external cache, or an explicitly git-ignored in-checkout cache.
     cache = cache.resolve()
     repository = subprocess.run(["git", "-C", str(SUITE), "rev-parse", "--show-toplevel"],
                                 check=True, capture_output=True, text=True, timeout=60).stdout.strip()
@@ -122,14 +115,11 @@ def prepare_peer(cache, bootstrap):
         download(jdk_archive, JDK_URL, JDK_SHA256)
     verify_archive(source_archive, SOURCE_SHA256)
     verify_archive(jdk_archive, JDK_SHA256)
-    # Re-extract verified archives on every run so an edited external checkout is not an oracle.
     source = cache / ("OpenRQ-" + REVISION)
     jdk = cache / "jdk-21.0.8+9"
     for directory in (source, jdk):
         if directory.exists():
             shutil.rmtree(directory)
-    # The pinned upstream archive contains an unused src/opt absolute symlink into
-    # the author's home directory. Never create it; main sources/resources suffice.
     extract(source_archive, cache, omit=("OpenRQ-" + REVISION + "/src/opt",))
     extract(jdk_archive, cache)
     java_home = jdk / "Contents" / "Home"
@@ -348,7 +338,7 @@ def negative_checks(java, rust):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=CLI_DESCRIPTION)
     parser.add_argument("--tools-dir", type=Path,
                         default=Path.home() / ".cache" / "retinue-transport-conformance" / "openrq")
     parser.add_argument("--bootstrap", action="store_true", help="retrieve hash-pinned tools outside git")
@@ -375,7 +365,6 @@ def main():
                     and Path(target.get("src_path", "")).resolve() == SUITE / "src" / "main.rs"):
                 executables.append(Path(message["executable"]).resolve())
         require(len(executables) == 1, "Cargo did not identify exactly one current process-peer executable")
-        # Cargo JSON handles CARGO_BUILD_TARGET/config targets as well as native builds.
         arguments.rust_peer = executables[0]
     require(arguments.rust_peer.is_file(), "infrastructure unavailable: Rust peer binary missing; "
             "run cargo build --locked --manifest-path " + str(SUITE / "Cargo.toml"))

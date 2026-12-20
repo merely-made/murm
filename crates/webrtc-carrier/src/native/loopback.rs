@@ -1,28 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The loopback receipt harness: two real carriers over one UDP pair.
-//!
-//! Nothing here is simulated. [`loopback_pair`] binds two ordinary UDP sockets
-//! on `127.0.0.1`, exchanges a real SDP offer and answer, runs a real ICE and
-//! DTLS handshake, and opens a real SCTP data channel — the closest a test can
-//! get to "a headed browser opened it" without a browser. It began as the
-//! private harness of this crate's own `native_loopback` suite and moved here
-//! when Graphshell's WebRTC lane needed the same pair for *its* receipts;
-//! one harness, however many crates take receipts over it.
-//!
-//! ## This is a harness, and it panics like one
-//!
-//! Every failure in here is a broken precondition of the receipt about to be
-//! taken, not a condition a caller handles: a loopback socket that will not
-//! bind, an answer that will not parse, two ends disagreeing about the DTLS
-//! handshake they both ran. Each panic message says which. Production code
-//! wanting a carrier goes through [`Answerer`](super::Answerer) and
-//! [`serve`](super::serve) directly, where every one of these is a `Result`.
-
 use std::net::SocketAddr;
 use std::time::Instant;
 
@@ -36,26 +11,14 @@ use crate::FingerprintRole;
 use crate::native::answerer::{Answerer, AnswererConfig};
 use crate::native::session::{Carrier, CarrierConfig, serve};
 
-/// A str0m offerer: bound socket, declared candidate, one data channel.
-///
-/// The browser's role, played by str0m — through this crate's own re-export,
-/// so the engine is the exact version the adapter compiled against. Fields are
-/// public because receipt code drives them directly: an offer posted over a
-/// signaling fixture reads `offer`, and the peer end goes live by handing
-/// `rtc` and `socket` to [`serve`].
 pub struct LoopbackOfferer {
-    /// The engine, mid-negotiation.
     pub rtc: Rtc,
-    /// The bound loopback socket the offer's candidate names.
     pub socket: UdpSocket,
     pending: Option<SdpPendingOffer>,
-    /// The offer SDP, complete with its host candidate.
     pub offer: String,
 }
 
 impl LoopbackOfferer {
-    /// Bind a loopback socket and produce an offer with one reliable, ordered
-    /// data channel under `label`.
     pub async fn create(label: &str) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0")
             .await
@@ -87,7 +50,6 @@ impl LoopbackOfferer {
         }
     }
 
-    /// Apply the answer this offer earned.
     pub fn accept_answer(&mut self, answer: &str) {
         let answer = SdpAnswer::from_sdp_string(answer).expect("the answer parses");
         let pending = self.pending.take().expect("one answer per offer");
@@ -98,12 +60,6 @@ impl LoopbackOfferer {
     }
 }
 
-/// Run one full handshake over loopback and return both live carriers.
-///
-/// `(answerer, offerer)`. On the way it asserts the facts every receipt over
-/// the pair rests on: both ends observed the *same* DTLS handshake, the
-/// negotiated server certificate is the one the answerer published before any
-/// offer arrived, and the two role-tagged fingerprints are distinct.
 pub async fn loopback_pair(config: CarrierConfig) -> (Carrier, Carrier) {
     let mut offerer = LoopbackOfferer::create(&config.channel_label).await;
 
@@ -115,9 +71,6 @@ pub async fn loopback_pair(config: CarrierConfig) -> (Carrier, Carrier) {
     .await
     .expect("the answerer binds");
 
-    // The host can publish its own fingerprint before any offer arrives — the
-    // certificate exists from construction, which is what lets an invitation
-    // carry it.
     let declared = answerer
         .local_fingerprint()
         .expect("the host's own fingerprint is sha-256");
@@ -138,9 +91,6 @@ pub async fn loopback_pair(config: CarrierConfig) -> (Carrier, Carrier) {
     let answered = answered.expect("the answerer's channel opens");
     let offered = offered.expect("the offerer's channel opens");
 
-    // The two role-tagged halves the C2 link challenge binds, taken from the
-    // handshake that actually ran rather than from the SDP's claims. Both ends
-    // must agree on both, or no shared link could ever be derived.
     let host = answered
         .fingerprints()
         .expect("the host observed the handshake");

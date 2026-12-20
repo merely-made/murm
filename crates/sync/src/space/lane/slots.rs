@@ -1,21 +1,5 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One session per peer.
-//!
-//! A slot holds the session with one authenticated peer. When both ends dial
-//! at once, the session the smaller peer id dialed is kept: an inbound
-//! session is refused, or replaces the outbound one, by that rule, and an
-//! outbound session that finds an inbound one already there yields or
-//! replaces it the same way. Both ends apply the same rule to the same pair,
-//! so they keep the same session.
-
 use super::*;
 
-/// Whether a session the first peer dialed beats one the second dialed.
 fn dialed_by_smaller(first: PeerID, second: PeerID) -> bool {
     first.to_bytes() < second.to_bytes()
 }
@@ -28,8 +12,6 @@ where
         lock(&self.state).slots.contains_key(&peer)
     }
 
-    /// Claim `peer`'s slot for a session dialed by this end (`outbound`) or
-    /// by the peer, keeping the session the smaller peer id dialed.
     pub(super) fn claim(&self, peer: PeerID, outbound: bool) -> Option<u64> {
         let local = self.dialer.local();
         let mut state = lock(&self.state);
@@ -93,7 +75,6 @@ where
         if state.closed || state.slots.get(&peer).is_none_or(|s| s.id != slot) {
             return done_rx;
         }
-        // A peer the gate dropped between its door and here never starts.
         if self.gate.as_ref().is_some_and(|gate| !gate.stands(peer)) {
             state.slots.remove(&peer);
             self.changed.notify_waiters();

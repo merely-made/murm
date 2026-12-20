@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A bounded qualification host for the existing embedded provider. No Retinue
-//! endpoint or application identity is created. Send a line on stdin to stop.
 use murm_i2p::{EmbeddedRouter, RouterConfig, Transit};
 use std::time::Duration;
 use tokio::io::AsyncBufReadExt;

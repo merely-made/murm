@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A reader holding only an address finds a holder and verifies, in process.
-//!
-//! Memory and Noise-over-TCP always run; p2panda and Reticulum run behind
-//! their features.
-
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
@@ -93,8 +82,6 @@ fn lane() -> SyncLane {
     SyncLane::new(release_alpn(), 4, SetupLimits::default())
 }
 
-/// Serve one memory session as `holder_key`, bounded so a refusal on the
-/// reader's side cannot leave the test waiting.
 async fn serve_memory(
     holder: &Holder<MemoryBackend>,
     transport: &MemoryTransport,
@@ -153,7 +140,6 @@ async fn a_pinned_hash_returns_that_edition() {
     assert_eq!(resolved.selected.id.0, *site.editions[1].hash.as_bytes());
     assert_eq!(resolved.selected.body.content.digest(), [2; 32]);
 
-    // An edition the holder lacks refuses; it is not replaced by the head.
     let other = log(2);
     let missing = LogAddress::new(site.key, "index.gmi").pinned(*other.editions[1].hash.as_bytes());
     let (reader_t, holder_t) = memory_pair();
@@ -193,8 +179,6 @@ async fn a_hint_to_a_holder_of_a_different_log_refuses() {
     );
 }
 
-/// A holder that says it holds the wanted log and sends another's editions
-/// under the wanted topic.
 mod hostile {
     use murm_sync::{
         StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome,
@@ -279,7 +263,6 @@ async fn noise_tcp_holder_from_a_hint_resolves_and_the_wrong_key_refuses() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let serve = async {
-        // Two dials: the one that names a wrong key never gets past Noise.
         for _ in 0..2 {
             let Ok(Ok((tcp, _))) =
                 tokio::time::timeout(Duration::from_secs(10), listener.accept()).await
@@ -322,7 +305,6 @@ async fn noise_tcp_holder_from_a_hint_resolves_and_the_wrong_key_refuses() {
 
 #[tokio::test]
 async fn the_governed_form_is_handed_to_gemot_not_resolved() {
-    /// A governed address as a grammar crate would hand it over.
     struct Governed;
     impl ReleaseAddress for Governed {
         fn host(&self) -> AddressHost {
@@ -413,7 +395,6 @@ async fn p2panda_reader_finds_a_topic_tagged_holder() {
         }
     };
     let (reader_t, holder_t) = (build(41).await, build(42).await);
-    // Stand-in for discovery: the reader's book learns the holder and its topic.
     let holder_peer = holder_t.local_peer_id();
     reader_t
         .add_peer(holder_t.endpoint_addr().await.unwrap())
@@ -498,8 +479,6 @@ async fn reticulum_reader_finds_the_holder_that_announced_the_keys_name() {
     assert_eq!(resolved.selected.seq_num, 1);
 }
 
-/// Both ends stamp and enforce, as an RNS 1.6.2 network will; a low destination value
-/// keeps mining quick in debug builds. Path and link stamps keep stock's default costs.
 #[cfg(feature = "reticulum")]
 fn enforcing_low_cost() -> transport::NetworkStampPolicy {
     transport::NetworkStampPolicy {

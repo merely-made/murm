@@ -1,13 +1,3 @@
-//! An embedded emissary I2P router for murm hosts.
-//!
-//! The router runs in-process and is reached only over its SAMv3 bridge, which it binds to
-//! loopback on an OS-assigned port. A host takes [`EmbeddedRouter::bridge`] and uses it
-//! wherever an external router's bridge would go, so retinue's I2P interface and anything
-//! else speaking SAM through [`truchman`] work the same against either.
-//!
-//! Embedding makes the host an I2P participant, so the choices that cost bandwidth, ports
-//! and battery are the host's: [`RouterConfig`] has no defaults for transit or publishing.
-
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -23,57 +13,35 @@ use tokio::sync::{Notify, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use truchman::Bridge;
 
-/// Reseed when fewer routers than this are stored, as emissary-cli 0.4.0 does
-/// (`emissary-cli/src/config.rs` 329-330).
 pub const RESEED_THRESHOLD: usize = 25;
 
-/// How long a graceful shutdown may take before the router task is dropped.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
-/// Whether the router carries other people's tunnels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transit {
-    /// No transit tunnels: the router builds only its own.
     Off,
-    /// Accept up to `max_tunnels` transit tunnels.
     On {
-        /// The cap on concurrent transit tunnels.
         max_tunnels: usize,
     },
 }
 
-/// Where a first start, or a start with too few stored routers, gets router infos from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reseed {
-    /// emissary-util's built-in HTTPS reseed servers.
     Builtin,
-    /// These HTTPS reseed servers instead.
     Hosts(Vec<String>),
-    /// Never reseed; start only from what storage holds.
     Never,
 }
 
-/// How the embedded router runs. Transit and publishing are required arguments: they are
-/// owner decisions, not inherited defaults.
 #[derive(Clone, Debug)]
 pub struct RouterConfig {
-    /// Where the router keeps its identity, transport keys, discovered routers and peer
-    /// profiles. Keeping it between runs keeps the router ID stable and skips reseeding.
     pub storage: PathBuf,
-    /// Transit participation.
     pub transit: Transit,
-    /// Publish NTCP2 and SSU2 addresses so other routers can connect in. Off, the router
-    /// still listens (emissary binds its transports), but advertises no address.
     pub publish: bool,
-    /// Reseed source.
     pub reseed: Reseed,
-    /// Reseed over IPv4 only, emissary-cli's default.
     pub reseed_ipv4_only: bool,
 }
 
 impl RouterConfig {
-    /// A router at `storage` with the host's transit and publish choices, reseeding from the
-    /// built-in servers over IPv4 when it knows fewer than [`RESEED_THRESHOLD`] routers.
     pub fn new(storage: impl Into<PathBuf>, transit: Transit, publish: bool) -> Self {
         Self {
             storage: storage.into(),
@@ -85,19 +53,13 @@ impl RouterConfig {
     }
 }
 
-/// What starting the router found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartReport {
-    /// Routers storage held before any reseed.
     pub stored_routers: usize,
-    /// Routers a reseed added, if one ran.
     pub reseeded: Option<usize>,
-    /// The SAMv3 TCP bridge.
     pub sam: SocketAddr,
 }
 
-/// A running embedded router. [`Self::shutdown`] stops it gracefully; dropping it stops the
-/// router task at once.
 #[derive(Debug)]
 pub struct EmbeddedRouter {
     report: StartReport,
@@ -106,19 +68,14 @@ pub struct EmbeddedRouter {
     end: watch::Receiver<Option<RouterEnd>>,
 }
 
-/// How the router task ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RouterEnd {
-    /// The router future finished, on its own or after [`EmbeddedRouter::shutdown`].
     Exited,
-    /// The router task panicked, with the panic's message when it had one.
     Panicked(String),
-    /// The task was aborted, as dropping the handle does.
     Aborted,
 }
 
 impl EmbeddedRouter {
-    /// Load storage, reseed if needed, and start the router on the current tokio runtime.
     pub async fn start(config: RouterConfig) -> io::Result<Self> {
         let storage = Storage::new::<Runtime>(Some(config.storage.clone()))
             .await
@@ -239,12 +196,10 @@ impl EmbeddedRouter {
         })
     }
 
-    /// Whether the router is still running.
     pub fn is_running(&self) -> bool {
         self.end.borrow().is_none()
     }
 
-    /// Wait until the router ends, and say how.
     pub async fn stopped(&self) -> RouterEnd {
         let mut end = self.end.clone();
         match end.wait_for(Option::is_some).await {
@@ -253,17 +208,14 @@ impl EmbeddedRouter {
         }
     }
 
-    /// The SAMv3 bridge to hand to [`truchman`] and retinue.
     pub fn bridge(&self) -> Bridge {
         Bridge::new(self.report.sam)
     }
 
-    /// What starting found.
     pub fn report(&self) -> &StartReport {
         &self.report
     }
 
-    /// Shut the router down gracefully, waiting up to ten seconds, and say how it ended.
     pub async fn shutdown(self) -> RouterEnd {
         self.stop.notify_one();
         self.stopped().await
@@ -276,8 +228,6 @@ impl Drop for EmbeddedRouter {
     }
 }
 
-/// Watch `task` from a second task, so a panic in it is reported rather than leaving callers
-/// to wait out their own timeouts.
 fn watch_end(task: JoinHandle<()>) -> watch::Receiver<Option<RouterEnd>> {
     let (tx, end) = watch::channel(None);
     tokio::spawn(async move {

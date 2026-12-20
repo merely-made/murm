@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Live mode over real carriers (murm_under_p2mere B2).
-//!
-//! Two peers catch up through the lane and stay live. Once both are live, each
-//! writes an operation and pushes it through its session; both must end with
-//! the other's. There is no gossip anywhere: the only path is the session.
-//! The same routine runs on Reticulum over TCP, I2P through the scripted SAM
-//! fixture, and iroh on its native profile.
-
 #![cfg(all(feature = "reticulum", feature = "i2p"))]
 
 mod support;
@@ -32,8 +18,6 @@ use support::*;
 
 type Lane = Result<StreamSyncOutcome, SyncLaneError>;
 
-/// The dialer (`left`) and the server (`right`), with the heads of the logs
-/// each wrote before the session opened.
 struct Sides {
     left: Peer,
     right: Peer,
@@ -64,8 +48,6 @@ async fn counts(sides: &Sides) -> (usize, usize) {
     (sides.left.count().await, sides.right.count().await)
 }
 
-/// Run both lane ends while, once both are live, each side writes one new
-/// operation and pushes it; then the dialer closes.
 async fn drive(
     sides: &Sides,
     left: LiveSender<()>,
@@ -100,7 +82,6 @@ async fn drive(
     );
 }
 
-/// The same routine through Noise on any carrier.
 async fn live_over<T: Transport>(server: &T, client: &T) {
     let sides = sides().await;
     let (dialer_key, server_key) = (key(91), key(92));

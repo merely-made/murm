@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The iroh bi-stream both iroh carriers hand out, and the per-ALPN queue
-//! that inbound streams wait in.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -18,9 +9,6 @@ use tokio::sync::mpsc;
 
 use crate::{Alpn, PeerID};
 
-/// A bidirectional iroh QUIC stream presented as `AsyncRead + AsyncWrite`.
-///
-/// `_connection` is held so the QUIC connection stays open for the stream's life.
 pub struct IrohStream {
     #[cfg(feature = "noise")]
     pub(crate) local_peer: PeerID,
@@ -35,8 +23,6 @@ pub struct IrohStream {
 }
 
 impl IrohStream {
-    /// A stream over `send`/`recv`, holding `connection` open. The local peer
-    /// and service name feed native channel facts under `noise`.
     pub(crate) fn new(
         send: SendStream,
         recv: RecvStream,
@@ -60,8 +46,6 @@ impl IrohStream {
         }
     }
 
-    /// The QUIC connection under this stream, for a lane that binds native
-    /// security to it (`murm-sync`'s `SyncLane`).
     #[cfg(feature = "sync-lane")]
     pub fn connection(&self) -> &Connection {
         &self._connection
@@ -80,8 +64,6 @@ impl AsyncRead for IrohStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        // Disambiguate to the tokio AsyncRead impl (RecvStream also has an
-        // inherent read with a different error type).
         <RecvStream as AsyncRead>::poll_read(Pin::new(&mut self.recv), cx, buf)
     }
 }
@@ -102,11 +84,6 @@ impl AsyncWrite for IrohStream {
             return Poll::Ready(Ok(()));
         }
         if self.shutdown_ack.is_none() {
-            // Create this before finishing so `stopped` cannot miss the
-            // acknowledgement that all stream bytes reached the peer. The
-            // connection handle is the stream's last handle in the usual
-            // one-stream case; dropping it immediately after `finish` can
-            // otherwise race the peer reading a small final frame.
             let stopped = self.send.stopped();
             self.shutdown_ack = Some(Box::pin(async move {
                 match stopped.await {
@@ -141,12 +118,6 @@ impl AsyncWrite for IrohStream {
     }
 }
 
-/// A queued inbound stream and the peer the transport authenticated.
-///
-/// The peer is captured in the handler, where the [`Connection`] is still in
-/// hand: `accept` drains a queue and no longer has it. `None` only if the
-/// remote key fails to decode, which would mean the connection is not usable
-/// as an authenticated peer anyway.
 pub(crate) struct QueuedStream {
     pub(crate) stream: IrohStream,
     pub(crate) peer: Option<PeerID>,
@@ -154,8 +125,6 @@ pub(crate) struct QueuedStream {
     pub(crate) _queue_permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
-/// Registered per ALPN on the endpoint; pushes each accepted bi-stream to a
-/// queue that [`Transport::accept`](crate::Transport::accept) drains.
 #[derive(Debug, Clone)]
 pub(crate) struct StreamQueueHandler {
     pub(crate) tx: mpsc::UnboundedSender<QueuedStream>,
@@ -166,8 +135,6 @@ pub(crate) struct StreamQueueHandler {
 impl ProtocolHandler for StreamQueueHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let arrived_at = tokio::time::Instant::now();
-        // iroh authenticates its connections, so the remote id is a
-        // transport fact (plan D4) and may be reported as the peer.
         let peer = PeerID::from_bytes(connection.remote_id().as_bytes()).ok();
         let (send, recv) = connection
             .accept_bi()

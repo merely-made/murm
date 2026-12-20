@@ -13,51 +13,15 @@ categories = ["network-programming"]
 
 [features]
 default = ["iroh"]
-# The iroh carrier (`IrohTransport`), its blob store and tickets. On by
-# default; a build without it carries Reticulum, I2P and memory only
-# (murm_under_p2mere D4).
 iroh = ["dep:iroh", "dep:netdev", "dep:iroh-blobs", "dep:iroh-tickets", "dep:bao-tree", "dep:n0-future", "dep:bytes", "dep:async-trait", "dep:tracing"]
-# Optional Reticulum transport backend for off-grid / mesh links. Disabled by
-# default; enable to build and test `ReticulumTransport`. Backed by `retinue`,
-# Mark's own RNS implementation; `hkdf`/`sha2` derive the retinue identity.
 reticulum = ["dep:retinue", "dep:hkdf", "dep:sha2"]
-# A Noise session layer: a second, application-layer handshake that runs inside
-# a stream a carrier already opened. Off by default. It is not an alternative
-# to the iroh lane -- iroh stays the byte plane, and Noise composes over it for
-# an application identity distinct from the carrier's. Iroh already encrypts
-# through its relays. Noise also stands alone over plain TCP. It speaks
-# libp2p's Noise spec (carriers_under_iroh D3). `sha2` digests the native
-# iroh binding the shared security gate reports; tokio's `net` is for Noise
-# over TCP (`NoiseListener`, under `mux`, and this layer's tests), and came
-# only through iroh before.
 noise = ["dep:snow", "dep:sha2", "tokio/net"]
-# One connection per peer on the stream carriers: a carrier stream, one
-# Noise handshake, then yamux, with each stream naming its protocol
-# (layer_map, phase Mux). `NoiseListener` and `I2pTransport` run on it.
-# `tokio-util`'s `compat` bridges yamux's `futures` I/O to tokio's.
 mux = ["noise", "dep:yamux", "dep:tokio-util"]
-# Conversion from this crate's acceptance record into the notochord
-# layer's carrier facts. The dependency runs in this direction on purpose:
-# `notochord` stays carrier-neutral and never learns about iroh or retinue,
-# which is what keeps the cycle from forming (Notochord N1).
 notochord = ["dep:notochord"]
-# `IrohTransport::builder(&Ed25519Keypair)`, for tests, examples and probes
-# with throwaway identities. Production binds from a personae
-# `DerivedKeypair` through `builder_for`, so a master cannot reach a transport
-# (vault lock plan, ruling 96). Turn it on in dev-dependencies only.
 test-identity = []
-# What `murm_sync::SyncLane` needs of this crate: the security gate and
-# Noise. It composes with whichever carriers the host enables.
 sync-lane = ["noise"]
-# Dialing an author and admitting a carrier from a directory of verified
-# persona documents (dramatis persona document plan, D45).
 directory = ["dep:insigne"]
-# Host-owned SAM STREAM sessions. I2P destinations are routing aliases, not
-# Personae identities; callers still authenticate application streams.
 i2p = ["dep:truchman", "dep:hkdf", "dep:sha2", "dep:x25519-dalek"]
-# I2P as a `Transport`: one SAM stream per peer carrying a Noise session and
-# yamux, so peers are proven `PeerID`s and graphshell-host's accept and dial
-# take it unchanged.
 i2p-transport = ["i2p", "mux"]
 
 [lib]
@@ -65,71 +29,40 @@ name = "transport"
 path = "src/lib.rs"
 
 [dependencies]
-# Path + version: path is used during local workspace builds; version is
-# required for `cargo publish` to record the crates.io dependency.
 identity.workspace = true
 truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main", optional = true }
-# `time` paces `endpoint_addr`'s brief wait for iroh's interface discovery.
 tokio = { version = "1", features = ["io-util", "sync", "rt", "macros", "time"] }
-# Only the backends libp2p's suite uses, `Noise_XX_25519_ChaChaPoly_SHA256`:
-# no other suite can be built.
 snow = { version = "0.10", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom"], optional = true }
 thiserror = "2"
 tracing = { version = "0.1", optional = true }
-# iroh 1.0 wraps quinn QUIC. The 1.0.3 floor matters: 1.0.2 exact-pinned
-# ed25519-dalek =3.0.0-rc.0, which blocked the dalek 3.0/5.0 finals from
-# resolving; 1.0.3 relaxed it to a range. personae and retinue have since
-# migrated their own key handling to dalek 3, so iroh, p2panda, personae, and
-# retinue now share one copy. A dalek 2 copy still enters the graph under
-# ssh-key 0.6 (ed25519-dalek 2.2 -> curve25519-dalek 4.1); that lane stays
-# separate, crossed via raw 32-byte seeds, and retires with an ssh-key release
-# on dalek 3.
 iroh = { version = "1.0.3", optional = true }
 netdev = { version = "0.48.1", default-features = false, optional = true }
-# 0.105 is a floor: 0.103.1's collector deletes tagged blobs written while a
-# pass runs (`blobs/gc_race.rs` is the test; murm_under_p2mere D19).
 iroh-blobs = { version = "0.105", optional = true }
-# Shareable connection tickets: serialize this node's `EndpointAddr` to a string
-# a peer can paste to dial it (the explicit-bootstrap path, e.g. a host's
-# "connect to peer" verb), and parse it back. Pairs with `add_peer`.
 iroh-tickets = { version = "1.0", optional = true }
 bytes = { version = "1", optional = true }
 async-trait = { version = "0.1", optional = true }
 bao-tree = { version = "0.17", default-features = false, optional = true }
 n0-future = { version = "0.3", optional = true }
-# The builder's held seed is cleared on drop (vault lock ruling 51).
 zeroize = "1"
-# Reticulum mesh-networking backend (optional, see [features]). `retinue` is
-# Mark's from-scratch RNS stack; `hkdf`/`sha2` derive its identity from the seed.
 retinue = { workspace = true, optional = true }
 notochord = { workspace = true, optional = true }
-# The directory of verified persona and device documents (`directory`).
 insigne = { workspace = true, features = ["document"], optional = true }
 hkdf = { workspace = true, optional = true }
-# The anonymous I2P destination's X25519 half (opt-in with `i2p`).
 x25519-dalek = { version = "3", optional = true }
 sha2 = { workspace = true, optional = true }
-# The stream multiplexer on the stream carriers (`mux`), standalone, without
-# libp2p (layer_map, Borrowed, not adopted).
 yamux = { version = "0.14", optional = true }
 tokio-util = { version = "0.7", features = ["compat"], optional = true }
 
-# The notochord integration test imports feature-gated items; without this
-# guard a bare `cargo test -p mere-transport` fails to compile the test file.
 [[test]]
 name = "notochord"
 required-features = ["notochord"]
 
-# Vault lock ruling 51: what a bind leaves of its seed. Personae's tracker
-# installs its own global allocator, so this runs outside libtest.
 [[test]]
 name = "seed_residue"
 path = "tests/seed_residue.rs"
 harness = false
 required-features = ["iroh"]
 
-# Seed copies a bind leaves on runtime thread stacks, per bind setting.
-# Builds its own runtimes, so it runs outside libtest.
 [[test]]
 name = "bind_stack"
 path = "tests/bind_stack.rs"
@@ -140,19 +73,15 @@ required-features = ["iroh"]
 name = "unassociated_key"
 required-features = ["iroh"]
 
-# Replies while two carriers connect both ways, by segmentation offload
-# setting (iroh #4708; murm_under_p2mere D23).
 [[test]]
 name = "both_ways"
 required-features = ["iroh"]
 
 [dev-dependencies]
 insigne = { workspace = true, features = ["verify"] }
-# The seed residue test's tracker (personae's) runs its own positive control.
 serde_json.workspace = true
 zeroize = "1"
 notochord = { workspace = true, features = ["tokio"] }
-# A scratch root for the disk-backed blob store's reopen test.
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "sync", "macros", "rt", "rt-multi-thread", "time"] }
 

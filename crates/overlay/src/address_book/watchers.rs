@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -11,7 +9,6 @@ use crate::addrs::NodeInfo;
 use crate::utils::ShortFormat;
 use crate::watchers::{UpdateResult, Watched, WatchedValue};
 
-/// Watch for changes of a node's info.
 #[derive(Default)]
 pub struct WatchedNodeInfo(RefCell<Option<NodeInfo>>);
 
@@ -55,7 +52,6 @@ impl Watched for WatchedNodeInfo {
     }
 }
 
-/// Watch for changes of nodes being interested in a topic.
 pub struct WatchedTopic {
     topic: Topic,
     node_ids: RefCell<HashSet<NodeId>>,
@@ -112,7 +108,6 @@ impl Watched for WatchedTopic {
     }
 }
 
-/// Watch for changes of topics for a node.
 pub struct WatchedNodeTopics {
     node_id: NodeId,
     topic_ids: RefCell<HashSet<Topic>>,

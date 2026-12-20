@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Seed copies a bind leaves on runtime thread stacks.
-//!
-//! Each bind runs in a fresh multi-thread runtime, as hosts spawn it, so
-//! every stack starts clean. The runtime records each thread's stack bounds
-//! as it starts and drops them as it stops; after the bind, with the
-//! runtime idle, the committed pages of every live runtime thread's stack
-//! are read and the seed's first sixteen bytes counted. Live frames of an
-//! idle thread are read too: across threads, dead and live are not told
-//! apart. Each run plants a control value on a blocking thread's stack and
-//! must find it. It records; it does not require zero, since neither
-//! setting reaches it (an iroh task leaves a copy on another worker). Windows only: the bounds come from
-//! `GetCurrentThreadStackLimits` and `VirtualQuery`.
-
 #[cfg(not(windows))]
 fn main() {
     println!("bind stack: Windows only, skipped");
@@ -65,8 +46,6 @@ mod scan {
         high: usize,
     }
 
-    /// Live runtime threads' stacks. A stopping thread waits on this lock,
-    /// so no stack is freed while it is read.
     static STACKS: Mutex<Vec<Stack>> = Mutex::new(Vec::new());
 
     fn started() {
@@ -81,7 +60,6 @@ mod scan {
         STACKS.lock().unwrap().retain(|s| s.id != id);
     }
 
-    /// Occurrences of `needle` in the committed, readable pages of `stack`.
     fn count(stack: &Stack, needle: &[u8; 16]) -> usize {
         let mut found = 0;
         let mut at = stack.low;
@@ -106,8 +84,6 @@ mod scan {
         found
     }
 
-    /// Plant `bytes` below a 16 KiB frame, deeper than an idle thread's
-    /// own frames reach.
     #[inline(never)]
     fn plant(bytes: [u8; 32]) {
         let mut pad = [0u8; 16 * 1024];
@@ -137,9 +113,6 @@ mod scan {
         resumed_on: Option<usize>,
     }
 
-    /// One bind in a fresh runtime: copies per worker, copies on other
-    /// runtime threads, whether the control was found, and the workers the
-    /// bind task started and resumed on.
     fn bind_once(shape: Shape, seed: &'static [u8; 32], control: [u8; 32]) -> Bound {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(WORKERS)
@@ -166,8 +139,6 @@ mod scan {
             .await
             .unwrap()
         });
-        // On a blocking thread: a worker's later polls overwrote the control
-        // under load, and planting on a worker zeroes 16 KiB of its dead stack.
         rt.block_on(async {
             tokio::task::spawn_blocking(move || plant(control))
                 .await
@@ -214,7 +185,6 @@ mod scan {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(20);
-        // Borrowed from the heap, so the test itself puts no copy on a stack.
         let seed: &'static [u8; 32] =
             Box::leak(Box::new(std::array::from_fn(|i| (i * 167 + 59) as u8)));
         let control: [u8; 32] = std::array::from_fn(|i| (i * 89 + 13) as u8);

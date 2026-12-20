@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Existing authored fixed-array v1 profile, adapted from transport-conformance
-//! simulation/wire.rs at f1f3a89. Only unsigned integers, definite arrays and byte
-//! strings are supported. Exact body bytes are signed; authority is injected.
-//! Manifest: [1,0,namespace,generation,publish,expiry,OTI,digest,channels,cadence,floor].
-//! Symbol: [1,1,namespace,generation,BLAKE3(manifest_body),RaptorQ_packet].
-//! Envelope: [body_bytes,Ed25519_signature]. This is not COSE or a general CBOR codec.
-
 use crate::{Error, MAX_EPOCH_TICK, MAX_FRAME_OCTETS, ObjectMetadata, Oti};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
@@ -194,7 +181,6 @@ impl<'a> Input<'a> {
     }
 }
 
-/// Authenticate bounded borrowed envelope bytes before parsing body fields or allocating a decoder.
 pub fn verify(
     wire: &[u8],
     namespace: &[u8; 32],

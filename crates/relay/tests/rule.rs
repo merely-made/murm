@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! The relay's rule over what each leg's peers learn of the relay (layer_map
-//! D7): a leg that hides it does not bridge to one that shows its address
-//! unless the owner allows it, and an unknown is never read as passing. The
-//! legs here are in-process pairs wrapped to report chosen values, on their
-//! carrier, on their sessions, or on both, with Noise inside every stream.
-
 mod support;
 
 use std::sync::Arc;
@@ -33,8 +24,6 @@ const ADA: u8 = 4;
 const BO: u8 = 2;
 const CYD: u8 = 8;
 
-/// An in-process carrier that reports `carrier` before any session and
-/// `sessions` on each session's context.
 struct Reports {
     inner: MemoryTransport,
     carrier: Option<Resolution>,
@@ -116,7 +105,6 @@ fn service(
     )
 }
 
-/// Ada's carrier and Bo's entry leg; Bo's target leg and Cyd's carrier.
 fn pairs() -> (
     (MemoryTransport, MemoryTransport),
     (MemoryTransport, MemoryTransport),
@@ -163,8 +151,6 @@ fn a_relay_builds_its_legs_only_where_the_rule_or_its_owner_allows() {
             );
         }
     }
-    // The memory carrier reports itself, and one carrier on both legs shows
-    // one face whatever it reports.
     let ((_, bo), _) = pairs();
     assert_eq!(bo.carrier_context().resolution, Some(Hidden));
     let ((_, bo), _) = pairs();
@@ -175,8 +161,6 @@ fn a_relay_builds_its_legs_only_where_the_rule_or_its_owner_allows() {
     );
 }
 
-/// Ada opens a route to Cyd through Bo's entry leg, and Bo serves the flow:
-/// Ada's stream if the route is taken, or the relay's refusal if not.
 async fn one_flow(
     ada: &Arc<Reports>,
     service: Arc<RelayService<Reports, Reports>>,
@@ -221,8 +205,6 @@ async fn a_flow_reads_the_entry_sessions_report_before_it_dials_the_target() {
     use Resolution::{Hidden, MeshPseudonym, NetworkAddress};
     let ((ada, bo_entry), (bo_target, cyd)) = pairs();
     let ada = Reports::both(ada, None);
-    // The entry carrier says its peers learn a pseudonym, so the legs build;
-    // its sessions say they learn nothing, which bridges to no address.
     let bo_entry = Reports::split(bo_entry, Some(MeshPseudonym), Some(Hidden));
     let bo_target = Reports::both(bo_target, Some(NetworkAddress));
     let service = Arc::new(service(&bo_entry, &bo_target, false).expect("the carriers pass"));
@@ -245,7 +227,6 @@ async fn a_flow_reads_the_target_sessions_report_after_it_dials() {
     let ((ada, bo_entry), (bo_target, cyd)) = pairs();
     let ada = Reports::both(ada, None);
     let bo_entry = Reports::both(bo_entry, Some(Hidden));
-    // The target carrier says a pseudonym; its session says an address.
     let bo_target = Reports::split(bo_target, Some(MeshPseudonym), Some(NetworkAddress));
     let service = Arc::new(service(&bo_entry, &bo_target, false).expect("the carriers pass"));
     let cyd = Reports::both(cyd, None);
@@ -255,7 +236,6 @@ async fn a_flow_reads_the_target_sessions_report_after_it_dials() {
         matches!(served, Err(RelayError::HiddenToAddress)),
         "Ada's route is refused before its ready frame"
     );
-    // Bo did dial Cyd, and dropped the session when its context broke the rule.
     timeout(Duration::from_secs(5), recipient)
         .await
         .expect("Cyd took Bo's session, and it ended")
@@ -278,7 +258,6 @@ async fn the_owners_allowance_lets_the_same_flow_through() {
     recipient.await.unwrap();
 }
 
-/// Cyd takes one relayed session on its leg, with Noise inside, and echoes.
 fn recipient(cyd: Arc<Reports>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let accepted = cyd.accept(alpn(RECIPIENT_PROTOCOL)).await.unwrap();

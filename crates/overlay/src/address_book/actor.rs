@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -18,95 +16,48 @@ use crate::utils::ShortFormat;
 use crate::watchers::{UpdatesOnly, WatcherReceiver, WatcherSet};
 
 pub enum ToAddressBookActor {
-    /// Returns information about a node.
-    ///
-    /// Returns `None` if no information was found for this node.
     NodeInfo(NodeId, RpcReplyPort<Option<NodeInfo>>),
 
-    /// Returns a list of informations about nodes which are all interested in at least one of the
-    /// given topics in this set.
     NodeInfosByTopics(Vec<Topic>, RpcReplyPort<Vec<NodeInfo>>),
 
-    /// Inserts or updates node information into address book. Use this method if adding node
-    /// information from a local configuration, trusted, external source, etc.
-    ///
-    /// Returns `true` if entry got newly inserted or `false` if existing entry was updated.
-    /// Previous entries are simply overwritten. Entries with attached transport information get
-    /// checked against authenticity and throw an error otherwise.
     InsertNodeInfo(NodeInfo, RpcReplyPort<Result<bool, NodeInfoError>>),
 
-    /// Inserts or updates attached transport info for a node. Use this method if adding transport
-    /// information from an untrusted source.
-    ///
-    /// Transport information is usually exchanged as part of a discovery protocol and should be
-    /// considered untrusted.
-    ///
-    /// This method checks if the given information is authentic and uses a timestamp to apply a
-    /// "last write wins" rule. It retuns `true` if the given entry overwritten the previous one or
-    /// `false` if the previous entry is already the latest.
-    ///
-    /// Local data of the node information stay untouched if they already exist, only the
-    /// "transports" aspect gets inserted / updated.
     InsertTransportInfo(
         NodeId,
         TransportInfo,
         RpcReplyPort<Result<bool, NodeInfoError>>,
     ),
 
-    /// Sets the list of "topics" this node is "interested" in.
-    ///
-    /// Topics are usually shared privately and directly with nodes, this is why implementers
-    /// usually want to simply overwrite the previous topic set (_not_ extend it).
     SetTopics(NodeId, HashSet<Topic>),
 
-    /// Add a topic to set of this node.
     AddTopic(NodeId, Topic),
 
-    /// Remove topic from set of this node.
     RemoveTopic(NodeId, Topic),
 
-    /// Removes information for a node. Returns `true` if entry was removed and `false` if it does not
-    /// exist.
     RemoveNodeInfo(NodeId, RpcReplyPort<bool>),
 
-    /// Remove all node informations which are older than the given duration (from now). Returns
-    /// number of removed entries.
-    ///
-    /// Applications should frequently clean up "old" information about nodes to remove potentially
-    /// "useless" data from the network and not unnecessarily share sensitive information, even
-    /// when outdated. This method has a similar function as a TTL (Time-To-Life) record but is
-    /// less authoritative.
-    ///
-    /// Please note that a _local_ timestamp is used to determine the age of the information.
-    /// Entries will be removed if they haven't been updated in our _local_ database since the
-    /// given duration, _not_ when they have been created by the original author.
     RemoveOlderThan(Duration, RpcReplyPort<usize>),
 
-    /// Subscribes to channel informing us about node info changes for a specific node.
     WatchNodeInfo(
         NodeId,
         UpdatesOnly,
         RpcReplyPort<WatcherReceiver<Option<NodeInfo>>>,
     ),
 
-    /// Subscribes to channel informing us about changes of the set of nodes interested in a topic.
     WatchTopic(
         Topic,
         UpdatesOnly,
         RpcReplyPort<WatcherReceiver<HashSet<NodeId>>>,
     ),
 
-    /// Subscribes to channel informing us about topic changes for a particular node.
     WatchNodeTopics(
         NodeId,
         UpdatesOnly,
         RpcReplyPort<WatcherReceiver<HashSet<Topic>>>,
     ),
 
-    /// Report outcomes of incoming or outgoing connections.
     Report(NodeId, ConnectionOutcome),
 
-    /// Returns internal address book store.
     Store(RpcReplyPort<AddressBookStoreHandle>),
 }
 
@@ -137,7 +88,6 @@ impl AddressBookState {
         AddressBookStore::<NodeId, NodeInfo>::set_topics_tx(&self.store, node_id, topics.clone())
             .await?;
 
-        // Inform subscribers about potential change in set of interested nodes.
         for topic in &topics {
             let node_ids = self
                 .node_infos_by_topics(vec![*topic])
@@ -148,18 +98,12 @@ impl AddressBookState {
                 .update(topic, HashSet::from_iter(node_ids));
         }
 
-        // Inform subscribers about changes in set of topics.
         let topics = self.topics_for_node(&node_id).await?;
         self.node_topics_watchers.update(&node_id, topics);
 
         Ok(())
     }
 
-    /// Re-evaluate the interested nodes of every topic this node holds.
-    ///
-    /// A topic's interested nodes are the nodes with both a record and the topic, so a node
-    /// tagged before its record existed joins that set when the record is written. Watchers only
-    /// notify on a real change.
     async fn refresh_topics_of(&self, node_id: &NodeId) -> Result<(), StoreError> {
         for topic in self.topics_for_node(node_id).await? {
             let node_ids = self
@@ -206,21 +150,15 @@ impl ThreadLocalActor for AddressBookActor {
         message: Self::Msg,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        // Note that critical storage failures will return an `ActorProcessingErr` and cause this
-        // actor to restart when supervised.
         match message {
             ToAddressBookActor::InsertNodeInfo(node_info, reply) => {
-                // Check signature of information. Is it authentic?
                 if let Err(err) = node_info.verify() {
                     let _ = reply.send(Err(err));
                     return Ok(());
                 }
 
-                // Overwrite any previously given information if it existed.
                 let result = state.store.insert_node_info_tx(node_info.clone()).await?;
 
-                // Inform subscribers about this update. This will only get notified if it really
-                // changed.
                 state
                     .node_watchers
                     .update(&node_info.node_id, Some(node_info.clone()));
@@ -229,19 +167,11 @@ impl ThreadLocalActor for AddressBookActor {
                 let _ = reply.send(Ok(result));
             },
             ToAddressBookActor::InsertTransportInfo(node_id, transport_info, reply) => {
-                // Check signature of information. Is it authentic?
                 if let Err(err) = transport_info.verify(&node_id) {
                     let _ = reply.send(Err(err));
                     return Ok(());
                 }
 
-                // Is there already an existing entry? Only replace it when information is newer
-                // (it's a simple "last write wins" CRDT based on a logical timestamp) handled
-                // inside of `update_transports`.
-                //
-                // If a node info already exists, only update the "transports" aspect of it and
-                // keep any other "local" configuration, otherwise create a new "default" node
-                // info.
                 let mut node_info = match state.store.node_info(&node_id).await? {
                     Some(current) => current,
                     None => NodeInfo::new(node_id),
@@ -258,8 +188,6 @@ impl ThreadLocalActor for AddressBookActor {
                     },
                 }
 
-                // Inform subscribers about this update. This will only get notified if it really
-                // changed.
                 state
                     .node_watchers
                     .update(&node_info.node_id, Some(node_info.clone()));
@@ -275,8 +203,6 @@ impl ThreadLocalActor for AddressBookActor {
                 let _ = reply.send(rx);
             },
             ToAddressBookActor::WatchTopic(topic, updates_only, reply) => {
-                // Since we don't know where this topic belongs to we need to check both stream
-                // types.
                 let node_ids: HashSet<NodeId> = state
                     .node_infos_by_topics(vec![topic])
                     .await?
@@ -416,20 +342,17 @@ mod tests {
             .await
             .unwrap();
 
-        // Insert new node info.
         let node_info = NodeInfo::new(args.verifying_key.clone());
         let result = call!(actor, ToAddressBookActor::InsertNodeInfo, node_info).unwrap();
         assert!(result.is_ok());
         assert!(result.unwrap());
 
-        // Overwriting node info should return "false".
         let mut node_info = NodeInfo::new(args.verifying_key.clone());
         node_info.bootstrap = true;
         let result = call!(actor, ToAddressBookActor::InsertNodeInfo, node_info).unwrap();
         assert!(result.is_ok());
         assert!(!result.unwrap());
 
-        // Bootstrap should be set to "true", as node info was still overwritten.
         let result = call!(
             actor,
             ToAddressBookActor::NodeInfo,
@@ -440,7 +363,6 @@ mod tests {
         assert!(result.bootstrap);
         assert!(result.transports().is_none());
 
-        // Inserting invalid node info should fail.
         let node_info = {
             NodeInfo {
                 node_id: args.verifying_key.clone(),
@@ -453,7 +375,7 @@ mod tests {
                         [],
                     ));
                     let mut transport_info = unsigned.sign(&args.signing_key.clone()).unwrap();
-                    transport_info.timestamp = 1234.into(); // Manipulate timestamp to make signature invalid
+                    transport_info.timestamp = 1234.into();
                     transport_info.into()
                 }),
                 metrics: NodeMetrics::default(),
@@ -463,7 +385,6 @@ mod tests {
         let result = call!(actor, ToAddressBookActor::InsertNodeInfo, node_info).unwrap();
         assert!(result.is_err());
 
-        // Inserting transport info should not overwrite "local" data.
         let mut node_info = NodeInfo::new(args.verifying_key.clone());
         node_info.bootstrap = true;
         let result = call!(actor, ToAddressBookActor::InsertNodeInfo, node_info).unwrap();
@@ -487,7 +408,6 @@ mod tests {
         .unwrap();
         assert!(result.is_ok());
 
-        // Even after insertion of new transport info, the "local" bootstrap config is still true.
         let result = call!(
             actor,
             ToAddressBookActor::NodeInfo,
@@ -497,10 +417,8 @@ mod tests {
         .expect("node info exists in store");
         assert!(result.bootstrap);
 
-        // Transport info was set.
         assert!(result.transports().is_some());
 
-        // Inserting invalid transport info should fail.
         let transport_info = {
             let mut unsigned = UnsignedTransportInfo::new();
             unsigned.add_addr(TransportAddress::from_iroh(
@@ -509,7 +427,7 @@ mod tests {
                 [],
             ));
             let mut transport_info = unsigned.sign(&args.signing_key.clone()).unwrap();
-            transport_info.timestamp = 1234.into(); // Manipulate timestamp to make signature invalid
+            transport_info.timestamp = 1234.into();
             transport_info
         };
         assert!(transport_info.verify(&args.verifying_key).is_err());
@@ -522,7 +440,6 @@ mod tests {
         .unwrap();
         assert!(result.is_err());
 
-        // Inserting new transport info just creates a "default" object.
         let signing_key = SigningKey::generate();
         let verifying_key = signing_key.verifying_key();
         let transport_info = {

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use futures_util::StreamExt;
 use murm_overlay::iroh_mdns::MdnsDiscoveryMode;
 use murm_overlay::test_utils::{TestCarrier, test_address_book_store};
@@ -10,10 +8,8 @@ use p2panda_core::SigningKey;
 async fn modular_api() {
     let signing_key = SigningKey::generate();
 
-    // Bind: the host's carrier owns the endpoint.
     let carrier = TestCarrier::bind(&signing_key, [42; 32], &Default::default()).await;
 
-    // Adopt: mount the overlay on it.
     let address_book = AddressBook::builder()
         .store(test_address_book_store().await)
         .spawn()
@@ -26,8 +22,6 @@ async fn modular_api() {
     )
     .spawn()
     .unwrap();
-
-    // Start the services.
 
     let _mdns = MdnsDiscovery::builder(address_book.clone(), endpoint.clone())
         .mode(MdnsDiscoveryMode::Active)
@@ -51,7 +45,6 @@ async fn modular_api() {
 
     tokio::spawn(async move {
         while let Some(_bytes) = rx.next().await {
-            // ...
         }
     });
 }

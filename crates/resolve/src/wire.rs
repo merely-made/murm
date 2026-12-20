@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The release-log session: a one-line request, then catch-up sync.
-//!
-//! `TopicLogSync` does not exchange its topic, so a holder that serves many
-//! logs on one protocol learns which log is wanted from a 34-byte request
-//! (magic, version, log key) and answers with one byte: held or not. Only a
-//! holder that holds the log goes on to sync. The request is advice, not
-//! authority; the reader's own policy decides what it keeps.
-
 use std::future::ready;
 use std::time::Duration;
 
@@ -28,27 +14,20 @@ use stickleback::{MunimentStore, OperationProcessor};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::Alpn;
 
-/// The protocol every carrier serves release logs under.
 pub const RELEASE_PROTOCOL: &str = "mere/release/v1";
-/// The message a holder's refusal to serve carries.
 pub const NOT_HELD: &str = "holder does not hold the log";
 
 const MAGIC: [u8; 2] = [b'R', 1];
 
-/// The generic release ALPN.
 pub fn release_alpn() -> Alpn {
     Alpn::new(RELEASE_PROTOCOL)
 }
 
-/// An ALPN whose name carries the log key, for carriers that discover holders
-/// by announced name (Reticulum). `mere/release/v1/<hex>` maps to the
-/// destination name `mere.release.v1.<hex>`.
 pub fn key_alpn(key: &[u8; 32]) -> Alpn {
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     Alpn::new(&format!("{RELEASE_PROTOCOL}/{hex}"))
 }
 
-/// A store holding edition logs, as a holder or a reader keeps them.
 pub type EditionStore<B = MemoryBackend> = MunimentStore<B, EditionExt>;
 pub(crate) type Processor<B = MemoryBackend> = OperationProcessor<B, EditionExt, EditionPolicy>;
 
@@ -66,8 +45,6 @@ async fn bounded<T>(
     }
 }
 
-/// The reader's side: ask for `key`, then pull what the holder sends through
-/// the reader's policy, which admits only that key's editions.
 pub struct ReadSession {
     pub(crate) key: [u8; 32],
     pub(crate) store: EditionStore,
@@ -107,15 +84,12 @@ impl StreamSession for ReadSession {
     }
 }
 
-/// A peer that serves the edition logs it holds and takes nothing in.
 pub struct Holder<B = MemoryBackend> {
     store: EditionStore<B>,
     processor: Processor<B>,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
-    /// A holder over `backend`, admitting any key's editions through
-    /// [`hold`](Self::hold).
     pub fn new(backend: B) -> Self {
         let store = EditionStore::new(backend);
         Self {
@@ -124,7 +98,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
         }
     }
 
-    /// Hold verified editions, oldest first. Returns how many were new.
     pub async fn hold(&self, editions: &[stickleback::edition::EditionOperation]) -> usize {
         let mut stored = 0;
         for edition in editions {
@@ -134,10 +107,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
         stored
     }
 
-    /// The verified chain held for `key`, or `None` when nothing is held.
-    ///
-    /// # Errors
-    /// The held operations do not verify as one log under the key.
     pub async fn chain(&self, key: &[u8; 32]) -> Result<Option<EditionChain>, EditionError> {
         let Ok(author) = VerifyingKey::from_bytes(key) else {
             return Ok(None);
@@ -152,7 +121,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
         verify_edition_chain(key, &operations, EditionLimits::default()).map(Some)
     }
 
-    /// Drop every held edition of `key`. Returns how many were removed.
     pub async fn forget(&self, key: &[u8; 32]) -> usize {
         let Ok(Some(held)) = self.chain(key).await else {
             return 0;
@@ -169,7 +137,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
         removed
     }
 
-    /// The session to hand a lane for one accepted stream.
     pub fn session(&self) -> HolderSession<B> {
         HolderSession {
             store: self.store.clone(),
@@ -177,7 +144,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
     }
 }
 
-/// The holder's side of one stream.
 pub struct HolderSession<B = MemoryBackend> {
     store: EditionStore<B>,
 }
@@ -204,12 +170,6 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
-    /// Answer a request for `key` already read off the stream: reply held or
-    /// not, then sync. `allowed` false answers not held whatever the store has,
-    /// so a holder that serves only logs it agreed to hold can gate here.
-    ///
-    /// # Errors
-    /// The stream failed or the sync did not finish.
     pub async fn serve_key<St>(
         self,
         mut stream: St,

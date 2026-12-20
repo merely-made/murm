@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::time::Duration;
 
 use identity::{IdentityProvider, InMemoryProvider};
@@ -49,8 +43,6 @@ async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
             .unwrap();
         a_lane.author_dispatch(&welcome).await.unwrap();
 
-        // A carrier can offer a correctly signed operation for another group.
-        // Eidetic's receiver refuses it before any durable key is written.
         let body = b"wrong group";
         let header = Header::builder().body(body).build(
             &SigningKey::from_bytes(&[0xcc; 32]),

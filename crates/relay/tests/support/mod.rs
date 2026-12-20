@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A pool, its rule, identities and limits shared by the relay's carrier
-//! tests, and the two ends of a client's stream to a recipient: an outer
-//! session through the relay, and Noise end to end inside it.
-
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -44,8 +37,6 @@ pub fn alpn(bytes: &[u8]) -> Alpn {
     Alpn::from_bytes(bytes.to_vec())
 }
 
-/// The pool's rule. A leg whose carrier proves no peer (Reticulum) admits
-/// on the secure channel alone, so it cannot require a carrier identity.
 pub fn policy(require_transport_identity: bool) -> LocalNetworkPolicy {
     let mut policy = LocalNetworkPolicy::closed(NetworkId(POOL));
     policy.accepted_profiles = vec![ProfileRef {
@@ -118,8 +109,6 @@ pub fn flow() -> FlowLimits {
     }
 }
 
-/// Setup limits wide enough for a Reticulum dial on the target leg, which
-/// runs inside the entry session's setup.
 pub fn setup() -> SetupLimits {
     SetupLimits {
         timeout: Duration::from_secs(30),
@@ -137,8 +126,6 @@ pub fn grant() -> RelayGrant {
     }
 }
 
-/// Run Noise end to end as the client inside the relayed stream, expecting
-/// the recipient to prove `recipient`'s key.
 pub async fn inner_initiator<S: AsyncRead + AsyncWrite + Unpin>(
     outer: S,
     client: u8,
@@ -157,8 +144,6 @@ pub async fn inner_initiator<S: AsyncRead + AsyncWrite + Unpin>(
     stream
 }
 
-/// Run Noise end to end as the recipient, expecting `client`'s key, then
-/// echo every byte until the client closes.
 pub async fn echo<S: AsyncRead + AsyncWrite + Unpin>(outer: S, recipient: u8, client: u8) {
     let policy = ServiceSecurityPolicy::noise(
         alpn(RECIPIENT_PROTOCOL),
@@ -186,7 +171,6 @@ pub async fn echo<S: AsyncRead + AsyncWrite + Unpin>(outer: S, recipient: u8, cl
     let _ = stream.shutdown().await;
 }
 
-/// Write `payload` and read it back.
 pub async fn round_trip<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, payload: &[u8]) {
     stream.write_all(payload).await.unwrap();
     stream.flush().await.unwrap();

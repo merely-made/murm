@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`OutriderCarrier`]: an [`LxmfCarrier`] backed by outrider over a retinue endpoint.
-//!
-//! The endpoint is the LXMF identity's own. The carrier registers `lxmf.delivery` on
-//! it, reads its announcements to learn correspondents, and accepts its Resource
-//! sessions to receive, so nothing else may read either.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,33 +19,21 @@ use super::carrier::{
 };
 use crate::adapter::AdapterError;
 
-/// Messages from a source not yet heard announcing, held at once. Past it the oldest goes.
 const HELD_MESSAGES: usize = 16;
 
-/// Correspondents' delivery announces kept at once. Past it the least recently heard goes.
 const HEARD_ANNOUNCES: usize = 4096;
 
-/// Received messages waiting for the adapter to take them.
 const INBOUND_QUEUE: usize = 64;
 
-/// What an [`OutriderCarrier`] is set to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutriderOptions {
-    /// The display name this identity's announce carries.
     pub display_name: Option<String>,
-    /// The stamp cost this identity's announce asks of a sender, and enforces. `None`
-    /// asks none.
     pub stamp_cost: Option<f64>,
-    /// Tries a stamp search makes for a correspondent that asks one, before the send fails.
     pub stamp_attempts: u64,
-    /// How long a send waits for a correspondent's announce it has not heard, after asking
-    /// the network for its path.
     pub announce_wait: Duration,
 }
 
 impl Default for OutriderOptions {
-    /// No name, no stamp asked, 2^20 stamp tries (sixteen times the expected count at a
-    /// cost of 16), and 30 s for an unheard correspondent.
     fn default() -> Self {
         Self {
             display_name: None,
@@ -68,7 +44,6 @@ impl Default for OutriderOptions {
     }
 }
 
-/// An [`LxmfCarrier`] backed by outrider: direct delivery over a retinue endpoint.
 pub struct OutriderCarrier {
     shared: Arc<Shared>,
     inbound: AsyncMutex<mpsc::Receiver<ReceivedLxmf>>,
@@ -91,14 +66,6 @@ struct Shared {
 }
 
 impl OutriderCarrier {
-    /// Register `lxmf.delivery` for `identity` on `endpoint`, announce it once, and start
-    /// learning correspondents and receiving.
-    ///
-    /// # Errors
-    ///
-    /// [`AdapterError::Backend`] when `identity` is not the one `endpoint` was built from,
-    /// the stamp cost is not a finite number, the announce cannot be encoded, or there is
-    /// no tokio runtime to run on.
     pub fn start(
         endpoint: Arc<Endpoint>,
         identity: PrivateIdentity,
@@ -149,11 +116,6 @@ impl OutriderCarrier {
         })
     }
 
-    /// Announce this identity's delivery destination again.
-    ///
-    /// # Errors
-    ///
-    /// [`AdapterError::Backend`] when the announce cannot be encoded.
     pub fn announce(&self) -> Result<(), AdapterError> {
         announce_delivery(&self.shared.endpoint, &self.shared.announce).map_err(backend)
     }
@@ -187,8 +149,6 @@ impl LxmfCarrier for OutriderCarrier {
     async fn send(&self, message: OutgoingLxmf) -> Result<SentLxmf, AdapterError> {
         let peer = self.shared.peer(message.destination).await?;
         let payload = LxmfPayload::text(message.timestamp, message.title, message.content);
-        // The seed only spreads a search's starting points; a message id is unique to its
-        // sender, so zero serves.
         let receipt = send_direct_stamped(
             &self.shared.endpoint,
             &self.shared.identity,
@@ -218,13 +178,10 @@ impl LxmfCarrier for OutriderCarrier {
 }
 
 impl Shared {
-    /// The announce of the correspondent at `destination`, asking the network for its path
-    /// and waiting for it when it has not been heard.
     async fn peer(&self, destination: LxmfDestination) -> Result<PeerAnnounce, AdapterError> {
         let deadline = tokio::time::Instant::now() + self.announce_wait;
         let mut asked = false;
         loop {
-            // Made before the look, so an announce heard in between still wakes it.
             let changed = self.heard_changed.notified();
             if let Some(peer) = lock(&self.heard).get(&destination) {
                 return Ok(peer.clone());
@@ -240,8 +197,6 @@ impl Shared {
         }
     }
 
-    /// Keep a correspondent's delivery announce, forgetting the least recently heard past
-    /// the bound.
     fn hear(&self, announce: PeerAnnounce) {
         let mut heard = lock(&self.heard);
         let source = *announce.destination.as_bytes();
@@ -259,8 +214,6 @@ impl Shared {
         self.heard_changed.notify_waiters();
     }
 
-    /// Hold a message whose source has not announced, then release whatever its source's
-    /// announce, if it came meanwhile, now verifies.
     fn hold(&self, received: ReceivedDirect) -> Vec<ReceivedLxmf> {
         let source = received.message.source;
         {
@@ -273,7 +226,6 @@ impl Shared {
         self.release(source)
     }
 
-    /// The held messages from `source` that its announce now verifies and that are new.
     fn release(&self, source: LxmfDestination) -> Vec<ReceivedLxmf> {
         let ready = {
             let mut held = lock(&self.held);
@@ -301,9 +253,6 @@ impl Shared {
         released
     }
 
-    /// Receive one accepted link's message. A message outrider refuses (a resend, a bad
-    /// signature, a short stamp, another destination) was dropped there, proved or not as
-    /// stock would, and yields nothing.
     async fn receive_link(&self, accepted: AcceptedResource) -> Vec<ReceivedLxmf> {
         let Ok(arrived) = receive_direct_with_stamp_cost(
             &self.endpoint,
@@ -323,7 +272,6 @@ impl Shared {
     }
 }
 
-/// Learn correspondents from the endpoint's announces, releasing what each one verifies.
 async fn watch_announces(shared: Arc<Shared>, inbound: mpsc::Sender<ReceivedLxmf>) {
     while let Ok(heard) = shared.endpoint.next_announcement().await {
         if heard.destination != delivery_destination(&heard.identity) {
@@ -339,8 +287,6 @@ async fn watch_announces(shared: Arc<Shared>, inbound: mpsc::Sender<ReceivedLxmf
     }
 }
 
-/// Receive every link the endpoint accepts, each in a task of its own, so one that stalls
-/// holds only itself.
 async fn accept_links(shared: Arc<Shared>, inbound: mpsc::Sender<ReceivedLxmf>) {
     let mut receiving = JoinSet::new();
     loop {

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{Lease, PreparedStream, StreamKind};
 use std::io;
 use std::pin::Pin;
@@ -152,8 +146,6 @@ impl<S: AsyncRead + Unpin> AsyncRead for BudgetIo<S> {
             state.close(2);
             return Poll::Ready(Err(limit()));
         }
-        // Never deliver a complete unchecked prefix to a decoder. In particular,
-        // an oversized Noise frame is refused before NoiseStream allocates it.
         let cap = buf
             .remaining()
             .min(this.read.cap(this.format.prefix()))
@@ -174,8 +166,6 @@ impl<S: AsyncRead + Unpin> AsyncRead for BudgetIo<S> {
                     state.close(2);
                     return Poll::Ready(Err(error));
                 }
-                // Reserve the declared body against the remaining byte budget
-                // before releasing its prefix to an allocating decoder.
                 if this.read.body_remaining > state.limits.max_read_bytes - usage.read {
                     state.close(2);
                     return Poll::Ready(Err(limit()));

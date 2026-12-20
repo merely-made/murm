@@ -1,14 +1,9 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Formatting, conversion and connectivity status utilities.
 use std::net::{IpAddr, SocketAddr};
 
 use p2panda_core::Topic;
 
 use crate::NodeId;
 
-/// Returns a displayable string representing the underlying value in a short format, easy to read
-/// during debugging and logging.
 pub trait ShortFormat {
     fn fmt_short(&self) -> String;
 }
@@ -60,20 +55,12 @@ impl ShortFormat for Vec<iroh_base::EndpointId> {
     }
 }
 
-/// Connectivity status derived from a given IP address.
-///
-/// Defines whether a node appears to be locally-reachable (on the host machine or via WLAN) or
-/// globally-reachable (via the internet). This is not a guarantee of the overall node connectivity
-/// status but a best-guess based on the provided IP address.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ConnectivityStatus {
-    /// The IP address is neither link-local, loopback nor global.
     Other,
 
-    /// The IP address is link-local or loopback.
     Local,
 
-    /// The IP address appears to be globally reachable.
     Global,
 }
 
@@ -83,8 +70,6 @@ impl ConnectivityStatus {
     }
 }
 
-/// Parse a `SocketAddr` and return the best approximation of the connectivity status based on the
-/// IP address.
 pub fn connectivity_status(addr: &SocketAddr) -> ConnectivityStatus {
     match addr.ip() {
         IpAddr::V4(ip) => {
@@ -112,17 +97,14 @@ pub fn connectivity_status(addr: &SocketAddr) -> ConnectivityStatus {
     }
 }
 
-/// Converts an `iroh` public key type to the `p2panda-core` implementation.
 pub fn to_verifying_key(key: iroh_base::PublicKey) -> p2panda_core::VerifyingKey {
     p2panda_core::VerifyingKey::from_bytes(key.as_bytes()).expect("already validated public key")
 }
 
-/// Converts a `p2panda-core` verifying key to the "iroh" type.
 pub fn from_verifying_key(key: p2panda_core::VerifyingKey) -> iroh_base::PublicKey {
     iroh_base::PublicKey::from_bytes(key.as_bytes()).expect("already validated public key")
 }
 
-/// Converts a `p2panda-core` signing key to the "iroh" type.
 pub fn from_signing_key(key: p2panda_core::SigningKey) -> iroh_base::SecretKey {
     iroh_base::SecretKey::from_bytes(key.as_bytes())
 }

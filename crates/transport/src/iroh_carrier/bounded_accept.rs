@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Per-ALPN accept queues, unbounded or bounded, shared by both iroh carriers.
-
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex as StdMutex,
@@ -35,17 +27,11 @@ impl AcceptReceiver {
     }
 }
 
-/// Observed pending/queued capacity for one opt-in ALPN. Pending includes peers
-/// which have not opened their first stream; both phases share the same permits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoundedAcceptStats {
-    /// Configured pending plus queued session ceiling.
     pub limit: usize,
-    /// Current pending or queued sessions, excluding dequeued service work.
     pub pending: usize,
-    /// Highest observed pending count.
     pub peak_pending: usize,
-    /// Connections refused because all queue reservations were held.
     pub refused: usize,
 }
 
@@ -57,14 +43,12 @@ struct State {
     limit: usize,
 }
 
-/// A read-only observation handle. Closing a route remains a transport-owner action.
 #[derive(Clone, Debug)]
 pub struct BoundedAcceptHandle {
     state: Arc<State>,
 }
 
 impl BoundedAcceptHandle {
-    /// Read a momentary queue observation.
     pub fn stats(&self) -> BoundedAcceptStats {
         BoundedAcceptStats {
             limit: self.state.limit,
@@ -75,7 +59,6 @@ impl BoundedAcceptHandle {
     }
 }
 
-/// The handler a bounded route registers on the endpoint.
 #[derive(Clone, Debug)]
 pub(crate) struct BoundedHandler {
     tx: mpsc::Sender<QueuedStream>,
@@ -136,14 +119,12 @@ impl ProtocolHandler for BoundedHandler {
     }
 }
 
-/// The accept queues of one transport, keyed by service ALPN.
 #[derive(Clone, Default)]
 pub(crate) struct AcceptQueues {
     queues: Arc<StdMutex<HashMap<Alpn, Arc<Mutex<AcceptReceiver>>>>>,
 }
 
 impl AcceptQueues {
-    /// Open an unbounded queue for `alpn` and return its handler.
     pub(crate) fn unbounded(&self, alpn: &Alpn, local_peer: PeerID) -> StreamQueueHandler {
         let (tx, rx) = mpsc::unbounded_channel();
         self.queues.lock().unwrap().insert(
@@ -157,9 +138,6 @@ impl AcceptQueues {
         }
     }
 
-    /// Open a bounded queue for `alpn`, refusing a profile out of range or an
-    /// ALPN already queued. The caller registers the handler, and removes the
-    /// queue if that fails.
     pub(crate) fn bounded(
         &self,
         alpn: &Alpn,
@@ -203,12 +181,10 @@ impl AcceptQueues {
         Ok((handler, BoundedAcceptHandle { state }))
     }
 
-    /// Drop `alpn`'s queue, releasing queued streams.
     pub(crate) fn remove(&self, alpn: &Alpn) {
         self.queues.lock().unwrap().remove(alpn);
     }
 
-    /// The next stream queued for `alpn`, with its carrier-observed arrival.
     pub(crate) async fn recv(
         &self,
         alpn: Alpn,

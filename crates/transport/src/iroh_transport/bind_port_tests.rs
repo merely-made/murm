@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A fixed bind port: kept across a restart, and a taken port is an error.
-
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, UdpSocket};
 
@@ -13,7 +5,6 @@ use super::tests::make_inputs;
 use super::*;
 use crate::BindIps;
 
-/// A UDP port free on loopback right now.
 fn free_port() -> u16 {
     UdpSocket::bind("127.0.0.1:0")
         .unwrap()
@@ -45,7 +36,6 @@ async fn a_fixed_port_is_the_listen_port_on_both_families() {
     let transport = bind_on(51, Some(port)).await.expect("bind");
     let sockets = transport.bound_sockets();
     assert!(sockets.iter().any(SocketAddr::is_ipv4));
-    // IPv6 exactly where this host has it; without it the bind is IPv4 alone.
     assert_eq!(
         sockets.iter().any(SocketAddr::is_ipv6),
         BindIps::LOOPBACK.v6_available()
@@ -71,8 +61,6 @@ async fn a_restart_on_the_same_port_keeps_the_address() {
     let before = first.endpoint_addr().await.unwrap();
     first.close().await.unwrap();
     drop(first);
-    // iroh frees its sockets asynchronously once the last endpoint clone
-    // drops; a rebind can race that for about 100 ms.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     let second = loop {
         match bind_on(53, Some(port)).await {

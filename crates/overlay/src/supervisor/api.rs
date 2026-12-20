@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::sync::Arc;
 
 use ractor::thread_local::{ThreadLocalActor, ThreadLocalActorSpawner};
@@ -12,31 +10,6 @@ use crate::supervisor::actor::{SupervisorActor, SupervisorActorArgs, ToSuperviso
 use crate::supervisor::builder::Builder;
 use crate::supervisor::traits::ChildActor;
 
-/// Monitor system with supervisors and restart modules on critical failure.
-///
-/// ## Example
-///
-/// ```rust
-/// # use std::error::Error;
-/// #
-/// # #[tokio::main]
-/// # async fn main() -> Result<(), Box<dyn Error>> {
-/// # use murm_overlay::{Discovery, Supervisor, AddressBook};
-/// # use murm_overlay::test_utils::{TestEndpoint, test_address_book_store};
-/// # let address_book = AddressBook::builder().store(test_address_book_store().await).spawn().await?;
-/// # let endpoint = TestEndpoint::builder(address_book.clone())
-/// #     .spawn()
-/// #     .await?;
-/// let supervisor = Supervisor::builder()
-///     .spawn()
-///     .await?;
-///
-/// // Discovery service is now supervised and will restart automatically on failure.
-/// let discovery = Discovery::builder(address_book, endpoint).spawn_linked(&supervisor).await?;
-/// #
-/// # Ok(())
-/// # }
-/// ```
 #[derive(Clone)]
 pub struct Supervisor {
     args: SupervisorActorArgs,
@@ -96,12 +69,10 @@ impl ChildActor for Supervisor {
         thread_pool: ThreadLocalActorSpawner,
     ) -> ChildActorFut<'_> {
         Box::pin(async move {
-            // Spawn our actor as a child of the supervisor.
             let (actor_ref, _) =
                 SupervisorActor::spawn_linked(None, self.args.clone(), supervisor, thread_pool)
                     .await?;
 
-            // Update the reference to inner actor, we need this to send messages to it.
             let mut inner = self.inner.write().await;
             inner.actor_ref.replace(actor_ref.clone());
 
@@ -112,11 +83,9 @@ impl ChildActor for Supervisor {
 
 #[derive(Debug, Error)]
 pub enum SupervisorError {
-    /// Spawning the internal actor failed.
     #[error(transparent)]
     ActorSpawn(#[from] ractor::SpawnErr),
 
-    /// Messaging with internal actor via RPC failed.
     #[error(transparent)]
     ActorRpc(#[from] Box<ractor::RactorErr<ToSupervisorActor>>),
 }

@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`IrohCarrier`]: `IrohTransport` as the overlay's [`Carrier`].
-//!
-//! A newtype because neither the trait (`murm-overlay`) nor the type
-//! (`mere-transport`) is this crate's (murm_under_p2mere D14).
-
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -26,16 +15,10 @@ use p2panda_core::Signature;
 use tokio_stream::wrappers::BroadcastStream;
 use transport::{ConnectionOutcome, IrohTransport};
 
-/// The overlay's view of an [`IrohTransport`]: it registers and dials the
-/// exact, already-salted ALPNs the overlay hands it, and its connection
-/// outcomes feed the overlay's address book (decision 8).
 #[derive(Clone, Debug)]
 pub struct IrohCarrier(pub Arc<IrohTransport>);
 
 impl IrohCarrier {
-    /// Signs the overlay's address records with the key the transport's
-    /// endpoint already holds (decision 2). Once the transport is gone it
-    /// signs nothing, and no record is made.
     pub fn signer(&self) -> Signer {
         let signer = self.0.address_signer();
         Arc::new(move |bytes| {
@@ -85,7 +68,6 @@ impl Carrier for IrohCarrier {
     }
 }
 
-/// The carrier's record as the overlay reads it.
 fn report(outcome: &ConnectionOutcome) -> Option<ConnectionReport> {
     Some(ConnectionReport {
         node_id: NodeId::from_bytes(&outcome.peer.to_bytes()).ok()?,
@@ -101,7 +83,6 @@ fn report(outcome: &ConnectionOutcome) -> Option<ConnectionReport> {
     })
 }
 
-/// An overlay protocol handler, as the carrier's table takes one.
 #[derive(Debug)]
 struct Mounted(Box<dyn DynProtocolHandler>);
 

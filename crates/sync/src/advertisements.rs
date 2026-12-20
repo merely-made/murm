@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MPL-2.0
-//! Bounded opaque advertisements on a host-selected gossip topic. Applications
-//! verify authorship, scope, expiry and permissions. Topics are not subject tags.
 use crate::Gossip;
 use murm_overlay::gossip::GossipHandle;
 use p2panda_core::Topic;
@@ -30,9 +27,6 @@ pub struct Advertisements {
     task: tokio::task::JoinHandle<()>,
 }
 impl Advertisements {
-    /// Reuse an existing transport's gossip. The caller explicitly chooses the
-    /// rendezvous and public or protected disclosure policy. Confidential topics
-    /// must be unpredictable; knowing a topic supplies no application authority.
     pub async fn join(
         gossip: Gossip,
         topic: [u8; 32],
@@ -83,9 +77,6 @@ impl Advertisements {
         if bytes.is_empty() || bytes.len() > self.limits.max_bytes {
             return Err("advertisement byte ceiling".into());
         }
-        // Fresh transport nonce lets a still-valid signed hint be repeated after
-        // its first copy arrived before authority/history, or before a peer joined.
-        // Application sequence numbers and expiry still reject replayed content.
         let mut frame = b"MAD1".to_vec();
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;

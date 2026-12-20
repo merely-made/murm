@@ -9,7 +9,6 @@ description = "Resolve a knot:// release-log address to a verified edition chain
 publish = false
 
 [features]
-# Each carrier adapter is opt-in. Memory and Noise-over-TCP need nothing more.
 p2panda = []
 reticulum = ["transport/reticulum"]
 

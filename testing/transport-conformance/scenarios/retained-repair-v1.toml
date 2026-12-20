@@ -1,6 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# SPDX-License-Identifier: MPL-2.0
-# Authored prototype inputs. These are design experiments, not qualification vectors.
 schema = "transport-conformance.simulation-experiments/v1"
 id = "retained-repair-frontier-v1"
 assumptions = [

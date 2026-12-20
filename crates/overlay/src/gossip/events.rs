@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashSet;
 
 use p2panda_core::Topic;

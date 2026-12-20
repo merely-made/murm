@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
@@ -18,7 +12,6 @@ import net.fec.openrq.OpenRQ;
 import net.fec.openrq.Parsed;
 import net.fec.openrq.parameters.FECParameters;
 
-/** Independent OpenRQ peer for the bounded, single-symbol Al=1/N=1 profile. */
 public final class OpenRqPeer {
     private static final int MAX_REQUEST = 512 * 1024;
     private static final int MAX_PACKETS = 1024;
@@ -59,7 +52,7 @@ public final class OpenRqPeer {
         ByteBuffer fields = ByteBuffer.wrap(oti);
         long transferLength = 0;
         for (int index = 0; index < 5; index++) transferLength = (transferLength << 8) | u8(fields);
-        u8(fields); // RFC6330 reserved octet is ignored by OpenRQ.
+        u8(fields);
         int symbolSize = u16(fields);
         int sourceBlocks = u8(fields);
         int subBlocks = u16(fields);
@@ -99,7 +92,6 @@ public final class OpenRqPeer {
             }
         }
         require(!input.hasRemaining(), "trailing request bytes");
-        // Every allocation/work bound and every packet is checked before entering the codec.
         Parsed<FECParameters> parsed = FECParameters.parse(oti);
         require(parsed.isValid(), "OpenRQ rejected OTI: " + parsed.failureReason());
         FECParameters parameters = parsed.value();
@@ -118,7 +110,6 @@ public final class OpenRqPeer {
                 require(encoded.remaining() <= symbolSize, "OpenRQ emitted oversized symbol");
                 byte[] symbol = new byte[symbolSize];
                 encoded.get(symbol, 0, encoded.remaining());
-                // OpenRQ permits omitted final-source padding; this profile emits complete T bytes.
                 wire.writeShort(4 + symbolSize);
                 wire.write(id);
                 wire.write(symbol);

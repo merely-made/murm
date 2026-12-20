@@ -1,15 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use ed25519_dalek::VerifyingKey;
 use raptorq::{EncodingPacket, ObjectTransmissionInformation, PayloadId};
 
 use crate::{Error, MAX_ESI, MAX_OBJECT_OCTETS};
 
-/// Caller-selected namespace and signing authority. No public fixture key is built in.
 #[derive(Clone, Debug)]
 pub struct Profile {
     pub namespace: [u8; 32],
@@ -70,7 +63,6 @@ impl Profile {
     }
 }
 
-/// The existing v1 wire profile's bounded OTI, shared with byte-level consumers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Oti {
     pub transfer_length: u64,

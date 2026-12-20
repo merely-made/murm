@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::{HashMap, HashSet};
 
 use iroh_gossip::DeliveryScope as IrohDeliveryScope;
@@ -20,14 +18,8 @@ use crate::iroh_endpoint::CarrierHandle;
 use crate::utils::{ShortFormat, from_verifying_key};
 
 pub enum ToGossipManager {
-    /// Accept incoming "gossip protocol" connection requests.
     RegisterProtocol,
 
-    /// Subscribe to the given topic, using the given nodes as gossip bootstrap nodes.
-    ///
-    /// Two senders are returned: 1) a sender _into_ the gossip overlay, 2) a sender _out of_ the
-    /// gossip overlay. The reason we return the second sender is because it's a broadcast channel
-    /// and we need the sender in order to produce receivers by calling `.subscribe()`.
     Subscribe(
         Topic,
         Vec<NodeId>,
@@ -35,34 +27,26 @@ pub enum ToGossipManager {
         RpcReplyPort<(mpsc::Sender<Vec<u8>>, broadcast::Sender<Vec<u8>>)>,
     ),
 
-    /// Unsubscribe from the given topic.
     Unsubscribe(Topic),
 
-    /// Join a set of nodes on the given gossip topic.
-    ///
-    /// This event requires a prior subscription to the topic via the `ToGossip::Subscribe`.
     JoinNodes(Topic, Vec<NodeId>),
 
-    /// Joined a topic by connecting to the given nodes.
     Joined {
         topic: Topic,
         nodes: Vec<NodeId>,
         session_id: ActorId,
     },
 
-    /// Gained a new, direct neighbor in the gossip overlay.
     NeighborUp {
         node_id: NodeId,
         session_id: ActorId,
     },
 
-    /// Lost a direct neighbor in the gossip overlay.
     NeighborDown {
         node_id: NodeId,
         session_id: ActorId,
     },
 
-    /// Received a message from the gossip overlay.
     ReceivedMessage {
         bytes: Vec<u8>,
         #[allow(unused)]
@@ -73,25 +57,18 @@ pub enum ToGossipManager {
         session_id: ActorId,
     },
 
-    /// Subscribe to system events.
     Events(RpcReplyPort<broadcast::Receiver<GossipEvent>>),
 
-    /// Subscribe to future system events and return the topic's current direct
-    /// neighbours from the same actor turn.
     EventsWithNeighbours(
         Topic,
         RpcReplyPort<(broadcast::Receiver<GossipEvent>, HashSet<NodeId>)>,
     ),
 
-    /// Gracefully shut down the gossip actor, cleaning up connection state.
     Shutdown,
 }
 
-/// Mapping of topic to the associated sender channels for getting messages into and out of the
-/// gossip overlay.
 type GossipSenders = HashMap<Topic, (mpsc::Sender<Vec<u8>>, broadcast::Sender<Vec<u8>>)>;
 
-/// Actor references and channels for gossip sessions.
 #[derive(Default)]
 pub struct Sessions {
     pub sessions_by_actor_id: HashMap<ActorId, Topic>,
@@ -152,10 +129,8 @@ impl ThreadLocalActor for GossipManager {
         let neighbours = HashMap::new();
         let (events_tx, _) = broadcast::channel(64);
 
-        // Gossip "worker" actors are all spawned in a dedicated thread.
         let pool = ThreadLocalActorSpawner::new();
 
-        // Automatically register gossip ALPN after actor started.
         myself.send_message(ToGossipManager::RegisterProtocol)?;
 
         Ok(GossipManagerState {
@@ -188,26 +163,17 @@ impl ThreadLocalActor for GossipManager {
                 );
             },
             ToGossipManager::Subscribe(topic, nodes, reply) => {
-                // Channel to receive messages from the user (to the gossip overlay).
                 let (to_gossip_tx, to_gossip_rx) = mpsc::channel(128);
 
-                // Channel to receive messages from the gossip overlay (to the user).
-                //
-                // NOTE: We ignore `from_gossip_rx` because it will be created in the subscription
-                // actor as required by calling `.subscribe()` on the sender.
                 let (from_gossip_tx, _from_gossip_rx) = broadcast::channel(128);
 
-                // Oneshot channel to notify the session sender(s) that the overlay has been
-                // joined.
                 let (gossip_joined_tx, gossip_joined_rx) = oneshot::channel();
 
-                // Convert p2panda public keys to iroh endpoint ids.
                 let nodes = nodes
                     .iter()
                     .map(|key: &NodeId| from_verifying_key(*key))
                     .collect();
 
-                // Subscribe to the gossip topic (without waiting for a connection).
                 let subscription = state
                     .gossip
                     .as_ref()
@@ -215,7 +181,6 @@ impl ThreadLocalActor for GossipManager {
                     .subscribe(topic.into(), nodes)
                     .await?;
 
-                // Spawn the session actor with the gossip topic subscription.
                 let (gossip_session_actor, _) = GossipSession::spawn_linked(
                     None,
                     (
@@ -233,26 +198,22 @@ impl ThreadLocalActor for GossipManager {
                 )
                 .await?;
 
-                // Associate the session actor id with the topic.
                 let gossip_session_actor_id = gossip_session_actor.get_id();
                 state
                     .sessions
                     .sessions_by_actor_id
                     .insert(gossip_session_actor_id, topic);
 
-                // Associate the topic with the session actor.
                 state
                     .sessions
                     .sessions_by_topic
                     .insert(topic, gossip_session_actor);
 
-                // Associate the session actor with the gossip joined sender.
                 state
                     .sessions
                     .gossip_joined_senders
                     .insert(gossip_session_actor_id, gossip_joined_tx);
 
-                // Associate the topic with the senders to and from gossip.
                 state
                     .sessions
                     .gossip_senders
@@ -263,7 +224,6 @@ impl ThreadLocalActor for GossipManager {
                     .add_topic(state.my_node_id, topic)
                     .await?;
 
-                // Return sender / receiver pair to the user.
                 let _ = reply.send((to_gossip_tx, from_gossip_tx));
             },
             ToGossipManager::Unsubscribe(topic) => {
@@ -273,13 +233,11 @@ impl ThreadLocalActor for GossipManager {
                     "unsubscribe from gossip topic"
                 );
 
-                // Stop the session associated with this topic.
                 if let Some(actor) = state.sessions.sessions_by_topic.get(&topic) {
                     let actor_id = actor.get_id();
 
                     actor.stop(Some("received unsubscribe request".to_string()));
 
-                    // Drop all state associated with the terminated gossip session.
                     state.drop_topic_state(&actor_id, &topic);
                 }
 
@@ -291,7 +249,6 @@ impl ThreadLocalActor for GossipManager {
                 let _ = state.events_tx.send(GossipEvent::Left { topic });
             },
             ToGossipManager::JoinNodes(topic, nodes) => {
-                // Convert p2panda public keys to iroh endpoint ids.
                 let nodes: Vec<iroh::EndpointId> = nodes
                     .iter()
                     .map(|key: &NodeId| from_verifying_key(*key))
@@ -303,7 +260,6 @@ impl ThreadLocalActor for GossipManager {
             },
             ToGossipManager::ReceivedMessage { bytes, topic, .. } => {
                 if let Some((_, from_gossip_tx)) = state.sessions.gossip_senders.get(&topic) {
-                    // Only forward the received message if there are active subscribers.
                     if from_gossip_tx.receiver_count() > 0 && from_gossip_tx.send(bytes).is_err() {
                         warn!(topic = %topic.fmt_short(), "failed to forward gossip message to subscribers");
                     }
@@ -316,7 +272,6 @@ impl ThreadLocalActor for GossipManager {
             } => {
                 debug!(topic = %topic.fmt_short(), nodes = %nodes.fmt_short(), "joined topic");
 
-                // Inform the gossip sender actor that the overlay has been joined.
                 if let Some(gossip_joined_tx) =
                     state.sessions.gossip_joined_senders.remove(&session_id)
                     && gossip_joined_tx.send(()).is_err()
@@ -405,16 +360,6 @@ impl ThreadLocalActor for GossipManager {
                 }
             },
             SupervisionEvent::ActorFailed(actor, panic_msg) => {
-                // NOTE: We do not respawn the session if it fails. Instead, we simply drop the
-                // gossip message sender to the user. The user is expected to handle the error on
-                // the receiver and resubscribe to the topic if they wish.
-                //
-                // TODO: We rather want to handle the resubscribe internally. If the root gossip
-                // actor holds a clone of `to_network_rx` and `from_network_tx` then it's possible
-                // to spawn a replacement for the failed session (while maintaining the original
-                // channels established for message passing with the user). After some threshold
-                // number of failures in a given timespan we drop the channels completely and
-                // return an error to the user.
 
                 let actor_id = actor.get_id();
                 if let Some(topic) = state.sessions.sessions_by_actor_id.remove(&actor_id) {
@@ -424,7 +369,6 @@ impl ThreadLocalActor for GossipManager {
                         "gossip session failed: {panic_msg:#?}",
                     );
 
-                    // Drop all state associated with the failed gossip session.
                     state.drop_topic_state(&actor_id, &topic);
                 }
             },

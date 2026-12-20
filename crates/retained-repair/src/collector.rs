@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::{
     Error, ExpiryReport, MAX_EPOCH_DECODE_WORK, MAX_OBJECTS, MAX_RETAINED_ORIGINAL_OCTETS,
     MAX_SYMBOLS_PER_OBJECT, ObjectMetadata, Profile, check_clock, wire,
@@ -40,7 +34,6 @@ struct State {
     recovered: Option<RecoveredObject>,
 }
 
-/// Dynamic state learned only from signed manifests, with four bounded coding objects.
 pub struct Collector {
     profile: Profile,
     now: Option<u32>,
@@ -107,7 +100,6 @@ impl Collector {
         if self.now != Some(now) {
             return Err(Error::AdvanceRequired);
         }
-        // Bounded borrowed envelope + signature first; no untrusted OTI allocates a decoder.
         match wire::verify(bytes, &self.profile.namespace, &self.profile.authority)? {
             AuthenticatedFrame::Manifest(manifest) => self.manifest(now, manifest),
             AuthenticatedFrame::Symbol {

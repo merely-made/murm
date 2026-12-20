@@ -1,11 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Gossip session actor.
-//!
-//! This actor is responsible for supervising a gossip session over a single topic; a separate
-//! instance is spawned for each subscribed topic. The actor waits for the topic to be joined and
-//! then spawns sender and receiver actors. It receives gossip events from the receiver and
-//! forwards them up the chain to the main gossip orchestration actor.
 use std::time::Duration;
 
 use iroh_gossip::{Event as IrohEvent, GossipTopic as IrohGossipTopic};
@@ -26,13 +18,10 @@ use crate::gossip::actors::sender::{GossipSender, ToGossipSender};
 use crate::utils::{ShortFormat, to_verifying_key};
 
 pub enum ToGossipSession {
-    /// An event received from the gossip overlay.
     ProcessEvent(IrohEvent),
 
-    /// Joined the gossip overlay with the given nodes as direct neighbors.
     ProcessJoined(Vec<iroh::EndpointId>),
 
-    /// Join the given set of nodes.
     JoinNodes(Vec<iroh::EndpointId>),
 }
 
@@ -99,8 +88,6 @@ impl ThreadLocalActor for GossipSession {
         )
         .await?;
 
-        // The channel listener receives messages from userland and forwards them to the gossip
-        // sender.
         let (_gossip_listener_actor, _) = GossipListener::spawn_linked(
             None,
             (receiver_from_user, gossip_sender_actor.clone()),
@@ -159,9 +146,6 @@ impl ThreadLocalActor for GossipSession {
         message: Self::Msg,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        // Gossip events are passed up the chain to the main gossip actor.
-        //
-        // We perform type conversion here to reduce the workload of the gossip actor.
         match message {
             ToGossipSession::ProcessJoined(nodes) => {
                 let topic = state.topic;
@@ -211,8 +195,6 @@ impl ThreadLocalActor for GossipSession {
                         session_id,
                     });
                 },
-                // We've already matched on all variants but need the wildcard because
-                // `iroh_gossip::api::Event` is marked as `#[non_exhaustive]`.
                 _ => (),
             },
             ToGossipSession::JoinNodes(nodes) => {
@@ -246,10 +228,6 @@ impl ThreadLocalActor for GossipSession {
                     trace!(%actor_id, "received ready from gossip receiver",)
                 }
             },
-            // We're not interested in respawning a terminated actor in the context of a gossip
-            // session. We simply process any queued messages in the remaining actor and stop the
-            // session. The main gossip actor will be alerted of the session outcome by a
-            // supervision event. The same is true for a failed sender or receiver actor.
             SupervisionEvent::ActorTerminated(actor, _last_state, reason) => {
                 let actor_id = actor.get_id();
                 if actor_id == state.gossip_sender_actor.get_id() {
@@ -258,8 +236,6 @@ impl ThreadLocalActor for GossipSession {
                     debug!(%actor_id, "gossip receiver actor terminated: {reason:?}",);
                 }
 
-                // Process any remaining messages in the queue of the gossip sender and receiver
-                // actors, waiting a maximum of 100 milliseconds for their collective exit.
                 myself
                     .drain_children_and_wait(Some(Duration::from_millis(100)))
                     .await;

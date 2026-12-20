@@ -1,32 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! I2P as a [`Transport`]: one SAM stream per peer carrying a
-//! [`noise`](crate::noise) session and [yamux](crate::mux), so a peer is a
-//! proven [`PeerID`] rather than an I2P destination.
-//!
-//! An I2P destination is a routing alias ([`crate::i2p`]); it never becomes an
-//! identity here. A connection runs the Noise `XX` handshake once, with this
-//! transport's carrier key, and each yamux stream on it declares its ALPN, so
-//! `accept` reports the initiator the connection's handshake proved and
-//! `connect` refuses a responder that is not the peer it dialled.
-//! `connect` opens a stream on the live connection to the peer, or dials one
-//! first.
-//!
-//! [`NoiseListener`](crate::noise::NoiseListener) is not a `Transport` because
-//! it owns no discovery. This one does, the way iroh's tickets do: a ticket
-//! pairs a peer with its destination ([`I2pTransport::ticket`]), and
-//! [`I2pTransport::add_peer_ticket`] learns it, so `connect` dials by `PeerID`.
-//!
-//! One task owns the session's accept (SAM asks that an accept is not
-//! repeatedly cancelled and reissued) and sets up each SAM stream through the
-//! accept gate, whose budgets count connections; a setup that stalls ends at
-//! [`HANDSHAKE_TIMEOUT`], so one silent peer cannot hold the door. Streams are
-//! routed to the queue for their ALPN, from any connection.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
@@ -44,13 +15,8 @@ use crate::{
     Transport, TransportError,
 };
 
-/// The prefix of an I2P peer ticket.
 pub const TICKET_PREFIX: &str = "mi2p1.";
-/// How long a connection may take to finish its Noise handshake and declare
-/// yamux, and a stream to name its protocol.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long `connect` keeps retrying a destination that is not yet reachable:
-/// a newly published service takes a while to reach the dialler's router.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);
 
 type Inbound = AcceptedSession<MuxStream>;
@@ -59,7 +25,6 @@ fn backend(context: &str, error: impl std::fmt::Display) -> TransportError {
     TransportError::Backend(format!("i2p: {context}: {error}"))
 }
 
-/// A [`Transport`] over one SAM session.
 pub struct I2pTransport {
     session: I2pSession,
     local: PeerID,
@@ -72,9 +37,6 @@ pub struct I2pTransport {
 }
 
 impl I2pTransport {
-    /// Serve `alpns` over `session` as `key`. A session that does not publish
-    /// only dials; `accept` then refuses every ALPN, and a stream the peer
-    /// opens back on a dialled connection is reset.
     pub fn new(session: I2pSession, key: &impl CarrierKeypair, alpns: Vec<Alpn>) -> Self {
         let mut seed = key.keypair().to_seed();
         let identity = Arc::new(Ed25519Keypair::from_seed(seed));
@@ -105,36 +67,25 @@ impl I2pTransport {
         }
     }
 
-    /// Set up connections through fresh gates of `max_pending` setups each,
-    /// accepted and dialled, under `limits`. Connections already set up keep
-    /// running.
     #[must_use]
     pub fn with_setup(self, max_pending: usize, limits: SetupLimits) -> Self {
         self.mux.set_setup(max_pending, limits);
         self
     }
 
-    /// Setup counters for accepted connections, one setup each.
     pub fn accept_setup_stats(&self) -> SetupStats {
         self.mux.accept_stats()
     }
 
-    /// Setup counters for dialled connections, one setup each.
     pub fn dial_setup_stats(&self) -> SetupStats {
         self.mux.dial_stats()
     }
 
-    /// How long `connect` retries an unreachable destination.
     pub fn with_connect_timeout(mut self, connect_timeout: Duration) -> Self {
         self.connect_timeout = connect_timeout;
         self
     }
 
-    /// This peer and its destination, for a dialler's [`Self::add_peer_ticket`].
-    ///
-    /// # Errors
-    ///
-    /// The session does not publish, or has ended.
     pub fn ticket(&self) -> Result<String, TransportError> {
         let address = self
             .session
@@ -147,15 +98,6 @@ impl I2pTransport {
         ))
     }
 
-    /// Learn a peer's destination from its ticket, returning the peer.
-    ///
-    /// # Errors
-    ///
-    /// The ticket is not an I2P peer ticket.
-    ///
-    /// # Panics
-    ///
-    /// Never: the peer map's lock is only held for an insert or a lookup.
     pub fn add_peer_ticket(&self, ticket: &str) -> Result<PeerID, TransportError> {
         let (peer, address) = parse_ticket(ticket)?;
         self.peers
@@ -169,7 +111,6 @@ impl I2pTransport {
         if let Some(stream) = self.mux.reuse(peer, alpn).await? {
             return Ok(stream);
         }
-        // A connect racing another to this peer waits for that dial.
         let _turn = self.turns.take(peer).await;
         if let Some(stream) = self.mux.reuse(peer, alpn).await? {
             return Ok(stream);
@@ -193,8 +134,6 @@ impl I2pTransport {
         .await
         .map_err(|_| backend("connect", "the destination stayed unreachable"))?
         .map_err(|error| backend("connect", error))?;
-        // The gate's deadline starts once the destination answers, as the
-        // handshake's did.
         let handle = self
             .mux
             .dial(std::future::ready(Ok(stream)), Some(peer))
@@ -211,11 +150,6 @@ impl Drop for I2pTransport {
     }
 }
 
-/// Split a ticket into its peer and destination.
-///
-/// # Errors
-///
-/// The ticket is not an I2P peer ticket.
 pub fn parse_ticket(ticket: &str) -> Result<(PeerID, I2pAddress), TransportError> {
     let invalid = || backend("ticket", "not an I2P peer ticket");
     let (peer, address) = ticket
@@ -228,10 +162,6 @@ pub fn parse_ticket(ticket: &str) -> Result<(PeerID, I2pAddress), TransportError
     Ok((peer, address))
 }
 
-/// What an I2P stream's carrier knows: SAM streaming is reliable and ordered,
-/// and garlic tunnels put it in the constrained class. Noise names the session
-/// kind because Noise is what authenticates it. The other side learns this
-/// end's destination, which links to nothing.
 fn i2p_context() -> IngressContext {
     IngressContext::noise()
         .with_rate(RateClass::Constrained)
@@ -265,7 +195,6 @@ async fn accept_loop(session: I2pSession, mux: Weak<Mux>) {
     }
 }
 
-/// The name a published address carries for this carrier.
 pub const CARRIER_NAME: &str = "i2p";
 
 impl Transport for I2pTransport {
@@ -289,7 +218,6 @@ impl Transport for I2pTransport {
         alpn: Alpn,
     ) -> Result<OutboundSession<Self::Stream>, TransportError> {
         let stream = self.open(peer, &alpn).await?;
-        // The responder learns this side's key from the same proof.
         Ok(OutboundSession::new(
             stream,
             alpn,
@@ -299,7 +227,6 @@ impl Transport for I2pTransport {
         ))
     }
 
-    /// An `i2p` address is the peer's ticket.
     async fn learn_address(
         &self,
         peer: PeerID,

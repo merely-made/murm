@@ -1,9 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! A minimal [`Carrier`]: one iroh endpoint, one accept loop, one protocol table.
-//!
-//! It binds the way upstream's endpoint actor did, so the overlay's tests run against the same
-//! endpoint shape. It is also the smallest example of what a host implements.
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,28 +25,21 @@ use crate::iroh_endpoint::{
 use crate::utils::{from_signing_key, to_verifying_key};
 use crate::{DEFAULT_NETWORK_ID, NetworkId};
 
-/// Period of inactivity before sending a keep-alive packet, as upstream binds.
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Maximum inactivity before a connection times out, as upstream binds.
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Whether this host can open a UDP socket at `ip`, on a port the system
-/// chooses. False where the kernel has no IPv6 or the address is not assigned.
 pub(super) fn ipv6_available(ip: Ipv6Addr) -> bool {
     UdpSocket::bind(SocketAddrV6::new(ip, 0, 0, 0)).is_ok()
 }
 
-/// Where the test carrier binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IrohConfig {
     pub bind_ip_v4: Ipv4Addr,
     pub bind_port_v4: u16,
     pub bind_ip_v6: Ipv6Addr,
     pub bind_port_v6: u16,
-    /// Whether iroh asks the gateway for a port mapping.
     pub portmapper: bool,
-    /// Relays to choose a home relay from; none leaves only direct addresses.
     pub relay_urls: Vec<iroh::RelayUrl>,
 }
 
@@ -81,7 +68,6 @@ pub struct TestCarrier {
 }
 
 impl TestCarrier {
-    /// Bind an endpoint and start accepting.
     pub async fn bind(
         signing_key: &SigningKey,
         network_id: NetworkId,
@@ -112,7 +98,6 @@ impl TestCarrier {
             .portmapper_config(portmapper)
             .bind_addr(SocketAddrV4::new(config.bind_ip_v4, config.bind_port_v4))
             .expect("valid IPv4 bind address")
-            // A host with no IPv6 binds IPv4 alone, as `IrohTransport` does.
             .bind_addr_with_opts(
                 SocketAddrV6::new(config.bind_ip_v6, config.bind_port_v6, 0, 0),
                 BindOpts::default().set_is_required(ipv6_available(config.bind_ip_v6)),
@@ -140,13 +125,11 @@ impl TestCarrier {
         })
     }
 
-    /// A signer over `signing_key`, as a host builds one over its own copy.
     pub fn signer(signing_key: &SigningKey) -> Signer {
         let signing_key = signing_key.clone();
         Arc::new(move |bytes| Some(signing_key.sign(bytes)))
     }
 
-    /// The wire ALPNs registered now.
     pub fn alpns(&self) -> Vec<Vec<u8>> {
         self.protocols
             .read()
@@ -157,7 +140,6 @@ impl TestCarrier {
     }
 
     fn report(&self, report: ConnectionReport) {
-        // No subscriber is not an error.
         let _ = self.reports.send(report);
     }
 }
@@ -270,7 +252,6 @@ async fn accept_one(
         return;
     };
 
-    // The handshake authenticated the remote; its path is a local dial hint only.
     let observed = iroh::EndpointAddr {
         id: connection.remote_id(),
         addrs: connection
@@ -289,8 +270,6 @@ async fn accept_one(
     let _ = handler.accept(connection).await;
 }
 
-/// Binds a [`TestCarrier`] and mounts the overlay on it, in the shape upstream's
-/// `Endpoint::builder` had, so moved tests read as before.
 pub struct TestEndpoint;
 
 impl TestEndpoint {

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::sync::Arc;
 
 use p2panda_core::test_utils::setup_logging;
@@ -52,11 +50,9 @@ impl ChildActor for TestApi {
         Box::pin(async move {
             let args = ();
 
-            // Spawn our actor as a child of the supervisor.
             let (actor_ref, _) =
                 TestActor::spawn_linked(None, args, supervisor, thread_pool).await?;
 
-            // Update the reference to our actor, we need this to send messages to it.
             let mut inner = self.actor_ref.write().await;
             inner.replace(actor_ref.clone());
 
@@ -119,16 +115,12 @@ async fn restart_after_failure() {
 
     let test = TestApi::spawn_linked(&supervisor).await;
 
-    // Actor works as expected after launching.
     assert_eq!(test.echo(15).await, 15);
 
-    // Make it crash. The supervisor should restart it.
     test.panic().await;
 
-    // Wait a little to allow restarting.
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // Actor continues to work as expected.
     assert_eq!(test.echo(27).await, 27);
 }
 

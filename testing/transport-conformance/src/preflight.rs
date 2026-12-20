@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{
     MAX_ESI, MAX_SYMBOLS_PER_BLOCK, MAX_TRANSFER_LENGTH, PROFILE_MAX_BLOCK_SYMBOLS,
     PROFILE_MAX_ESI, PROFILE_MAX_OBJECT, PROFILE_MAX_SYMBOL, require,
@@ -11,7 +5,6 @@ use super::{
 use raptorq::{EncodingPacket, ObjectTransmissionInformation, PayloadId};
 use serde_json::{Value, json};
 
-/// Validate integer range before calling the assertion-based crate constructor.
 pub fn checked_payload_id(sbn: u8, esi: u32) -> Result<PayloadId, String> {
     require(esi <= MAX_ESI, "ESI exceeds 24 bits")?;
     Ok(PayloadId::new(sbn, esi))
@@ -34,8 +27,6 @@ pub struct Oti {
 }
 
 impl Oti {
-    /// RFC field/range constraints, including Verified erratum 5548.
-    /// This permits F=0; the executable composition profile rejects empty objects.
     pub fn validate(self) -> Result<Self, String> {
         require(
             self.transfer_length <= MAX_TRANSFER_LENGTH,
@@ -65,7 +56,6 @@ impl Oti {
             .try_into()
             .map_err(|_| "OTI must be exactly twelve octets")?;
         let f = u64::from_be_bytes([0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]]);
-        // Reserved byte is not used to derive decoder state.
         Self {
             transfer_length: f,
             symbol_size: u16::from_be_bytes([bytes[6], bytes[7]]),
@@ -87,12 +77,10 @@ impl Oti {
         ))
     }
 
-    /// Additional harness limits are profile restrictions, not RFC MUSTs.
     pub fn bounded(self) -> Result<Self, String> {
         self.bounded_for_alignment(4)
     }
 
-    /// Independent peers may agree a distinct, explicit alignment profile.
     pub(crate) fn bounded_for_alignment(self, alignment: u8) -> Result<Self, String> {
         self.validate()?;
         require(
@@ -127,8 +115,6 @@ impl Oti {
     }
 }
 
-/// One-full-symbol bounded profile. RFC6330 also requires multiple-symbol
-/// reception and permits shortened final source-symbol padding; those are unimplemented.
 pub fn checked_packet(bytes: &[u8], oti: Oti) -> Result<EncodingPacket, String> {
     checked_packet_for_alignment(bytes, oti, 4)
 }
@@ -152,7 +138,6 @@ pub(crate) fn checked_packet_for_alignment(
         id.encoding_symbol_id() <= PROFILE_MAX_ESI,
         "profile ESI budget exceeded",
     )?;
-    // All length and decoder-index preconditions are checked before crate deserialization.
     Ok(EncodingPacket::deserialize(bytes))
 }
 

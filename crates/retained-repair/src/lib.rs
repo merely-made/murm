@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A host-side, sans-I/O retained-object producer and dynamic collector.
-//!
-//! Call [`Producer::advance`] and [`Collector::advance`] with the owner's
-//! monotonic logical clock before other calls at that time. The producer owns
-//! original bytes and coding cursors; the caller owns sink queues, airtime,
-//! radio activation, persistence and application admission. Sink acceptance
-//! advances a prepared frame exactly once; deferral preserves its identity.
-//! The existing authored v1 wire epoch ends at logical tick 8192. A new epoch
-//! requires a new namespace; this library never wraps a clock or generation.
-
 #![forbid(unsafe_code)]
 
 mod collector;
@@ -28,7 +12,6 @@ pub use wire::Lane;
 
 pub const MAX_OBJECTS: usize = 4;
 pub const MAX_OBJECT_OCTETS: usize = 16 * 1024;
-/// Original payload retention only, not total codec/heap memory.
 pub const MAX_RETAINED_ORIGINAL_OCTETS: usize = 64 * 1024;
 pub const MAX_FRAME_OCTETS: usize = 512;
 pub const MAX_SYMBOLS_PER_OBJECT: usize = 512;
@@ -36,11 +19,9 @@ pub const MAX_EPOCH_DECODE_WORK: u64 = 4096;
 pub const MAX_EPOCH_TICK: u32 = 8192;
 pub const MAX_ESI: u32 = 4095;
 
-/// A local preparation capability. It is not remote authentication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameToken(pub u64);
 
-/// Exact local retention metadata, keyed by original object digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectMetadata {
     pub generation: u64,

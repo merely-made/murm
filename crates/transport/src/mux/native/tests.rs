@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A mux stream's native evidence, over two muxes on a pipe.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,7 +22,6 @@ fn id(seed: u8) -> PeerID {
     PeerID::from_public_key(keypair(seed).public_key())
 }
 
-/// One side of a piped connection: its mux and the queue it accepts `A` on.
 struct Side {
     mux: Arc<Mux>,
     queues: Queues,
@@ -47,7 +38,6 @@ fn side(seed: u8) -> Side {
     Side { mux, queues }
 }
 
-/// `dialler` dials `acceptor` over a pipe.
 async fn connect(dialler: &Side, acceptor: &Side, expected: PeerID) -> Handle {
     let (left, right) = tokio::io::duplex(64 * 1024);
     assert!(Mux::admit(&Arc::downgrade(&acceptor.mux), right));
@@ -58,7 +48,6 @@ async fn connect(dialler: &Side, acceptor: &Side, expected: PeerID) -> Handle {
         .unwrap()
 }
 
-/// The far end of `opened`, which `peer` accepts: a byte each way pairs them.
 async fn far_end(opened: &mut MuxStream, peer: &Side, mark: u8) -> AcceptedSession<MuxStream> {
     opened.write_all(&[mark]).await.unwrap();
     opened.flush().await.unwrap();
@@ -67,8 +56,6 @@ async fn far_end(opened: &mut MuxStream, peer: &Side, mark: u8) -> AcceptedSessi
     accepted
 }
 
-/// A stream the acceptor opens back on the connection `dialler` made, once
-/// the acceptor holds it, and its far end.
 async fn open_back(acceptor: &Side, dialler: &Side) -> (MuxStream, AcceptedSession<MuxStream>) {
     for _ in 0..500 {
         if let Some(mut back) = acceptor.mux.reuse(id(40), &Alpn::new(A)).await.unwrap() {
@@ -80,7 +67,6 @@ async fn open_back(acceptor: &Side, dialler: &Side) -> (MuxStream, AcceptedSessi
     panic!("the acceptor holds the connection");
 }
 
-/// The binding spelled out apart from the code that makes it.
 fn expected(hash: &[u8; 32], id: u32, protocol: &str) -> [u8; 32] {
     let mut input = Vec::new();
     input.extend_from_slice(&65u16.to_be_bytes());
@@ -93,10 +79,6 @@ fn expected(hash: &[u8; 32], id: u32, protocol: &str) -> [u8; 32] {
     Sha256::digest(&input).into()
 }
 
-/// Layer map phase Once, done-condition 3: a stream's native facts carry its
-/// connection's handshake hash, bound to the stream, with the stream's
-/// opener as initiator; Notochord accepts a hello on the stream it was
-/// signed for and on no other.
 #[tokio::test]
 async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stream() {
     let (dialler, acceptor) = (side(40), side(41));
@@ -132,8 +114,6 @@ async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stre
         assert_eq!((near_facts.peer(), far_facts.peer()), (id(41), id(40)));
         bindings.push(*near_facts.binding());
     }
-    // The stream the acceptor opened names it as the initiator, on both ends,
-    // as the dialler's acceptance record names it as the peer.
     let (back_facts, back_far_facts) = (
         back.native_channel_facts().unwrap(),
         back_far.stream.native_channel_facts().unwrap(),
@@ -148,8 +128,6 @@ async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stre
     assert!(bindings.iter().all(|binding| binding != &hash));
     assert!(bindings[0] != bindings[1] && bindings[1] != bindings[2] && bindings[0] != bindings[2]);
 
-    // The first stream of another connection has the same id and protocol,
-    // and another binding: the handshake hash is in it.
     let (other_dialler, other_acceptor) = (side(40), side(41));
     let other = connect(&other_dialler, &other_acceptor, id(41)).await;
     let first = other_dialler.mux.stream(&other, &alpn).await.unwrap();
@@ -159,7 +137,6 @@ async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stre
         &bindings[0]
     );
 
-    // The gate admits each stream on those facts, and nothing else.
     let gate = SetupGate::new(8);
     let policy = |protocol: &str, peer| {
         ServiceSecurityPolicy::native(Alpn::new(protocol), peer, SetupLimits::default())
@@ -172,14 +149,12 @@ async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stre
     let mut secured = Vec::new();
     let pairs = out.into_iter().zip(inn).chain([(back, back_far)]);
     for (index, (near, far)) in pairs.enumerate() {
-        // Who holds each end: the dialler opened the first two.
         let (near_id, far_id) = if index < 2 {
             (id(40), id(41))
         } else {
             (id(41), id(40))
         };
         assert_eq!(near.peer(), far_id);
-        // The near end proved the far one: expecting any other is refused.
         let wrong_peer = gate
             .reserve(&policy(A, Some(near_id)))
             .unwrap()
@@ -210,9 +185,6 @@ async fn a_streams_native_facts_bind_its_connections_handshake_hash_and_the_stre
     assert_eq!(secured.len(), 3);
 }
 
-/// Notochord binds each admitted stream's channel, with the carrier's
-/// initiator as the secure one, and a hello signed for the first stream
-/// verifies on it and not on the second, on the same connection.
 #[cfg(feature = "notochord")]
 fn a_hello_verifies_on_its_own_stream_only(
     secured: &[(

@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! V7: the same owner policy, over real transports.
-//!
-//! The V6 suite proved the handshake over a duplex pair. This runs it through
-//! actual `Transport` implementations, exercising the real N1 adapter
-//! (`AcceptedSession::session_facts`) so the ingress facts come from the
-//! carrier rather than a fixture.
-//!
-//! The Reticulum arm is behind the `reticulum` feature because it needs the
-//! retinue stack; it is the arm that matters most, since Reticulum acceptance
-//! is best-effort and the session proof is the *only* thing that names a
-//! subject there.
-
 use identity::delegation::Issue;
 use std::collections::BTreeMap;
 
@@ -44,8 +26,6 @@ fn root() -> InMemoryProvider {
     InMemoryProvider::from_seed([1; 32])
 }
 
-/// The connecting member. Its transport identity and its personae identity are
-/// the same key, which is what D6 requires on an authenticating transport.
 fn member() -> InMemoryProvider {
     InMemoryProvider::from_seed([4; 32])
 }
@@ -159,8 +139,6 @@ async fn memory_transport_admits_and_refuses_by_owner_rule() {
             .connect(server_peer, alpn.clone())
             .await
             .expect("connect");
-        // The initiator knows the same facts: this transport authenticates, so
-        // the peer it will be seen as is its own id.
         let binding = initiator_binding(&alpn, member_peer);
         let reply = initiate_session(&mut stream, &hello_for(&binding), &policy.limits)
             .await
@@ -338,10 +316,6 @@ mod reticulum {
         .expect("Reticulum/Noise/v2 exchange must finish within its fixture deadline");
     }
 
-    /// The Reticulum arm. Acceptance here is best-effort: the transport cannot
-    /// name the initiator, so `peer` is `None` and the session proof is the
-    /// only thing that establishes a subject. The transcript still binds the
-    /// interface and link the session actually arrived on.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn reticulum_tcp_admits_by_session_proof_alone() {
         let alpn = Alpn::new("mere/murm/v1");
@@ -403,13 +377,6 @@ mod reticulum {
                     .expect("service write");
                 session.stream.flush().await.expect("flush");
             }
-            // Dropping the stream here is safe: the outbound relay drains the
-            // duplex before it closes the link. What is *not* safe is dropping
-            // the transport, which tears the endpoint down and aborts those
-            // relays mid-flight, discarding bytes `flush` already reported as
-            // written. `server` is owned by this task, so returning early
-            // would do exactly that. A real service outlives its sessions;
-            // holding here until the client has read models that.
             drop(session);
             let _ = read_done.await;
             (decision, facts)
@@ -423,8 +390,6 @@ mod reticulum {
         .expect("connect timed out")
         .expect("connect failed");
 
-        // Carrier metadata reports the real shared link, never a guessed local
-        // identity. It must agree with both the stream and responder facts.
         let binding = outbound.proof_binding();
         assert_eq!(outbound.authenticated_initiator, None);
         assert_eq!(outbound.shared_link, Some(outbound.stream.link_id()));
@@ -442,15 +407,11 @@ mod reticulum {
         .expect("handshake timed out: no reply from the responder")
         .expect("initiator handshake");
 
-        // read_exact, not read_to_end: a retinue link does not necessarily
-        // signal EOF promptly when the far side drops it, and waiting for a
-        // close we never arranged is what hung this test the first time.
         let mut application = vec![0u8; APPLICATION_BYTES.len()];
         tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut application))
             .await
             .expect("application read timed out")
             .expect("read application bytes");
-        // Release the responder now that everything it sent has been read.
         let _ = read_done_tx.send(());
 
         let (decision, server_facts) = tokio::time::timeout(Duration::from_secs(30), responder)

@@ -1,31 +1,12 @@
-# cargo-deny configuration for Murm.
-#
-# Two versions of one crate in a build are a defect: move the older version's
-# holder forward. Each skip below is a duplicate that cannot be removed from
-# here yet, with the holder that keeps it and what would remove it. A holder
-# that is our own manifest is updated, not skipped.
-#
-#   cargo deny --workspace --all-features check -D unmatched-skip bans
-#
-# The licence policy at the end came with this workspace from Retinue's root
-# deny.toml on 2026-11-25.
-
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
 
 [graph]
-# Check optional dependencies too, so nothing hides behind a feature flag.
 all-features = true
 
 [licenses]
 version = 2
-# Kept tight on purpose: a dependency that introduces any other license fails
-# this check and forces a review. GPL, LGPL and AGPL are never added.
-# LicenseRef-Reticulum is allowed for `retinue` and `tulle` only, through the
-# clarify entries below; they arrive with the opt-in Reticulum carrier.
-# `outrider` is allowed the same way, for mere-comms' opt-in LXMF adapter alone
-# (owner's choice, 2026-12-10; layer_map D8).
 allow = [
     "MPL-2.0",
     "MIT",
@@ -56,9 +37,6 @@ crate = "outrider"
 expression = "LicenseRef-Reticulum"
 license-files = [{ path = "LICENSE", hash = 0xed9a75e2 }]
 
-# Per-crate exceptions for iroh, p2panda and the embedded emissary router. Each license
-# is permissive, and each is allowed only for the crates named here (owner's choice,
-# 2026-10-22), so a new crate under one of these licenses still fails until it is reviewed.
 [[licenses.exceptions]]
 crate = "async_io_stream"
 allow = ["Unlicense"]
@@ -83,7 +61,6 @@ allow = ["CDLA-Permissive-2.0"]
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
-# Via emissary-core.
 [[licenses.exceptions]]
 crate = "tiny-keccak"
 allow = ["CC0-1.0"]

@@ -1,30 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! What a scoped blob provider serves from (cycle breaks P2 step 3).
-//!
-//! [`IrohTransportBuilder::scoped_source`](crate::IrohTransportBuilder::scoped_source)
-//! answers iroh-blobs requests for one [`BlobScope`] from a [`BlobSource`]
-//! instead of from a [`BlobStore`] in its own process. A process that does not
-//! hold the store (a supervised application whose custody is a resident's)
-//! implements the trait over whatever reaches the store, and its peers still
-//! fetch verified streams.
-//!
-//! The trait is three questions: may this peer have this hash from this
-//! scope, which hashes does this hash sequence name, and what is the verified
-//! stream for these ranges of this blob. The third answer is exactly the bytes
-//! iroh-blobs writes after a request for one blob (the BLAKE3 size header,
-//! hash pairs and leaves), produced by whoever holds the data and checked by
-//! the fetching peer against the hash it asked for, so a source in the middle
-//! is trusted for availability and for nothing else.
-//!
-//! The provider keeps the rules the store-backed one had: read-only, every
-//! named hash (and every child a hash-sequence request reaches) authorised
-//! before any byte is written, pushes and unknown requests refused.
-
 use std::io;
 use std::sync::Arc;
 
@@ -37,27 +10,17 @@ use n0_future::StreamExt;
 
 use crate::blobs::{BlobHash, BlobReadAuthorizer, BlobScope, BlobStore};
 
-/// The verified stream of one blob's requested ranges, in order, in pieces.
 #[async_trait]
 pub trait BaoReader: Send {
-    /// The next piece, or `None` at the end.
     async fn next(&mut self) -> io::Result<Option<Bytes>>;
 }
 
-/// What a scoped provider reads from.
 #[async_trait]
 pub trait BlobSource: Send + Sync + 'static {
-    /// Whether `peer` may fetch `hash` from `scope` now. Asked before every
-    /// request and again for each child a hash-sequence request reaches.
     async fn allows(&self, scope: BlobScope, peer: &[u8; 32], hash: BlobHash) -> bool;
 
-    /// The hashes a complete hash sequence names, in order.
     async fn children(&self, hash: BlobHash) -> io::Result<Vec<BlobHash>>;
 
-    /// The iroh-blobs response bytes for `ranges` of the blob `hash`: the
-    /// 8-byte little-endian size, then pre-order hash pairs and leaf data.
-    /// `scope` and `peer` say whom it is for, so a source that holds custody
-    /// elsewhere can re-check the same question at each piece.
     async fn export_bao(
         &self,
         scope: BlobScope,
@@ -67,8 +30,6 @@ pub trait BlobSource: Send + Sync + 'static {
     ) -> io::Result<Box<dyn BaoReader>>;
 }
 
-/// A [`BlobSource`] over a [`BlobStore`] in this process and the in-process
-/// authorizer: what `scoped_blobs` serves from.
 #[derive(Clone)]
 pub struct StoreBlobSource {
     store: Store,
@@ -76,7 +37,6 @@ pub struct StoreBlobSource {
 }
 
 impl StoreBlobSource {
-    /// Serve `blobs` to the readers `authorizer` admits.
     pub fn new(blobs: &BlobStore, authorizer: BlobReadAuthorizer) -> Self {
         Self {
             store: blobs.store().clone(),
@@ -129,15 +89,11 @@ impl BlobSource for StoreBlobSource {
     }
 }
 
-/// One blob a request asks for, in wire order.
 pub(crate) struct Wanted {
     pub hash: BlobHash,
     pub ranges: ChunkRanges,
 }
 
-/// Authorise `request` and say what to write, in order. `None` refuses the
-/// whole request: nothing is written for a request any part of which is not
-/// allowed, and only reads (`Get`, `GetMany`) are served.
 pub(crate) async fn plan_request(
     source: &dyn BlobSource,
     scope: BlobScope,
@@ -201,13 +157,10 @@ pub(crate) async fn plan_request(
             }
             Some(wanted)
         },
-        // Scoped serving is read-only; observe, push and unknown slots are refused.
         _ => None,
     }
 }
 
-/// Chunk ranges as `(start, end)` chunk-number intervals, `end` absent for
-/// a range open to the end of the blob: the wire form a door carries.
 pub fn chunk_ranges_to_intervals(ranges: &ChunkRanges) -> Vec<(u64, Option<u64>)> {
     ranges
         .boundaries()
@@ -216,8 +169,6 @@ pub fn chunk_ranges_to_intervals(ranges: &ChunkRanges) -> Vec<(u64, Option<u64>)
         .collect()
 }
 
-/// The inverse of [`chunk_ranges_to_intervals`]. Intervals must be
-/// non-empty, ascending and disjoint, and only the last may be open.
 pub fn intervals_to_chunk_ranges(intervals: &[(u64, Option<u64>)]) -> Result<ChunkRanges, String> {
     use bao_tree::ChunkNum;
     let mut ranges = ChunkRanges::empty();
@@ -238,7 +189,6 @@ pub fn intervals_to_chunk_ranges(intervals: &[(u64, Option<u64>)]) -> Result<Chu
     Ok(ranges)
 }
 
-/// A shared source, as the builder holds it.
 pub type SharedBlobSource = Arc<dyn BlobSource>;
 
 #[cfg(test)]

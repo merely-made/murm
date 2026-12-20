@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Headless tests for the unified model, driven by [`InMemoryAdapter`] backends —
-//! no host, no network.
-
 use async_trait::async_trait;
 use std::sync::{
     Arc,
@@ -134,8 +125,6 @@ fn conversation(
     }
 }
 
-/// A misfin-style receive-only backend with two conversations, and a chat
-/// sending backend with one. The chat conversation is the most recent.
 fn two_backends() -> Comms {
     let peer = identity(ProtocolKind::Misfin, "ana@example.test");
     let misfin = InMemoryAdapter::new(
@@ -185,7 +174,6 @@ async fn inbox_merges_and_recency_sorts_across_backends() {
         .iter()
         .map(|c| c.title.as_str())
         .collect();
-    // Most recent first: chat (5000), misfin Bo (3000), misfin Ana (1000).
     assert_eq!(titles, vec!["Project chat", "Bo", "Ana"]);
 }
 
@@ -226,7 +214,6 @@ async fn messages_for_unknown_conversation_is_not_found() {
 async fn send_routes_by_protocol_and_respects_capability() {
     let comms = two_backends();
 
-    // The chat backend can send.
     let sent = comms
         .send(&Draft::reply_to(ConversationId::new(
             ProtocolKind::CommonsChat,
@@ -236,7 +223,6 @@ async fn send_routes_by_protocol_and_respects_capability() {
         .unwrap();
     assert_eq!(sent, MessageId("chat-abc:chat-self".to_string()));
 
-    // Misfin backend here is receive-only.
     let receive_only = comms
         .send(&Draft::reply_to(ConversationId::new(
             ProtocolKind::Misfin,
@@ -248,7 +234,6 @@ async fn send_routes_by_protocol_and_respects_capability() {
 
 #[tokio::test]
 async fn operations_on_an_unregistered_protocol_are_unsupported() {
-    // A Comms with only a chat adapter: misfin operations have no backend.
     let comms = Comms::new().with_adapter(Box::new(InMemoryAdapter::new(
         ProtocolKind::CommonsChat,
         identity(ProtocolKind::CommonsChat, "self"),
@@ -414,7 +399,6 @@ async fn inbox_reports_malformed_rows_and_keeps_valid_rows_from_same_account() {
     assert!(matches!(inbox.failures[0].error, AdapterError::Backend(_)));
 }
 
-/// An adapter that always fails, to exercise the inbox's failure surfacing.
 struct FailingAdapter {
     protocol: ProtocolKind,
     address: &'static str,
@@ -472,10 +456,8 @@ async fn inbox_surfaces_a_failing_backend_without_dropping_others() {
         .with_adapter(Box::new(chat));
 
     let inbox = comms.inbox().await;
-    // The healthy backend's conversation still loads.
     assert_eq!(inbox.conversations.len(), 1);
     assert_eq!(inbox.conversations[0].title, "Project chat");
-    // The failure is reported, not swallowed.
     assert_eq!(inbox.failures.len(), 2);
     assert!(
         inbox

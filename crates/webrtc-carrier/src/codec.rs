@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The byte-level primitives every wire form in this crate shares.
-//!
-//! Private. Three things live here and nothing else: length-prefixed field
-//! encoding, hex, and a constant-time byte comparison. They are gathered so
-//! that the transcript, the frame, and the identifier modules cannot drift
-//! into three slightly different notions of "the same bytes".
-
-/// Compares two byte slices without an early exit on the first difference.
-///
-/// Unequal lengths short-circuit — a length is not secret here, and the
-/// identifiers this guards are all fixed width anyway. The fold itself runs
-/// over every byte, and `black_box` keeps the optimizer from reintroducing
-/// the branch it was written to avoid.
 #[inline]
 pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -29,22 +10,11 @@ pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     core::hint::black_box(acc) == 0
 }
 
-/// Appends `field` to `out` behind a four-byte big-endian length.
-///
-/// Every field in a canonical encoding goes through here, fixed-width ones
-/// included. Prefixing a field whose width is already known is redundant on
-/// its own terms, and it is exactly what makes the whole encoding injective:
-/// with no unprefixed run anywhere, no regrouping of the same bytes across
-/// two fields can produce an identical transcript.
-///
-/// Callers bound their fields before reaching this; the cast is safe because
-/// nothing in this crate encodes a field near `u32::MAX`.
 pub(crate) fn push_field(out: &mut Vec<u8>, field: &[u8]) {
     out.extend_from_slice(&(field.len() as u64).to_le_bytes());
     out.extend_from_slice(field);
 }
 
-/// Lowercase hex, no separators.
 pub(crate) fn to_hex_lower(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -55,7 +25,6 @@ pub(crate) fn to_hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-/// Uppercase hex, no separators.
 pub(crate) fn to_hex_upper(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -66,7 +35,6 @@ pub(crate) fn to_hex_upper(bytes: &[u8]) -> String {
     out
 }
 
-/// One hex digit's value, either case.
 pub(crate) fn hex_digit(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -76,7 +44,6 @@ pub(crate) fn hex_digit(c: u8) -> Option<u8> {
     }
 }
 
-/// One hex digit's value, uppercase only (RFC 8122's `UHEX`).
 pub(crate) fn hex_digit_upper(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -85,21 +52,9 @@ pub(crate) fn hex_digit_upper(c: u8) -> Option<u8> {
     }
 }
 
-/// RFC 4648 §5 base64url alphabet: `A-Z`, `a-z`, `0-9`, `-`, `_`.
-///
-/// Index into this table is the encoder's whole job; [`b64url_decode`] below
-/// is this table inverted.
 const B64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Encodes `bytes` as base64url (RFC 4648 §5) with no padding.
-///
-/// Hand-rolled rather than pulled in as a dependency: the core's whole
-/// argument for staying `blake3`-plus-`thiserror` is that a wire primitive
-/// this small does not earn a crate. Unpadded, because the padding character
-/// `=` has no job to do here — [`InviteV1::decode`](crate::InviteV1::decode)
-/// gets the length from the surrounding fragment text, not from `=` runs, and
-/// an unpadded fragment is shorter in a URL besides.
 pub(crate) fn b64url_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     let mut chunks = bytes.chunks_exact(3);
@@ -128,11 +83,6 @@ pub(crate) fn b64url_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// One base64url character's 6-bit value, or `None` outside the alphabet.
-///
-/// `=` is not in the alphabet, so a padded string is already rejected here —
-/// [`b64url_decode`]'s explicit padding check exists so that rejection reads
-/// as a named rule rather than a side effect of the lookup failing.
 fn b64url_digit(c: u8) -> Option<u8> {
     match c {
         b'A'..=b'Z' => Some(c - b'A'),
@@ -144,14 +94,6 @@ fn b64url_digit(c: u8) -> Option<u8> {
     }
 }
 
-/// Decodes unpadded base64url (RFC 4648 §5), strictly.
-///
-/// Three ways in to reject, all before any byte is produced: a padding
-/// character anywhere, a character outside the 64-symbol alphabet, or a
-/// length making `len % 4 == 1` — impossible for any unpadded encoding,
-/// since one leftover base64 character carries only 6 bits and cannot
-/// resolve to a whole byte. Nothing here truncates a bad tail or guesses at
-/// intent; a string that does not decode exactly returns `None`.
 pub(crate) fn b64url_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if bytes.len() % 4 == 1 {
@@ -188,7 +130,7 @@ pub(crate) fn b64url_decode(text: &str) -> Option<Vec<u8>> {
             out.push((n >> 16) as u8);
             out.push((n >> 8) as u8);
         },
-        _ => return None, // len % 4 == 1 is already caught above.
+        _ => return None,
     }
     Some(out)
 }
@@ -222,14 +164,9 @@ mod tests {
     fn push_field_writes_a_little_endian_length() {
         let mut out = Vec::new();
         push_field(&mut out, b"ab");
-        // u64 little-endian, the same prefix shape
-        // `graphshell::browser_carrier` writes.
         assert_eq!(out, vec![2, 0, 0, 0, 0, 0, 0, 0, b'a', b'b']);
     }
 
-    /// RFC 4648's own test vectors (`""`, `"f"`, `"fo"`, ... `"foobar"`),
-    /// stripped of `=` padding — an independent oracle rather than a value
-    /// this same encoder produced, so the test can fail.
     #[test]
     fn matches_the_rfc_4648_test_vectors_unpadded() {
         let vectors: &[(&[u8], &str)] = &[
@@ -252,10 +189,6 @@ mod tests {
         }
     }
 
-    /// A 32-byte value (the width every fixed field in this crate uses),
-    /// checked against a value computed independently with Python's
-    /// `base64.urlsafe_b64encode`, not merely round-tripped through this
-    /// module's own two functions.
     #[test]
     fn a_32_byte_value_matches_an_independently_computed_encoding() {
         let bytes: Vec<u8> = (0u8..32).collect();
@@ -266,19 +199,14 @@ mod tests {
 
     #[test]
     fn decode_rejects_padding_invalid_alphabet_and_impossible_lengths() {
-        // Padding, even where the length would otherwise be valid.
         assert_eq!(b64url_decode("Zg=="), None);
         assert_eq!(b64url_decode("AA=="), None);
         assert_eq!(b64url_decode("A==="), None);
 
-        // Characters outside the url-safe alphabet: standard base64's `+`
-        // and `/`, and an ordinary non-base64 character.
         assert_eq!(b64url_decode("Zm+8"), None);
         assert_eq!(b64url_decode("Zm/8"), None);
         assert_eq!(b64url_decode("Zg!!"), None);
 
-        // `len % 4 == 1`: one leftover base64 character, which can never
-        // resolve to a whole byte.
         assert_eq!(b64url_decode("A"), None);
         assert_eq!(b64url_decode("AAAAA"), None);
     }

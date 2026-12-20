@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
@@ -102,8 +96,6 @@ async fn capacity_is_retained_through_admission_and_released_on_every_terminal_p
     left_guard.admitted().unwrap();
     right_guard.admitted().unwrap();
     assert_eq!(gate.pending(), 0);
-    // After admission the application owns its own budgets and wire framing.
-    // This frame exceeds the setup cap but remains a legal legacy Noise frame.
     let bytes = vec![42; 8192];
     let mut read = vec![0; bytes.len()];
     let (write, read_result) = tokio::join!(
@@ -148,8 +140,6 @@ async fn cancelling_only_run_poisons_partial_framing_and_releases_the_retained_l
         .unwrap()
         .public_plaintext(inner)
         .unwrap();
-    // A valid frame prefix with only part of its body. The read consumes six
-    // bytes and stalls; cancelling it must not permit a fresh framing attempt.
     peer.write_all(&[0, 0, 0, 8, 11, 12]).await.unwrap();
     let mut bytes = [0; 12];
     let mut running = Box::pin(guard.run(stream.read_exact(&mut bytes)));

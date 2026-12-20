@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! An unassociated key (release log D3) binds production transports, and
-//! nothing it yields matches the persona's derived or root keys.
-
 use identity::{IdentityProvider, InMemoryProvider, UnassociatedKeypair};
 use transport::IrohTransport;
 use transport::{Alpn, PeerID, Transport};

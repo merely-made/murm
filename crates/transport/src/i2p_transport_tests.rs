@@ -76,7 +76,6 @@ async fn a_destination_answering_as_another_peer_is_refused() {
         vec![],
     )
     .with_connect_timeout(Duration::from_secs(5));
-    // The server's destination, claimed for somebody else's key.
     let impostor = PeerID::from_public_key(UnassociatedKeypair::generate().public_key());
     let (_, address) = parse_ticket(&server.ticket().unwrap()).unwrap();
     let forged = format!(
@@ -115,15 +114,12 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
     .with_connect_timeout(Duration::from_secs(5));
     let peer = client.add_peer_ticket(&server.ticket().unwrap()).unwrap();
     let before = fixture.connects();
-    // Its peers learn a destination that links to nothing (layer_map D7),
-    // before any session and on each.
     assert_eq!(i2p_context().resolution, Some(crate::Resolution::Hidden));
     assert_eq!(client.carrier_context(), i2p_context());
 
     let mut outbound = Vec::new();
     for (index, alpn) in [&a, &b, &a].into_iter().enumerate() {
         let mut session = client.connect_session(peer, alpn.clone()).await.unwrap();
-        // Per-stream outbound facts, as before the mux.
         assert_eq!(&session.protocol, alpn);
         assert_eq!(
             session.authenticated_initiator,
@@ -138,7 +134,6 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
     let mut inbound = Vec::new();
     for alpn in [&a, &b, &a] {
         let mut accepted = server.accept(alpn.clone()).await.unwrap();
-        // Per-stream accepted facts, as before the mux.
         assert_eq!(&accepted.protocol, alpn);
         assert_eq!(accepted.peer, Some(client.local_peer_id()));
         assert_eq!(accepted.ingress, i2p_context());
@@ -151,7 +146,6 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
         assert_eq!(usize::from(stream.read_u8().await.unwrap()), index + 10);
     }
 
-    // One SAM stream, one setup on each side, one handshake.
     assert_eq!(fixture.connects() - before, 1);
     let (dialed, served) = (client.dial_setup_stats(), server.accept_setup_stats());
     assert_eq!((dialed.established, dialed.admitted), (1, 1));

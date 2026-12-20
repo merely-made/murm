@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The overlay half of the old combined transport's tests, on an overlay
-//! mounted on an `IrohTransport`, plus the mount's own.
-
 mod directory;
 mod killed;
 mod live_rule;
@@ -28,7 +19,6 @@ fn carrier_builder(seed: [u8; 32]) -> (IrohTransportBuilder<'static>, PeerID) {
     (IrohTransport::builder(provider.master_keypair()), peer)
 }
 
-/// Bind a loopback carrier from `seed` and mount `overlay` on it.
 async fn mounted(seed: [u8; 32], overlay: IrohOverlayBuilder) -> IrohOverlay {
     let (builder, _) = carrier_builder(seed);
     let carrier = within("bind", Duration::from_secs(10), builder.loopback().bind())
@@ -47,8 +37,6 @@ async fn within<T>(what: &str, limit: Duration, future: impl Future<Output = T>)
         .unwrap_or_else(|_| panic!("{what} took over {limit:?}"))
 }
 
-/// Close an endpoint without failing on iroh's close: it has stalled past
-/// 10 s after a both-sides dial, and no test here depends on it finishing.
 async fn close_quietly(overlay: &IrohOverlay, who: &str) {
     if tokio::time::timeout(Duration::from_secs(10), overlay.close())
         .await
@@ -58,7 +46,6 @@ async fn close_quietly(overlay: &IrohOverlay, who: &str) {
     }
 }
 
-/// Publish until `to` receives `payload` from `from`, within 20 s.
 async fn delivered(from: &GossipHandle, to: &GossipHandle, payload: &[u8], what: &str) {
     use tokio_stream::StreamExt;
     let mut rx = to.subscribe();
@@ -76,10 +63,6 @@ async fn delivered(from: &GossipHandle, to: &GossipHandle, payload: &[u8], what:
     .await;
 }
 
-/// Two gossip overlays that know each other's address, joined to `topic`.
-/// With `both_dial`, each tags the other and both join at the same moment, so
-/// each dials the other. Without it only Alice tags Bob, and Bob joins first:
-/// gossip drops a join for a topic its receiver has not subscribed to yet.
 async fn joined_pair(
     (alice_seed, bob_seed): ([u8; 32], [u8; 32]),
     topic: [u8; 32],
@@ -109,9 +92,6 @@ async fn joined_pair(
     (alice, alice_handle.unwrap(), bob, bob_handle.unwrap())
 }
 
-/// Publishes a fresh payload every 100 ms one way and records when the other
-/// side last received one. Fresh and tagged with its sender, because gossip
-/// drops a payload it has seen, its own included.
 struct Traffic {
     started: std::time::Instant,
     last: Arc<std::sync::atomic::AtomicU64>,
@@ -149,7 +129,6 @@ impl Traffic {
         }
     }
 
-    /// A payload arrived within the last second.
     fn delivering(&self) -> bool {
         let last = self.last.load(std::sync::atomic::Ordering::SeqCst);
         last > 0 && (self.started.elapsed().as_millis() as u64) < last + 1000
@@ -162,7 +141,6 @@ impl Drop for Traffic {
     }
 }
 
-/// Whether `me` reads `other` as connected under `rule`.
 async fn reads_connected(me: &IrohOverlay, other: PeerID, topic: [u8; 32], rule: LiveRule) -> bool {
     within(
         "directory",

@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The SAM destination of an anonymous carrier (release log D3 and R7).
-//!
-//! The destination's keys come from an [`UnassociatedKeypair`], never from a
-//! persona or a derived key: the argument type admits nothing else. They are
-//! HKDF children of the key's seed under their own labels, so the destination
-//! shares no public bytes with the key's iroh or Reticulum identity, and
-//! stays stable across restarts without being stored apart from the key.
-//!
-//! Layout is I2P's destination with a key certificate for EdDSA-SHA512-Ed25519
-//! signing (type 7) and X25519 encryption (type 4), the pair `TunnelProfile`
-//! asks the router to publish (`i2cp.leaseSetEncType` 4). The padding in the
-//! two public key fields is derived from the seed too, so it carries nothing
-//! from any other key.
-
 use hkdf::Hkdf;
 use identity::{Ed25519Keypair, UnassociatedKeypair};
 use sha2::Sha256;
@@ -28,15 +8,10 @@ use zeroize::Zeroize;
 const SIGNING_INFO: &[u8] = b"mere/i2p-destination/v1/ed25519";
 const ENCRYPTION_INFO: &[u8] = b"mere/i2p-destination/v1/x25519";
 const PADDING_INFO: &[u8] = b"mere/i2p-destination/v1/padding";
-/// Key certificate: type 5, length 4, signing type 7, crypto type 4.
 const CERTIFICATE: [u8; 7] = [5, 0, 4, 0, 7, 0, 4];
 const ENCRYPTION_FIELD: usize = 256;
 const SIGNING_FIELD: usize = 128;
 
-/// The SAM private key an anonymous carrier's session speaks for.
-///
-/// # Panics
-/// Never in practice: the assembled bytes always satisfy the destination format.
 pub fn anonymous_i2p_key(key: &UnassociatedKeypair) -> PrivateKey {
     let mut seed = key.to_seed();
     let hk = Hkdf::<Sha256>::new(None, &seed);
@@ -109,8 +84,6 @@ mod tests {
                 .to_bytes()
         );
 
-        // Neither the carrier key, nor any persona key, appears anywhere in
-        // the destination or its private half.
         let carrier = key.public_key().to_bytes();
         let derived = persona.derived_keypair(b"anon").unwrap();
         for known in [

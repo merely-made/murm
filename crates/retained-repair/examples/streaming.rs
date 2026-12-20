@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bounded interactive host delivery; no radio/network or application admission.
-
 use ed25519_dalek::SigningKey;
 use retained_repair::{
     Collector, Decision, Error, MAX_OBJECT_OCTETS, Producer, Profile, ReceiveOutcome,
@@ -13,7 +5,7 @@ use retained_repair::{
 use std::io::{BufRead, Read};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let key = SigningKey::from_bytes(&[0x42; 32]); // Public fixture, never a credential.
+    let key = SigningKey::from_bytes(&[0x42; 32]);
     let profile = Profile::new([7; 32], key.verifying_key(), 4, 7, 1)?;
     let mut producer = Producer::new(profile.clone(), key)?;
     let mut fast = Collector::new(profile.clone())?;

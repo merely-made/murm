@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Receipts for the Noise session layer: standalone over TCP, and composed
-//! over a live iroh stream.
-
 use std::net::SocketAddr;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,15 +18,12 @@ fn loopback() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
 
-/// A listener plus its bound address.
 async fn listener() -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind(loopback()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     (listener, addr)
 }
 
-/// One Noise session over a fresh TCP connection: connect, handshake,
-/// announce.
 async fn connect_to(
     identity: &Ed25519Keypair,
     addr: SocketAddr,
@@ -45,7 +33,6 @@ async fn connect_to(
     secure_initiator(identity, tcp, alpn).await
 }
 
-/// The responder half of [`connect_to`], on the next TCP connection.
 async fn accept_from(
     identity: &Ed25519Keypair,
     listener: &TcpListener,
@@ -176,8 +163,6 @@ async fn secure_admission_binding_preserves_carrier_and_binds_real_noise_facts()
     assert_every_binding_field_is_signed(&initiator, &responder);
 }
 
-/// A hello signed over one session's binding verifies there, and fails once
-/// any one field of the binding changes.
 #[cfg(feature = "notochord")]
 fn assert_every_binding_field_is_signed(
     initiator: &notochord::SecureProofBinding,
@@ -283,14 +268,11 @@ async fn a_session_is_encrypted_and_both_peers_are_proven() {
 
 #[tokio::test]
 async fn the_peer_id_is_the_ed25519_identity_not_the_noise_key() {
-    // The whole point of the handshake payload: a completed handshake yields a
-    // Mere PeerID, not merely an X25519 key.
     let (server_keys, client_keys) = (keypair(3), keypair(4));
     let (listener, addr) = listener().await;
 
     let server = tokio::spawn(async move {
         let (stream, peer, _) = accept_from(&server_keys, &listener).await.unwrap();
-        // The Noise static key is a different key from the identity.
         let noise_key = stream.peer_static_key().unwrap().to_vec();
         assert_ne!(
             noise_key.as_slice(),
@@ -311,8 +293,6 @@ async fn the_peer_id_is_the_ed25519_identity_not_the_noise_key() {
 
 #[tokio::test]
 async fn each_session_makes_a_fresh_static_key() {
-    // The static key is made per handshake, not derived from the identity:
-    // the same two identities show different static keys each time.
     let (server, client) = (keypair(46), keypair(47));
     let mut seen = Vec::new();
     for _ in 0..2 {
@@ -332,8 +312,6 @@ async fn each_session_makes_a_fresh_static_key() {
 
 #[tokio::test]
 async fn a_first_message_with_a_payload_is_refused() {
-    // libp2p's spec keeps message one empty; libp2p-noise refuses otherwise,
-    // and so does this responder.
     let (mut raw, stream) = tokio::io::duplex(4096);
     let responder = tokio::spawn(async move { handshake(&keypair(48), stream, false).await });
     let mut state = snow::Builder::new(NOISE_PARAMS.parse().unwrap())
@@ -351,8 +329,6 @@ async fn a_first_message_with_a_payload_is_refused() {
 
 #[tokio::test]
 async fn a_payload_larger_than_one_noise_message_survives_the_split() {
-    // A Noise message caps at 65535 bytes, so this crosses frames and the
-    // reader must see one continuous byte stream.
     let (server_keys, client_keys) = (keypair(5), keypair(6));
     let (listener, addr) = listener().await;
 
@@ -388,12 +364,8 @@ async fn a_payload_larger_than_one_noise_message_survives_the_split() {
 
 #[tokio::test]
 async fn tampered_ciphertext_is_refused_rather_than_delivered() {
-    // The AEAD's job, actually exercised: a proxy sits on the wire and flips a
-    // byte in the data phase. The read must fail rather than yield altered
-    // plaintext.
     let (server_keys, client_keys) = (keypair(7), keypair(8));
     let (real, real_addr) = listener().await;
-    // A corrupting proxy in front of the real listener.
     let (proxy, proxy_addr) = listener().await;
     tokio::spawn(async move {
         let (mut inbound, _) = proxy.accept().await.unwrap();
@@ -401,9 +373,7 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
         let (mut ri, mut wi) = inbound.split();
         let (mut ro, mut wo) = outbound.split();
 
-        // Server to client, untouched.
         let back = async { tokio::io::copy(&mut ro, &mut wi).await };
-        // Client to server, corrupting one byte once the handshake is done.
         let forth = async {
             let mut seen = 0usize;
             let mut buf = vec![0u8; 4096];
@@ -413,8 +383,6 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
                     Ok(n) => n,
                 };
                 seen += n;
-                // The XX handshake and the protocol declaration come first; corrupt
-                // only once real data is flowing.
                 if seen > 400 {
                     buf[n / 2] ^= 0xFF;
                 }
@@ -423,8 +391,6 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
                 }
             }
         };
-        // Both halves end when the sockets close; a copy error here is the
-        // teardown, not a failure the test cares about.
         let (_, ()) = tokio::join!(back, forth);
     });
 
@@ -437,7 +403,6 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
 
     let alpn = Alpn::new("mere/noise-test/v1");
     let (mut stream, _) = connect_to(&client_keys, proxy_addr, &alpn).await.unwrap();
-    // Long enough that the corrupting branch is certainly past its threshold.
     let payload = vec![b'A'; 512];
     let _ = stream.write_all(&payload).await;
     let _ = stream.flush().await;
@@ -451,24 +416,15 @@ async fn tampered_ciphertext_is_refused_rather_than_delivered() {
     }
 }
 
-/// The composition this module exists for, over a real iroh connection.
-///
-/// Two things have to hold at once, and they are the reason the layers are
-/// separate: iroh proves the *carrier* identity that routing depends on, and
-/// Noise proves an *application* identity that iroh never saw. A peer learns
-/// who is speaking without that being the same fact as which node it reached.
 #[cfg(feature = "iroh")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn noise_over_an_iroh_stream_layers_a_second_identity() {
     let alpn = Alpn::new("mere/noise-over-iroh/v1");
 
-    // Carrier identities: what iroh routes to.
     let (alice_carrier, bob_carrier) = (keypair(20), keypair(21));
     let alice_carrier_id = PeerID::from_public_key(alice_carrier.public_key());
     let bob_carrier_id = PeerID::from_public_key(bob_carrier.public_key());
 
-    // Application identities: who is actually speaking. Derived, so they are
-    // durable across sessions but unlinkable to the carrier key.
     let alice_app = alice_carrier.derive_child(b"noise-test-app");
     let bob_app = bob_carrier.derive_child(b"noise-test-app");
     let alice_app_id = PeerID::from_public_key(alice_app.public_key());
@@ -503,7 +459,6 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
     let alice_task = {
         let alpn = alpn.clone();
         tokio::spawn(async move {
-            // The carrier opens the stream; Noise runs *inside* it.
             let outbound = alice
                 .connect_session(bob_carrier_id, alpn.clone())
                 .await
@@ -523,7 +478,6 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
     };
 
     let accepted = bob.accept(alpn.clone()).await.expect("iroh accept");
-    // The carrier layer still reports the carrier identity, unchanged.
     assert_eq!(
         accepted.peer,
         Some(alice_carrier_id),
@@ -535,7 +489,6 @@ async fn noise_over_an_iroh_stream_layers_a_second_identity() {
         .await
         .expect("noise handshake over iroh");
 
-    // And the session layer reports a different one, which is the point.
     assert_eq!(
         noise_peer, alice_app_id,
         "Noise proves the application identity"

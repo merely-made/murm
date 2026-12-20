@@ -1,21 +1,11 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Gossip sender actor which holds the topic sender, receives local messages and broadcasts them
-//! to the overlay.
-//!
-//! The actor first waits for a signal specifying that the gossip topic has been joined. Any
-//! broadcast messages received before the join signal are queued internally (by the actor) and are
-//! then processed after the signal has been received.
 use iroh_gossip::GossipSender as IrohGossipSender;
 use ractor::thread_local::ThreadLocalActor;
 use ractor::{ActorProcessingErr, ActorRef};
 use tokio::sync::oneshot;
 
 pub enum ToGossipSender {
-    /// Wait for a signal specifying that the gossip topic has been joined.
     WaitUntilJoined(oneshot::Receiver<()>),
 
-    /// Broadcast the given bytes into the gossip topic overlay.
     Broadcast(Vec<u8>),
 }
 
@@ -38,7 +28,6 @@ impl ThreadLocalActor for GossipSender {
     ) -> Result<Self::State, ActorProcessingErr> {
         let (sender, joined) = args;
 
-        // Invoke the handler to wait for the gossip overlay to be joined.
         let _ = myself.cast(ToGossipSender::WaitUntilJoined(joined));
 
         Ok(GossipSenderState {
@@ -63,12 +52,6 @@ impl ThreadLocalActor for GossipSender {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ToGossipSender::WaitUntilJoined(joined) => {
-                // This line of code blocks until the join signal is received. It's important to
-                // only start broadcasting messages once the overlay has been joined, otherwise
-                // those messages will simply vanish into the primordial void.
-                //
-                // Any messages sent to this actor in the meantime are queued and processed once
-                // the join signal is received.
                 let _ = joined.await;
             },
             ToGossipSender::Broadcast(bytes) => {

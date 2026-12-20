@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The task that drives one yamux connection.
-//!
-//! yamux makes progress only while its connection is polled, so each
-//! connection has a task of its own. It takes requests for outbound streams
-//! from [`Handle`]s, hands each inbound stream to a task that reads its
-//! protocol and routes it, refuses an inbound stream under an id the peer
-//! has used before ([`InboundIds`]), and closes the connection once it has
-//! carried no stream for its idle time.
-
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
@@ -32,24 +17,17 @@ use crate::PeerID;
 use crate::noise::MAX_PLAINTEXT;
 use crate::security::PreparedStream;
 
-/// Why a stream could not be opened on a connection.
 #[derive(Debug)]
 pub(crate) enum Refusal {
-    /// The connection holds as many streams as Murm opens on one.
     Full,
-    /// The connection has ended or is closing.
     Closed,
 }
 
 type Request = oneshot::Sender<Result<Counted, Refusal>>;
-/// Requests waiting for the connection task to take them.
 const REQUESTS: usize = 16;
 
-/// The connection's carrier under yamux. The buffer gathers a yamux frame's
-/// header and body, which yamux writes apart, into one Noise message.
 type Socket<S> = Compat<BufWriter<PreparedStream<S>>>;
 
-/// A way to open streams on one connection.
 #[derive(Clone)]
 pub(crate) struct Handle {
     pub(super) shared: Arc<Shared>,
@@ -61,7 +39,6 @@ impl Handle {
         self.shared.facts.peer()
     }
 
-    /// Open a stream. Nothing is sent until the stream is first written.
     pub(super) async fn open(&self) -> Result<Counted, Refusal> {
         if self.shared.is_closed() {
             return Err(Refusal::Closed);
@@ -75,29 +52,20 @@ impl Handle {
     }
 }
 
-/// What a pass over the waiting requests did.
 enum Requests {
-    /// An open failed, which in yamux ends the connection.
     Broken,
-    /// At least one stream opened.
     Opened,
-    /// Nothing more can be done until the connection or a requester wakes
-    /// this task.
     Waiting,
 }
 
-/// One connection's yamux state and the work waiting on it.
 pub(super) struct Driver<S> {
     connection: yamux::Connection<Socket<S>>,
     requests: mpsc::Receiver<Request>,
     waiting: VecDeque<Request>,
     shared: Arc<Shared>,
     inbound: Arc<Inbound>,
-    /// The peer's stream ids this connection has carried.
     ids: InboundIds,
-    /// How long an inbound stream has to name its protocol.
     deadline: Duration,
-    /// How many streams this side lets the connection hold.
     cap: usize,
     idle: Duration,
     idle_at: Option<Instant>,
@@ -105,7 +73,6 @@ pub(super) struct Driver<S> {
     closing: bool,
 }
 
-/// What a connection is built from, besides its secured carrier.
 pub(super) struct Settings {
     pub(super) mode: yamux::Mode,
     pub(super) config: yamux::Config,
@@ -130,7 +97,6 @@ where
             shared: Arc::clone(&shared),
             requests: send,
         };
-        // yamux gives the dialler (its client) odd ids and the acceptor even.
         let first = match settings.mode {
             yamux::Mode::Client => 2,
             yamux::Mode::Server => 1,
@@ -152,8 +118,6 @@ where
         (driver, handle)
     }
 
-    /// Drive the connection until it ends; the connection takes no stream
-    /// once this returns.
     pub(super) async fn run(mut self) {
         poll_fn(|cx| self.poll(cx)).await;
         self.shared.close();
@@ -162,18 +126,11 @@ where
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if !self.closing {
             loop {
-                // Inbound first: it also lets yamux reap streams dropped
-                // here, before an open is weighed against its limit.
                 if self.poll_inbound(cx).is_ready() {
                     return Poll::Ready(());
                 }
                 match self.poll_requests(cx) {
-                    // The open failed and the connection is cleaning up:
-                    // drive that to its end.
                     Requests::Broken => return self.poll_inbound(cx),
-                    // yamux polls a new stream's queue, and so registers
-                    // for its writes, only when the connection is polled
-                    // again.
                     Requests::Opened => continue,
                     Requests::Waiting => break,
                 }
@@ -187,15 +144,11 @@ where
             }
         }
         if self.closing {
-            // Sends yamux's GoAway, flushes and shuts the carrier down.
             return self.connection.poll_close(cx).map(|_| ());
         }
         Poll::Pending
     }
 
-    /// Hand each new inbound stream to a routing task, and drop one under an
-    /// id the peer has used, which resets it. Ready when the connection has
-    /// ended.
     fn poll_inbound(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         loop {
             match self.connection.poll_next_inbound(cx) {
@@ -212,7 +165,6 @@ where
         }
     }
 
-    /// Open a stream for each waiting request.
     fn poll_requests(&mut self, cx: &mut Context<'_>) -> Requests {
         while let Poll::Ready(Some(request)) = self.requests.poll_recv(cx) {
             self.waiting.push_back(request);
@@ -240,8 +192,6 @@ where
                     return Requests::Broken;
                 },
                 Poll::Pending => {
-                    // Too many of this side's streams await the peer's
-                    // acknowledgement; yamux wakes this task when one comes.
                     self.waiting.push_front(request);
                     break;
                 },
@@ -250,7 +200,6 @@ where
         outcome
     }
 
-    /// Whether the connection has now carried no stream for its idle time.
     fn poll_idle(&mut self, cx: &mut Context<'_>) -> bool {
         if self.shared.open() > 0 || !self.waiting.is_empty() {
             self.idle_at = None;

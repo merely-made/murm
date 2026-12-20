@@ -1,38 +1,19 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A collector with a long mark phase against small fresh puts: every put
-//! must still be there once it returns, and once several passes have run.
-//!
-//! This is the floor under the iroh-blobs version (murm_under_p2mere D19).
-//! On 0.103.1 every run loses a tagged blob, on the memory store and the
-//! disk store alike; 0.105.0 lists temp tags before stable ones and protects
-//! fresh writes in both stores. The store adds no guard of its own.
-
 use std::time::Duration;
 
 use super::{BlobHash, BlobStore};
 
-/// Which collecting store a run measures.
 #[derive(Clone, Copy)]
 enum Kind {
     Memory,
     Disk,
 }
 
-/// Which put a run measures.
 #[derive(Clone, Copy)]
 enum Put {
     Named,
     Unnamed,
 }
 
-/// Puts of fresh small payloads, each checked straight after it returns and
-/// again after more passes, against a store whose mark phase walks `filler`
-/// tags. `Err` names the first put the collector took.
 async fn puts_while_marking(kind: Kind, put: Put) -> Result<(), String> {
     let (filler, puts, interval) = settings();
     let dir = tempfile::tempdir().map_err(|e| format!("scratch root: {e}"))?;
@@ -66,7 +47,6 @@ async fn puts_while_marking(kind: Kind, put: Put) -> Result<(), String> {
         check(&store, i, hash, "straight after it returned").await?;
         stored.push(hash);
     }
-    // Let passes that were in flight finish, and a few more run.
     tokio::time::sleep(interval.saturating_mul(200)).await;
     for (i, hash) in stored.into_iter().enumerate() {
         check(&store, i, hash, "after it returned").await?;
@@ -88,8 +68,6 @@ async fn check(store: &BlobStore, i: usize, hash: BlobHash, when: &str) -> Resul
     ))
 }
 
-/// Whether any stable tag still names `hash`: a collected blob that is
-/// still tagged is the collector's error, not the caller's.
 async fn tagged(store: &BlobStore, hash: BlobHash) -> bool {
     use n0_future::StreamExt;
     let Ok(mut tags) = store.store().tags().list().await else {
@@ -103,9 +81,6 @@ async fn tagged(store: &BlobStore, hash: BlobHash) -> bool {
     false
 }
 
-/// Filler tags, puts and the collection interval; each has an override so a
-/// slow-interval run needs no edit (`GC_RACE_FILLER`, `GC_RACE_PUTS`,
-/// `GC_RACE_INTERVAL_MS`).
 fn settings() -> (usize, usize, Duration) {
     let read = |name: &str, default: usize| {
         std::env::var(name)

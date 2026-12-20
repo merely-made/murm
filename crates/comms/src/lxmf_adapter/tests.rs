@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The adapter over a scripted carrier: conversations, statuses and keys.
-
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -17,7 +9,6 @@ const ME: LxmfDestination = [0xaa; 16];
 const BO: LxmfDestination = [0xb0; 16];
 const CY: LxmfDestination = [0xc5; 16];
 
-/// A carrier that yields what it was given and answers each send as told.
 struct Scripted {
     inbound: Mutex<VecDeque<ReceivedLxmf>>,
     proved: Option<bool>,
@@ -25,7 +16,6 @@ struct Scripted {
 }
 
 impl Scripted {
-    /// `proved`: `Some` answers each send with that proof, `None` fails it.
     fn new(proved: Option<bool>, inbound: Vec<ReceivedLxmf>) -> Arc<Self> {
         Arc::new(Self {
             inbound: Mutex::new(inbound.into()),

@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `IrohTransport`'s tests: the carrier half of the old combined transport's
-//! suite, and what the overlay asks of the carrier.
-
 use std::time::Duration;
 
 use identity::{IdentityProvider, InMemoryProvider};
@@ -41,7 +32,6 @@ async fn bound(seed: u8, alpns: &[Alpn]) -> (IrohTransport, PeerID) {
     (transport, id)
 }
 
-/// Two loopback carriers that know each other's address.
 async fn pair(seeds: (u8, u8), alpns: &[Alpn]) -> (IrohTransport, PeerID, IrohTransport, PeerID) {
     let (alice, alice_id) = bound(seeds.0, alpns).await;
     let (bob, bob_id) = bound(seeds.1, alpns).await;
@@ -133,8 +123,6 @@ async fn shutdown_keeps_a_small_final_frame_alive_until_acknowledged() {
     assert_eq!(&alice_task.await.unwrap(), b"deny");
 }
 
-/// Done-condition 3: with no overlay anywhere, a ticket alone is enough to
-/// dial, because the carrier's own store resolves the address.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_ticket_alone_lets_a_bare_carrier_dial() {
     let alpn = Alpn::new("mere/test/v1");
@@ -198,14 +186,11 @@ async fn a_default_bind_listens_on_every_interface() {
     t.close().await.unwrap();
 }
 
-/// The builder's defaults are p2panda-net 0.12.2's: every interface, the default
-/// network, the portmapper on except on loopback.
 #[test]
 fn the_builder_defaults_match_p2pandas_endpoint() {
     let builder = IrohTransport::builder_from_seed_ref(&[1; 32]);
     assert_eq!(builder.bind, BindIps::WILDCARD);
     assert_eq!(builder.network_id, DEFAULT_NETWORK_ID);
-    // p2panda-net 0.12.2's private KEEP_ALIVE_INTERVAL and MAX_IDLE_TIMEOUT.
     assert_eq!(DEFAULT_KEEP_ALIVE, Duration::from_secs(5));
     assert_eq!(DEFAULT_MAX_IDLE_TIMEOUT, Duration::from_secs(10));
     assert!(matches!(
@@ -218,7 +203,6 @@ fn the_builder_defaults_match_p2pandas_endpoint() {
     ));
 }
 
-/// Holds an accepted connection open until the peer closes it.
 #[derive(Debug, Clone)]
 struct HoldOpen;
 
@@ -229,9 +213,6 @@ impl ProtocolHandler for HoldOpen {
     }
 }
 
-/// A protocol mounted from outside, in place of `protocol_endpoint()`, is
-/// served and counted at both ends, and uncounted on close (rulings 47, 48).
-/// Both mounts are tried: salted and exact.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mounted_protocols_are_served_and_counted() {
     let (alice, alice_id, bob, bob_id) = pair((142, 143), &[]).await;
@@ -258,7 +239,6 @@ async fn mounted_protocols_are_served_and_counted() {
         })
         .await;
     }
-    // The salted mount is not reachable by its exact name, nor the reverse.
     assert!(
         alice
             .connect_exact(bob_id, b"mere/test/mounted/v1")
@@ -268,8 +248,6 @@ async fn mounted_protocols_are_served_and_counted() {
     assert!(alice.connect_raw(bob_id, b"stock/exact/1").await.is_err());
 }
 
-/// What an overlay asks of the carrier: a dial by address and exact ALPN
-/// that still reports its outcome, and a mount that can be withdrawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_address_dial_reports_and_a_withdrawn_mount_refuses() {
     let (alice, _, bob, bob_id) = pair((144, 145), &[]).await;
@@ -308,7 +286,6 @@ async fn an_address_dial_reports_and_a_withdrawn_mount_refuses() {
     );
 }
 
-/// Peers on different network ids cannot negotiate a Mere ALPN.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_network_id_cannot_connect() {
     let alpn = Alpn::new("mere/test/v1");
@@ -334,8 +311,6 @@ async fn another_network_id_cannot_connect() {
     assert!(dial.await.is_err());
 }
 
-/// Every connection reports an outcome: the inbound side with the address
-/// it observed, the outbound side on success and on failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_connection_reports_an_outcome() {
     let alpn = Alpn::new("mere/test/v1");
@@ -383,7 +358,6 @@ async fn every_connection_reports_an_outcome() {
     );
 }
 
-/// A bounded route queues to its capacity and refuses past it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bounded_route_refuses_past_capacity() {
     let alpn = Alpn::new("mere/test/bounded/v1");
@@ -405,7 +379,6 @@ async fn a_bounded_route_refuses_past_capacity() {
         }
     })
     .await;
-    // The refusal can arrive before the stream opens or after: either is it.
     let second = match alice.connect(bob_id, alpn.clone()).await {
         Ok(mut second) => {
             let _ = second.write_all(b"2").await;

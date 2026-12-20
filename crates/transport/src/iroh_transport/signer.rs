@@ -1,20 +1,5 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! [`AddressSigner`]: signing through the key iroh already holds
-//! (decision 2), so an overlay's address records never need a copy of it.
-
 use std::sync::{Arc, Weak};
 
-/// Signs bytes with an [`IrohTransport`](super::IrohTransport)'s endpoint
-/// key, Ed25519.
-///
-/// Holds the endpoint weakly: an overlay that keeps one does not keep the
-/// endpoint, or its key, alive, and an iroh address lookup holding it makes
-/// no reference cycle with the endpoint it is registered on.
 #[derive(Clone)]
 pub struct AddressSigner {
     endpoint: Weak<iroh::Endpoint>,
@@ -33,7 +18,6 @@ impl AddressSigner {
         }
     }
 
-    /// The signature over `bytes`; `None` once the transport is gone.
     pub fn sign(&self, bytes: &[u8]) -> Option<[u8; 64]> {
         let endpoint = self.endpoint.upgrade()?;
         Some(endpoint.secret_key().sign(bytes).to_bytes())
@@ -44,8 +28,6 @@ impl AddressSigner {
 mod tests {
     use crate::IrohTransport;
 
-    /// Same key, same bytes, same signature as signing with the seed itself,
-    /// and nothing once the transport has gone.
     #[tokio::test]
     async fn signs_with_the_endpoint_key_until_the_transport_goes() {
         let seed = [9u8; 32];

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashSet;
 use std::str::FromStr;
 
@@ -8,7 +6,6 @@ use crate::{AddressBook, NodeId};
 
 #[tokio::test]
 async fn add_topic_bug() {
-    // Related issue: https://github.com/p2panda/p2panda/issues/946
     let address_book = AddressBook::builder()
         .store(test_address_book_store().await)
         .spawn()

@@ -1,31 +1,4 @@
 #!/usr/bin/env python3
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Round-trip one message each way between mere-comms' LXMF adapter and stock LXMF.
-
-Stock is the Python reference, LXMF 1.3.2 on RNS 1.6.2, used only through its public
-API, installed in a virtualenv outside this repository. Run it with that
-interpreter from anywhere:
-
-    /path/to/venv/bin/python -I crates/comms/oracle/lxmf_stock_round_trip.py
-
-It starts the `lxmf_stock` example (or the executable `MURM_LXMF_STOCK` names),
-which listens for a Reticulum TCP interface on loopback, and runs stock in this
-process as a TCP client from a fresh config directory. Both sides keep stock
-RNS 1.6.2's own network stamp rules. Stock announces a delivery destination that
-asks a stamp cost of 8 and enforces it, as the adapter's does.
-
-Passes only when both directions hold:
-  1. The adapter sends; stock's delivery callback gets the title, content and
-     message id the adapter reported, with its signature and stamp valid; the
-     adapter reports the proof stock sent as `ProtocolAcknowledged`.
-  2. Stock sends; stock itself records the message DELIVERED, which needs the
-     adapter's proof; the adapter shows the same id, title and content, as
-     `ReceivedDirect`.
-"""
 
 from __future__ import annotations
 
@@ -50,14 +23,11 @@ STOCK_CONTENT = b"STOCK BODY"
 MURM_TITLE = b"MURM TITLE"
 MURM_CONTENT = b"MURM BODY"
 STAMP_COST = 8
-# Each side mines a destination stamp for its announce under RNS 1.6.2's rules
-# before the other can hear it; in Python that can take minutes.
 ANNOUNCE_WAIT = 600
 DELIVERY_WAIT = 60
 
 
 class Example:
-    """The adapter's process, its output read line by line."""
 
     def __init__(self) -> None:
         executable = os.environ.get("MURM_LXMF_STOCK")
@@ -175,16 +145,11 @@ def main() -> int:
         RNS.Transport.register_announce_handler(AdapterAnnounce())
         source.announce()
         print(f"  stock: delivery destination {source.hash.hex()}", flush=True)
-        # A message's signature verifies only against its sender's announce, and under
-        # RNS 1.6.2 an announce goes out once its destination stamp is mined. So the
-        # adapter is told whom to write once stock has heard it, as outrider's oracle
-        # sends once the receiver has heard the sender.
         if not verdict("stock heard the adapter's announce", heard_event.wait(timeout=ANNOUNCE_WAIT)):
             return exit_code
         print(f"  stock: heard the adapter after {time.time() - started:.1f} s", flush=True)
         example.tell(f"STOCK {source.hash.hex()}")
 
-        # 1. The adapter sends to stock.
         arrived.wait(timeout=ANNOUNCE_WAIT)
         sent_id = example.match(r"SENT ([0-9a-f]{64})", 30)
         status = example.match(r"STATUS (\w+)", 10)
@@ -206,7 +171,6 @@ def main() -> int:
                     status == "ProtocolAcknowledged"),
         ])
 
-        # 2. Stock sends to the adapter.
         two = False
         if heard:
             outbound = RNS.Destination(heard[0], RNS.Destination.OUT, RNS.Destination.SINGLE,
@@ -242,7 +206,6 @@ def main() -> int:
     finally:
         if example.process.poll() is None:
             example.process.kill()
-        # Stock writes its state on exit; remove the directory after it has.
         RNS.Reticulum.exit_handler()
         shutil.rmtree(config, ignore_errors=True)
         RNS.exit(exit_code)

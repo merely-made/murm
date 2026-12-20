@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,37 +17,20 @@ use crate::discovery::DiscoveryConfig;
 use crate::discovery::actors::ToDiscoveryManager;
 use crate::discovery::backoff::{Backoff, Config as BackoffConfig};
 
-/// Delay next step when no result was previously given.
 const NO_RESULTS_DELAY: Duration = Duration::from_secs(2);
 
-/// Increment the backoff if success rate falls under this threshold.
-///
-/// If we're reaching a higher value again, the backoff will be reset.
-const SUCCESS_RATE_THRESHOLD: SuccessRate = 0.02; // 2% new results
+const SUCCESS_RATE_THRESHOLD: SuccessRate = 0.02;
 
-/// Success metric for last discovery session.
-///
-/// If all discovered transport infos in that last session were "new" to us, the success rate is
-/// 1.0. If last session failed it's 0.0.
 pub type SuccessRate = f32;
 
 pub enum WalkFromHere {
-    /// Initiate random walk, starting from randomly picked bootstrap node.
-    ///
-    /// If no bootstrap nodes are available, pick any other random node.
     Bootstrap,
 
-    /// Continue random walk, feeding the walker with information about the last successful
-    /// discovery session which might inform it's behaviour for the next step.
     LastSession {
         discovery_result: DiscoveryResult<NodeId, NodeInfo>,
         newly_learned_transport_infos: usize,
     },
 
-    /// Continue random walk after a failed session.
-    ///
-    /// We don't have any new information to give to the walker, if available, we give it the
-    /// results from the last successful discovery session.
     FailedSession {
         last_successful: Option<DiscoveryResult<NodeId, NodeInfo>>,
     },
@@ -138,18 +119,12 @@ impl ThreadLocalActor for DiscoveryWalker {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ToDiscoveryWalker::NextNode(mut walk_from_here) => {
-                // We use a simple incremental backoff logic to determine if this walker can slow
-                // down when it doesn't bring any new results anymore.
                 if walk_from_here.success_rate() < SUCCESS_RATE_THRESHOLD {
                     state.backoff.increment();
                 } else {
-                    // If there's a new wave of information we make the walker faster again. This
-                    // should help us to adapt to changing network dynamics.
                     state.backoff.reset();
                 }
 
-                // Wait until backoff has finished or we've received a "reset" signal from the
-                // outside.
                 tokio::select! {
                     _ = state.walker_reset.notified() => {
                         trace!("received notification to reset walker and backoff");
@@ -159,16 +134,12 @@ impl ThreadLocalActor for DiscoveryWalker {
                     _ = state.backoff.sleep() => (),
                 }
 
-                // Next "random walker" step finds us another node id to connect to. If this fails
-                // a critical store error occurred and we stop the actor.
                 let node_id = state
                     .walker
                     .next_node(walk_from_here.next_node_args())
                     .await?;
 
                 match node_id {
-                    // Tell manager to launch a discovery session with this node. When session
-                    // finished it will "call back" with a result and we can continue our walk.
                     Some(node_id) => {
                         if cast!(
                             state.manager_ref,
@@ -179,9 +150,6 @@ impl ThreadLocalActor for DiscoveryWalker {
                             trace!("parent actor not available, probably winding down");
                         }
                     },
-                    // When walker replied with no value we can assume that the address book is
-                    // empty. In this case delay the next iteration to lower the activity,
-                    // hopefully some other process will add entries in the address book soon.
                     None => {
                         time::sleep(NO_RESULTS_DELAY).await;
                         let _ = myself

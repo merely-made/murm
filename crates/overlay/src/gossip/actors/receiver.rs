@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Gossip recevier actor which holds the gossip topic receiver, receives overlay messages and sends
-//! them to the gossip session actor.
 use futures_util::StreamExt;
 use iroh_gossip::GossipReceiver as IrohGossipReceiver;
 use ractor::thread_local::ThreadLocalActor;
@@ -11,11 +7,8 @@ use tracing::error;
 use crate::gossip::actors::session::ToGossipSession;
 
 pub enum ToGossipReceiver {
-    /// Wait for an event on the gossip topic receiver.
     WaitForEvent,
 
-    /// Wait for the first `NeighborUp` event on the receiver, signifying that the gossip overlay
-    /// has been joined.
     WaitForJoin,
 }
 
@@ -39,7 +32,6 @@ impl ThreadLocalActor for GossipReceiver {
     ) -> Result<Self::State, ActorProcessingErr> {
         let (receiver, session_ref) = args;
 
-        // Invoke the handler to wait for the next event on the receiver.
         let _ = myself.cast(ToGossipReceiver::WaitForJoin);
 
         Ok(GossipReceiverState {
@@ -66,21 +58,14 @@ impl ThreadLocalActor for GossipReceiver {
         match message {
             ToGossipReceiver::WaitForJoin => {
                 if let Some(receiver) = &mut state.receiver {
-                    // Wait for the first peer connection.
-                    //
-                    // This will block the actor's message processing queue until the first
-                    // `NeighborUp` event is received. The event is consumed by the call to
-                    // `joined()`.
                     receiver.joined().await?;
 
-                    // Inform the session actor about our direct neighbors.
                     let nodes = receiver.neighbors().collect();
                     let _ = state
                         .session_ref
                         .cast(ToGossipSession::ProcessJoined(nodes));
                 }
 
-                // Invoke the handler to wait for the next event on the receiver.
                 let _ = myself.cast(ToGossipReceiver::WaitForEvent);
             },
             ToGossipReceiver::WaitForEvent => {
@@ -89,7 +74,6 @@ impl ThreadLocalActor for GossipReceiver {
                 {
                     match received {
                         Ok(event) => {
-                            // Send the event up the chain for processing.
                             let _ = state.session_ref.cast(ToGossipSession::ProcessEvent(event));
                         },
                         Err(err) => {
@@ -100,7 +84,6 @@ impl ThreadLocalActor for GossipReceiver {
                     }
                 }
 
-                // Invoke the handler to wait for the next event on the receiver.
                 let _ = myself.cast(ToGossipReceiver::WaitForEvent);
             },
         }

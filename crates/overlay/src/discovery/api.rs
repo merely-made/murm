@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::sync::Arc;
 
 use ractor::{ActorRef, call};
@@ -12,13 +10,6 @@ use crate::discovery::events::DiscoveryEvent;
 use crate::discovery::{Builder, DiscoveryMetrics};
 use crate::iroh_endpoint::CarrierHandle;
 
-/// Confidential topic discovery and random-walk strategy to resolve transport infos.
-///
-/// ## Design
-///
-/// Read more about the underlying design in [`p2panda-discovery`].
-///
-/// [`p2panda-discovery`]: https://docs.rs/p2panda-discovery/latest/p2panda_discovery/
 #[derive(Clone, Debug)]
 pub struct Discovery {
     #[allow(unused, reason = "used by supervisor behind feature flag")]
@@ -46,7 +37,6 @@ impl Discovery {
         Builder::new(address_book, endpoint)
     }
 
-    /// Subscribe to system events.
     pub async fn events(&self) -> Result<broadcast::Receiver<DiscoveryEvent>, DiscoveryError> {
         let inner = self.inner.read().await;
         let result = call!(
@@ -57,7 +47,6 @@ impl Discovery {
         Ok(result)
     }
 
-    /// Returns current metrics.
     pub async fn metrics(&self) -> Result<DiscoveryMetrics, DiscoveryError> {
         let inner = self.inner.read().await;
         let result = call!(
@@ -79,16 +68,13 @@ impl Drop for Inner {
 
 #[derive(Debug, Error)]
 pub enum DiscoveryError {
-    /// Spawning the internal actor failed.
     #[error(transparent)]
     ActorSpawn(#[from] ractor::SpawnErr),
 
-    /// Spawning the internal actor as a child actor of a supervisor failed.
     #[cfg(feature = "supervisor")]
     #[error(transparent)]
     ActorLinkedSpawn(#[from] crate::supervisor::SupervisorError),
 
-    /// Messaging with internal actor via RPC failed.
     #[error(transparent)]
     ActorRpc(#[from] Box<ractor::RactorErr<ToDiscoveryManager>>),
 }

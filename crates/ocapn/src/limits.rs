@@ -1,14 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::SessionError;
 use std::time::Duration;
 
-/// All runtime-owned buffers and tables have independently enforced ceilings.
-/// Their products (for example frames * bytes per frame) bound aggregate use.
 #[derive(Clone, Debug)]
 pub struct Limits {
     pub max_frame_bytes: usize,

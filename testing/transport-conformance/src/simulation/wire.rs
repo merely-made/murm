@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Authored fixed-array profile using RFC8949 core deterministic CBOR.
-//! This implements only unsigned integers, definite arrays and byte strings.
-//! It is neither a general CBOR decoder nor a COSE protocol.
-//! Manifest body: [1,0,namespace,generation,publish,expiry,OTI,digest,channels,
-//!                 manifest_interval,repair_floor].
-//! Symbol body: [1,1,namespace,generation,BLAKE3(manifest_body),RaptorQ_packet].
-//! Both are wrapped as [body_bytes,Ed25519_signature_of_exact_body_bytes].
-
 use super::types::{GenerationSpec, MAX_FRAME_BYTES, Scenario};
 use crate::Oti;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -46,7 +32,6 @@ pub(crate) enum WireError {
     InvalidProfile,
 }
 
-// Deliberately public fixture authority: this is a simulation key, never a user key.
 fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[0x42; 32])
 }
@@ -272,7 +257,6 @@ pub(crate) fn verify(
     let body = envelope.bytes(MAX_FRAME_BYTES)?;
     let signature = Signature::from_bytes(&envelope.fixed::<64>()?);
     envelope.finish()?;
-    // No untrusted manifest parameters or symbol data reach a decoder before this.
     authority()
         .verify_strict(body, &signature)
         .map_err(|_| WireError::InvalidSignature)?;

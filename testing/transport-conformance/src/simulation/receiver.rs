@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::scheduler::block_counts;
 use super::types::{
     GenerationRxReport, MAX_ACTIVE, MAX_DECODE_WORK, MAX_PACKETS, ReceiverReport, ReceiverSpec,
@@ -86,7 +80,6 @@ impl Receiver {
         if slot < self.spec.join_slot || self.spec.sleep.iter().any(|range| range.contains(slot)) {
             return Vec::new();
         }
-        // Enough radios can stay assigned one per channel; no synthetic retune loss.
         if self.spec.radios == scenario.channels {
             return (0..scenario.channels).collect();
         }
@@ -100,8 +93,6 @@ impl Receiver {
             + i64::from(self.spec.phase)
             + i64::from(steps) * i64::from(self.spec.drift_slots);
         let dwell = i64::from(self.spec.dwell_slots);
-        // Nominal dwell guards are an authored opportunity model. Anchor
-        // pre-tuning and individual synthesizer settle transitions are not modeled.
         if clock.rem_euclid(dwell) < i64::from(self.spec.retune_guard_slots) {
             return Vec::new();
         }
@@ -132,7 +123,6 @@ impl Receiver {
         }
     }
 
-    // Return a stable event code for the deterministic trace, including losses.
     pub fn capture(
         &mut self,
         slot: u32,
@@ -382,8 +372,6 @@ impl Receiver {
                 && saved.report.decoder_allocations <= saved.report.decode_work,
             "checkpoint receiver work/accounting bounds",
         )?;
-        // Completed generations can outlive collected packet state after expiry.
-        // Validate their returned bytes too, before rebuilding any active decoder.
         for (report, spec) in saved.report.generations.iter().zip(&scenario.generations) {
             require(
                 report.id == spec.id && report.object_octets == spec.object_octets,

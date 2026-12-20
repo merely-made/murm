@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Gossip between tagged peers, and the peer directory's two facts.
-
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -14,7 +6,6 @@ async fn gossip_propagates_ops_between_subscribed_peers() {
     let alice = gossiping([20; 32]).await;
     let bob = gossiping([21; 32]).await;
     let (alice_id, bob_id) = (alice.local_peer_id(), bob.local_peer_id());
-    // Explicit bootstrap; discovery does this in production.
     alice
         .add_peer(bob.endpoint_addr().await.unwrap())
         .await
@@ -35,8 +26,6 @@ async fn gossip_propagates_ops_between_subscribed_peers() {
     .await;
 }
 
-/// A known address is not a live path, and the peer directory must say which
-/// it has: the distinction that hid a dead link for hours on 2026-08-03.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     let topic = [0x5b; 32];
@@ -44,7 +33,6 @@ async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     let bob = gossiping([91; 32]).await;
     let bob_id = bob.local_peer_id();
 
-    // Alice learns where Bob lives, and does not speak to him.
     alice
         .add_peer(bob.endpoint_addr().await.unwrap())
         .await
@@ -60,8 +48,6 @@ async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     assert!(known.reachable, "his address is known");
     assert!(!known.connected, "nothing has been sent yet");
 
-    // Talk over gossip; only Alice tags, so only Alice dials, and Bob joins
-    // first because gossip drops a join for a topic not yet subscribed.
     bob.add_peer(alice.endpoint_addr().await.unwrap())
         .await
         .unwrap();
@@ -88,8 +74,6 @@ async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     })
     .await;
 
-    // The cached-address rung: a connected peer's addresses serialize to a
-    // ticket that round-trips and names the same peer.
     let carrier = alice.carrier();
     let ticket = carrier
         .peer_ticket(bob_id)
@@ -116,8 +100,6 @@ async fn the_peer_directory_separates_a_known_address_from_a_live_path() {
     }
 }
 
-/// Pairing plan D1b: a peer tagged by id before any address is known is joined
-/// once its address arrives.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_tagged_before_its_address_is_joined_once_the_address_arrives() {
     let topic = [0x6c; 32];

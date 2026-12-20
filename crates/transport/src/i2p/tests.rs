@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
 #[test]
@@ -73,7 +70,6 @@ async fn parent_session_termination_poison_streams_and_restart_needs_a_new_alias
         .await
         .unwrap();
     assert!(inbound.read_u8().await.is_err());
-    // Repeated polls return refusal, never poll a completed close future again.
     assert!(inbound.read_u8().await.is_err());
     assert!(server.address().is_err());
     let replacement = I2pSession::create(

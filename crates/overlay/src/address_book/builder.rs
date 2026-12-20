@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use ractor::thread_local::{ThreadLocalActor, ThreadLocalActorSpawner};
 
 use crate::address_book::actor::AddressBookActor;
@@ -22,7 +20,6 @@ impl Builder {
     }
 
     pub async fn spawn(self) -> Result<AddressBook, AddressBookError> {
-        // No default backend: the host supplies the store.
         let store = self.store.ok_or(AddressBookError::NoStore)?;
 
         let (actor_ref, _) = {

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! A bounded scripted SAM bridge for tests. It is not an I2P router and
-//! establishes no tunnel, anonymity, publication or public-network claim.
-
 use super::I2pAddress;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
@@ -28,14 +22,12 @@ struct State {
     connects: usize,
 }
 
-/// A scripted provider and bounded task owner. Dropping it aborts all sockets.
 pub struct SamFixture {
     address: SocketAddr,
     state: Arc<Mutex<State>>,
     task: JoinHandle<()>,
 }
 impl SamFixture {
-    /// Start on a fresh loopback port; no public network contact.
     pub async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -59,19 +51,15 @@ impl SamFixture {
             task,
         }
     }
-    /// Its sole loopback bridge.
     pub fn bridge(&self) -> Bridge {
         Bridge::new(self.address)
     }
-    /// Captured session settings; private keys and full SAM responses are not retained.
     pub fn profiles(&self) -> Vec<Vec<(String, String)>> {
         self.state.lock().unwrap().profiles.clone()
     }
-    /// Stream-connect attempts, useful for verifying refusal before network work.
     pub fn connects(&self) -> usize {
         self.state.lock().unwrap().connects
     }
-    /// Terminate just one session's control channel, keeping the provider alive.
     pub fn terminate(&self, address: &I2pAddress) {
         for session in self.state.lock().unwrap().sessions.values() {
             if session.destination.b32() == address.as_str() {
@@ -79,7 +67,6 @@ impl SamFixture {
             }
         }
     }
-    /// Stop and await the fixture owner, aborting its child tasks and sockets.
     pub async fn shutdown(mut self) {
         self.task.abort();
         let _ = (&mut self.task).await;

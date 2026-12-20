@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! The overlay's handle on a [`Carrier`], in place of upstream's endpoint actor.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -20,19 +17,10 @@ use crate::iroh_endpoint::{
 use crate::utils::{connectivity_status, to_verifying_key};
 use crate::{NetworkId, NodeId, hash_protocol_id_with_network_id};
 
-/// Default cap on observed inbound addresses kept as dial hints. Zero disables them.
 pub const DEFAULT_OBSERVED_ADDRESS_CAPACITY: usize = 4096;
 
-/// Default time an observed inbound address stays usable as a dial hint.
 pub const DEFAULT_OBSERVED_ADDRESS_TTL: Duration = Duration::from_secs(30 * 60);
 
-/// The overlay mounted on a [`Carrier`].
-///
-/// Creating it adds this node's address book to the carrier's endpoint as an address lookup and
-/// starts feeding the address book from the carrier's connection reports. Address book, mDNS,
-/// discovery, gossip and log sync all take a clone. Dropping the last clone detaches the lookup,
-/// stops the feed and withdraws the overlay's protocols; the carrier and its endpoint stay up. A
-/// protocol another overlay has since registered on the carrier is left alone.
 #[derive(Clone)]
 pub struct CarrierHandle {
     inner: Arc<Inner>,
@@ -45,7 +33,6 @@ struct Inner {
     address_book: AddressBook,
     lookup: AddressBookSlot,
     observed: Arc<Mutex<ObservedAddresses>>,
-    /// Wire ALPNs this overlay registered, withdrawn when it goes.
     registered: Mutex<HashMap<Vec<u8>, RegistrationId>>,
     feed: JoinHandle<()>,
 }
@@ -73,7 +60,6 @@ impl CarrierHandle {
         }
     }
 
-    /// The carrier's bound iroh endpoint.
     pub fn endpoint(&self) -> iroh::Endpoint {
         self.inner.carrier.endpoint()
     }
@@ -86,10 +72,8 @@ impl CarrierHandle {
         self.inner.node_id
     }
 
-    /// Register a protocol handler for an ALPN, salted with the network id.
     pub fn accept<P: ProtocolHandler>(&self, protocol_id: impl AsRef<[u8]>, protocol_handler: P) {
         let wire_alpn = hash_protocol_id_with_network_id(protocol_id, self.inner.network_id);
-        // Held across the registration, so two calls for one ALPN keep the later id.
         let mut registered = match self.inner.registered.lock() {
             Ok(registered) => registered,
             Err(poisoned) => poisoned.into_inner(),
@@ -101,15 +85,6 @@ impl CarrierHandle {
         registered.insert(wire_alpn, registration);
     }
 
-    /// Dial a node under an ALPN salted with the network id.
-    ///
-    /// The address comes from the address book, else from an address the node was recently seen
-    /// connecting from.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the address book cannot be read, holds no address and none was observed, or the
-    /// carrier's dial fails.
     pub async fn connect(
         &self,
         node_id: NodeId,
@@ -118,11 +93,6 @@ impl CarrierHandle {
         self.dial(node_id, protocol_id.as_ref(), None).await
     }
 
-    /// [`Self::connect`] with these QUIC settings in place of the carrier's.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::connect`].
     pub async fn connect_with_config(
         &self,
         node_id: NodeId,
@@ -141,8 +111,6 @@ impl CarrierHandle {
     ) -> Result<Connection, EndpointError> {
         let wire_alpn = hash_protocol_id_with_network_id(protocol_id, self.inner.network_id);
 
-        // Peer-signed address information takes precedence. An authenticated inbound path is a
-        // local dial hint, never a peer-signed discovery record.
         let endpoint_addr = self
             .inner
             .address_book
@@ -185,25 +153,16 @@ pub struct CarrierHandleBuilder {
 }
 
 impl CarrierHandleBuilder {
-    /// Maximum authenticated inbound dial hints retained. Zero disables them.
     pub fn observed_address_capacity(mut self, capacity: usize) -> Self {
         self.observed_address_capacity = capacity;
         self
     }
 
-    /// How long an observed inbound address remains a fallback dial hint.
     pub fn observed_address_ttl(mut self, ttl: Duration) -> Self {
         self.observed_address_ttl = ttl;
         self
     }
 
-    /// Adopt the carrier's endpoint: add the address book lookup and start the report feed.
-    ///
-    /// Needs a tokio runtime.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the carrier's endpoint is already closed.
     pub fn spawn(self) -> Result<CarrierHandle, EndpointError> {
         let endpoint = self.carrier.endpoint();
         let node_id = to_verifying_key(endpoint.id());
@@ -246,8 +205,6 @@ impl CarrierHandleBuilder {
     }
 }
 
-/// Record the carrier's connection reports in the address book, as upstream's endpoint actor did
-/// for its own connections.
 async fn feed_address_book(
     carrier: Arc<dyn Carrier>,
     address_book: AddressBook,
@@ -268,8 +225,6 @@ async fn feed_address_book(
             observed.insert(node_id, addr);
         }
 
-        // A failed dial says nothing about the remote while this node is not reachable globally
-        // itself, for example when it only has a local network or loopback.
         if direction == ConnectionDirection::Outbound
             && outcome.is_failed()
             && !is_globally_reachable_endpoint(carrier.endpoint().addr())
@@ -283,13 +238,11 @@ async fn feed_address_book(
     }
 }
 
-/// Returns true if endpoint is globally reachable.
 fn is_globally_reachable_endpoint(addr: iroh::EndpointAddr) -> bool {
     addr.ip_addrs()
         .any(|addr| connectivity_status(addr).is_global())
 }
 
-/// Addresses nodes were seen connecting from, kept as fallback dial hints.
 struct ObservedAddresses {
     capacity: usize,
     ttl: Duration,

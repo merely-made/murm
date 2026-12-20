@@ -1,37 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The LXMF adapter: one conversation per correspondent, over history the app owns.
-//!
-//! An [`LxmfAdapter`] is handed two things: an [`LxmfCarrier`], the host's LXMF
-//! stack, and an [`LxmfHistory`], the app's store. Neither names a type of any
-//! Reticulum or LXMF implementation, so the adapter settles nothing about which
-//! stack a host runs. [`OutriderCarrier`] is a carrier backed by outrider over a
-//! retinue endpoint.
-//!
-//! ## Conversations
-//!
-//! A conversation is a correspondent, keyed by its LXMF delivery destination as 32
-//! lowercase hex characters. A draft's subject is the LXMF title and its body the
-//! content; a received title, when not empty, is the message's subject.
-//!
-//! ## Delivery
-//!
-//! Direct delivery only, over a link, in both directions. An outgoing message the
-//! recipient proved is [`ProtocolAcknowledged`](DeliveryStatus::ProtocolAcknowledged):
-//! the proof of the link packet or Resource, which stock LXMF counts as delivered.
-//! One whose proof did not come is [`Unknown`](DeliveryStatus::Unknown). A carrier
-//! taking the message is never reported as delivery, and no status is a read receipt.
-//!
-//! ## Inbound
-//!
-//! The host runs [`LxmfAdapter::serve`] on its own runtime: it takes each message
-//! the carrier yields and records it in the history, which `conversations` and
-//! `messages` read. The adapter spawns nothing itself.
-
 mod carrier;
 mod history;
 mod outrider_carrier;
@@ -55,7 +21,6 @@ use crate::model::{
     MessageId, ProtocolKind,
 };
 
-/// Presents one LXMF identity's correspondence as comms conversations.
 #[derive(Clone)]
 pub struct LxmfAdapter {
     carrier: Arc<dyn LxmfCarrier>,
@@ -63,23 +28,14 @@ pub struct LxmfAdapter {
 }
 
 impl LxmfAdapter {
-    /// An adapter sending and receiving through `carrier`, keeping its messages in `history`.
     pub fn new(carrier: Arc<dyn LxmfCarrier>, history: Arc<dyn LxmfHistory>) -> Self {
         Self { carrier, history }
     }
 
-    /// The conversation with the correspondent at `destination`. A draft into it may
-    /// start the conversation.
     pub fn conversation_id(destination: &LxmfDestination) -> ConversationId {
         ConversationId::new(ProtocolKind::Lxmf, hex(destination))
     }
 
-    /// Take the next message the carrier yields and record it. `Ok(None)` when nothing
-    /// was recorded: its id was already held, or it was not for this destination.
-    ///
-    /// # Errors
-    ///
-    /// The carrier's error when it has stopped, or the history's when it cannot record.
     pub async fn receive_one(&self) -> Result<Option<MessageId>, AdapterError> {
         let received = self.carrier.receive().await?;
         if received.destination != self.carrier.destination() {
@@ -101,8 +57,6 @@ impl LxmfAdapter {
         Ok(recorded.then_some(id))
     }
 
-    /// Record every message the carrier yields, until it stops or the history fails.
-    /// Returns that error.
     pub async fn serve(&self) -> AdapterError {
         loop {
             if let Err(error) = self.receive_one().await {
@@ -245,7 +199,6 @@ impl ProtocolAdapter for LxmfAdapter {
     }
 }
 
-/// The correspondent an LXMF conversation names: 16 bytes of hex, either case.
 fn correspondent(conversation: &ConversationId) -> Option<LxmfDestination> {
     if conversation.protocol != ProtocolKind::Lxmf {
         return None;
@@ -262,21 +215,17 @@ fn correspondent(conversation: &ConversationId) -> Option<LxmfDestination> {
     Some(destination)
 }
 
-/// One hex digit's value. Not `from_str_radix`, which also takes a sign.
 fn nibble(digit: u8) -> Option<u8> {
     char::from(digit)
         .to_digit(16)
         .and_then(|value| u8::try_from(value).ok())
 }
 
-/// Lowercase hex.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// An LXMF timestamp in milliseconds, when it is one.
 fn unix_ms(seconds: f64) -> Option<u64> {
-    // Saturating float to integer conversion; a timestamp before the epoch or not finite is none.
     (seconds.is_finite() && seconds >= 0.0).then_some((seconds * 1_000.0) as u64)
 }
 

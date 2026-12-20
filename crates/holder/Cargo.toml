@@ -9,7 +9,6 @@ description = "Release-log holders: acquire and retain verified editions, acknow
 publish = false
 
 [features]
-# Carrier adapters are opt-in. Memory and Noise-over-TCP need nothing more.
 reticulum = ["murm-resolve/reticulum", "transport/reticulum"]
 
 [dependencies]

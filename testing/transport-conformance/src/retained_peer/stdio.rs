@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
@@ -22,8 +16,6 @@ pub(crate) enum Input {
     Refused(&'static str, String),
 }
 
-/// Bound before JSON parsing. A queue holds at most one complete line; the
-/// reader can additionally retain one next line and its fixed 4KiB buffer.
 pub(crate) fn read_input<R: Read>(reader: R, sender: SyncSender<Input>) {
     let mut reader = BufReader::with_capacity(4096, reader.take((MAX_TOTAL_BYTES + 1) as u64));
     let mut line = Vec::new();
@@ -77,7 +69,6 @@ pub(crate) fn read_input<R: Read>(reader: R, sender: SyncSender<Input>) {
                 ));
                 return;
             }
-            // Preserve JSON whitespace; the newline was included in the byte budget.
             if sender.send(Input::Line(std::mem::take(&mut line))).is_err() {
                 return;
             }
@@ -146,16 +137,11 @@ fn close(
 ) -> Result<(), String> {
     let bytes = terminal_line(code, detail)?;
     if written + bytes.len() <= MAX_TOTAL_BYTES {
-        // A terminal notice is best effort and never extends the whole lifetime.
         let _ = write_output(sender, bytes, started);
     }
     Err(format!("{code}: {detail}"))
 }
 
-/// Detached standard threads permit main to exit even when the parent leaves
-/// stdin open or stops draining stdout. No thread is joined on an error path.
-/// Main coordinates one request at a time; codec work and output each have a
-/// bounded wait, independent of caller-supplied logical slots.
 pub fn run_stdio() -> Result<(), String> {
     let started = Instant::now();
     let writer = start_writer()?;

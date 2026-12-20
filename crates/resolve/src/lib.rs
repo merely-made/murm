@@ -1,30 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Resolve a `knot://` release-log address to a verified edition chain.
-//!
-//! A reader holding only an address asks each enabled carrier for holders,
-//! pulls the log from them with `murm-sync` through the shared setup gate, and
-//! verifies it with `verify_edition_chain` against the key in the address. The
-//! reader's store admits only that key's editions, so a holder (or a hint's
-//! target) serving another log is refused, never believed. `@<hash>` pins an
-//! edition the chain must contain.
-//!
-//! The address grammar is not here: the resolver takes any [`ReleaseAddress`],
-//! which Gemot implements for its parsed `knot://` address.
-//!
-//! The governed `.moot` form is not resolved here: [`ResolveError::Governed`]
-//! hands back the Moot, collection and page for Gemot's reader verification
-//! (`ReaderTrust::for_address`), which also needs the founder the reader
-//! trusts, something an address does not carry.
-//!
-//! Success shows the newest edition the contacted holders had, not the newest
-//! that exists. Carriers are opt-in features; memory and Noise over TCP need
-//! none.
-
 mod address;
 mod carrier;
 mod hint;
@@ -55,23 +28,15 @@ pub use wire::{
     release_alpn,
 };
 
-/// Why one route did not give a usable log.
 #[derive(Debug)]
 pub enum Failure {
-    /// The carrier or lane could not complete the session.
     Unreachable(String),
-    /// The holder does not hold this log.
     NotHeld,
-    /// The holder sent operations the log's policy refused: another log, a
-    /// forgery or a conflicting edition.
     Mismatch { declined: u64 },
-    /// What arrived does not verify as a chain.
     Invalid(EditionError),
-    /// The chain verifies but lacks the pinned edition.
     PinMissing,
 }
 
-/// One route tried and how it ended.
 #[derive(Debug)]
 pub struct Attempt {
     pub carrier: &'static str,
@@ -79,37 +44,27 @@ pub struct Attempt {
     pub result: Result<StreamSyncOutcome, Failure>,
 }
 
-/// Why an address did not resolve.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
-    /// The governed form: verify through Gemot with the reader's founder.
     #[error("governed address: verify through Gemot's reader evidence")]
     Governed {
         moot_id: [u8; 32],
         collection_id: [u8; 32],
         page: String,
     },
-    /// No enabled carrier gave a verified log. Each attempt says why.
     #[error("no holder gave a verified log")]
     Unresolved { attempts: Vec<Attempt> },
 }
 
-/// A verified resolution.
 #[derive(Debug)]
 pub struct Resolved {
-    /// Every edition the contacted holders showed, verified under the key.
     pub chain: EditionChain,
-    /// The pinned edition, or the chain's head when the address pins none.
     pub selected: Edition,
-    /// The page or file inside the edition, as the address wrote it.
     pub path: String,
-    /// The carrier and route of the first attempt that produced the chain.
     pub via: (&'static str, String),
-    /// Every attempt, in order, successful or not.
     pub attempts: Vec<Attempt>,
 }
 
-/// Tries each enabled carrier's routes until a log verifies.
 pub struct Resolver {
     carriers: Vec<Box<dyn Carrier>>,
     edition: EditionLimits,
@@ -123,7 +78,6 @@ impl Default for Resolver {
 }
 
 impl Resolver {
-    /// A resolver with no carriers.
     pub fn new() -> Self {
         Self {
             carriers: Vec::new(),
@@ -132,27 +86,18 @@ impl Resolver {
         }
     }
 
-    /// Enable a carrier. Carriers are tried in the order added.
     #[must_use]
     pub fn with(mut self, carrier: impl Carrier + 'static) -> Self {
         self.carriers.push(Box::new(carrier));
         self
     }
 
-    /// Pull from every route and verify the union, to see the newest log any
-    /// reachable holder has, instead of stopping at the first that verifies.
     #[must_use]
     pub fn exhaustive(mut self) -> Self {
         self.exhaustive = true;
         self
     }
 
-    /// Resolve `address`, trying `hints` as extra routes.
-    ///
-    /// # Errors
-    /// [`ResolveError::Governed`] for the `.moot` form;
-    /// [`ResolveError::Unresolved`] when no route produced a verified chain
-    /// (holding the pin, when the address has one).
     pub async fn resolve(
         &self,
         address: &(impl ReleaseAddress + ?Sized),
@@ -208,7 +153,6 @@ impl Resolver {
         Err(ResolveError::Unresolved { attempts })
     }
 
-    /// Check what the store now holds after one pull.
     async fn judge(
         &self,
         store: &EditionStore,

@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Joining a space over Reticulum alone (murm_under_p2mere B3).
-//!
-//! Three nodes: a holder, a joiner, and a Reticulum transport node both reach
-//! over TCP. Neither end has the other's address. The joiner gets the space
-//! id and an invitation, which names the holder's Noise key and carries its
-//! `rns:` route; it asks the network for a path, dials the space sync
-//! service, names the space inside Noise, catches up and stays live.
-//!
-//! The holder announces rarely, so the joiner cannot have heard it: the path
-//! comes from a path request, which the transport node answers.
-
 #![cfg(feature = "reticulum")]
 
 mod support;
@@ -33,15 +16,12 @@ use transport::{
 
 use support::*;
 
-/// What the joiner is handed: no address, only who and where by key.
 struct Invitation {
     space: [u8; 32],
     holder: PeerID,
     route: String,
 }
 
-/// A transport node: it forwards announces and packets, and answers path
-/// requests from what it has heard.
 async fn hub(port: u16) -> Endpoint {
     let hub = Endpoint::new(PrivateIdentity::from_secret_bytes(&[9u8; 64]));
     hub.set_network_stamp_policy(NetworkStampPolicy::rns_1_6_0());
@@ -67,7 +47,6 @@ async fn node(
         .interfaces(vec![ReticulumInterface::TcpClient {
             addr: format!("127.0.0.1:{port}").parse().unwrap(),
         }])
-        // Rare enough that the joiner, binding later, never hears one.
         .announce_interval(Duration::from_secs(3600))
         .connect_timeout(Duration::from_secs(30))
         .bind()
@@ -101,8 +80,6 @@ async fn sides(space: [u8; 32]) -> Sides {
     }
 }
 
-/// Serve one space sync session for `space`, then dial it from the joiner;
-/// once both are live, the holder writes one more operation and pushes it.
 async fn join_and_converge(
     holder: &ReticulumTransport,
     joiner: &ReticulumTransport,

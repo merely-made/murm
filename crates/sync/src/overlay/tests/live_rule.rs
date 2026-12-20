@@ -1,30 +1,12 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The live rule against iroh's path: gossip decides on a subscribed
-//! overlay, the carrier's open-connection count decides off it.
-
 use tokio::io::AsyncWriteExt;
 use transport::Alpn;
 
 use super::*;
 
-/// Both sides dialling at once must not read as a dead link while it delivers.
-///
-/// iroh then marks every address of the peer inactive for seconds at a time
-/// while gossip keeps carrying traffic. The gap comes in about a quarter of
-/// pairs, so pairs are made until the control, the same directory with iroh's
-/// path deciding, has read the delivering link dead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn both_sides_dialling_at_once_stays_connected_while_the_link_delivers() {
-    // 48 pairs: 3x a 16-pair run that never tripped, 5x the worst trip seen
-    // (ruling 37).
     const PAIRS: u16 = 48;
     const WINDOW: Duration = Duration::from_secs(7);
-    // Per pair, so no key or topic is shared with another pair or test.
     let numbered = |tag: u8, pair: u16, side: u8| {
         let mut bytes = [tag; 32];
         bytes[..2].copy_from_slice(&pair.to_le_bytes());
@@ -81,9 +63,6 @@ async fn both_sides_dialling_at_once_stays_connected_while_the_link_delivers() {
     println!("control: pair {pair}'s path read the delivering link dead {at:?} in");
 }
 
-/// A peer that closes reads not connected as soon as gossip reports it down,
-/// though iroh keeps its path active for about a minute. One-way dial, so the
-/// path is honestly active before the close.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stopped_peer_reads_not_connected_once_its_neighbour_goes_down() {
     let topic = [0xe1; 32];
@@ -146,9 +125,6 @@ async fn a_stopped_peer_reads_not_connected_once_its_neighbour_goes_down() {
     close_quietly(&alice, "alice").await;
 }
 
-/// Gossip opens its own connections, and the carrier counts them (rulings
-/// 47, 48). The carrier half, a protocol mounted from outside, is
-/// `mere-transport`'s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn connections_gossip_opens_are_counted() {
     let topic = [0x8e; 32];
@@ -171,8 +147,6 @@ async fn connections_gossip_opens_are_counted() {
     close_quietly(&bob, "bob").await;
 }
 
-/// Off the overlay, a peer that closes reads not connected within a second.
-/// The control is iroh's path, still active then, so the count decided.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_off_the_overlay_that_closes_reads_not_connected_within_a_second() {
     let alpn = Alpn::new("mere/test/held/v1");

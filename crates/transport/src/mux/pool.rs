@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! An owner's connections: their setup through the shared gate, one live
-//! connection per peer for new streams, and the tasks that drive them.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::hash::Hash;
@@ -31,7 +22,6 @@ use crate::security::{
 };
 use crate::{Alpn, PeerID, RateClass, TransportError};
 
-/// The gates connections are set up through, and the times they keep.
 struct Setup {
     accept: SetupGate,
     dial: SetupGate,
@@ -39,27 +29,22 @@ struct Setup {
     idle: Duration,
 }
 
-/// One owner's multiplexed connections, dialled and accepted.
 pub(crate) struct Mux {
     identity: Arc<Ed25519Keypair>,
     local: PeerID,
     rate: Option<RateClass>,
     inbound: Arc<Inbound>,
     setup: StdMutex<Setup>,
-    /// The connection new streams to each peer go on.
     live: StdMutex<HashMap<PeerID, Handle>>,
-    /// Every running connection task, so dropping the owner ends them.
     drivers: StdMutex<HashMap<u64, AbortHandle>>,
 }
 
 fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
-    // Every critical section here is a map insert, lookup or removal.
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A setup refusal as the carrier reports it. Diagnostics name no identity.
 fn refused(error: SetupError) -> TransportError {
     match error {
         SetupError::PeerOrProtocolMismatch => backend(
@@ -71,8 +56,6 @@ fn refused(error: SetupError) -> TransportError {
 }
 
 impl Mux {
-    /// An owner proving `identity`, routing inbound streams through
-    /// `inbound`, on a link of `rate`, with connection setups under `limits`.
     pub(crate) fn new(
         identity: Arc<Ed25519Keypair>,
         inbound: Inbound,
@@ -95,12 +78,10 @@ impl Mux {
         })
     }
 
-    /// The identity this owner proves.
     pub(crate) fn local_peer_id(&self) -> PeerID {
         self.local
     }
 
-    /// Fresh gates of `max_pending` setups each, under `limits`.
     pub(crate) fn set_setup(&self, max_pending: usize, limits: SetupLimits) {
         let mut setup = lock(&self.setup);
         setup.accept = SetupGate::new(max_pending);
@@ -108,18 +89,15 @@ impl Mux {
         setup.limits = limits;
     }
 
-    /// The dialling side's idle time, for connections started after this.
     #[cfg(test)]
     pub(crate) fn set_idle(&self, idle: Duration) {
         lock(&self.setup).idle = idle;
     }
 
-    /// Counters of the accept gate: one setup per accepted connection.
     pub(crate) fn accept_stats(&self) -> SetupStats {
         lock(&self.setup).accept.stats()
     }
 
-    /// Counters of the dial gate: one setup per dialled connection.
     pub(crate) fn dial_stats(&self) -> SetupStats {
         lock(&self.setup).dial.stats()
     }
@@ -133,13 +111,6 @@ impl Mux {
         )
     }
 
-    /// A stream on `peer`'s live connection, if it has one that takes it.
-    /// A connection that has ended is forgotten, and `None` says to dial.
-    ///
-    /// # Errors
-    ///
-    /// The protocol name is too long, or the live connection holds as many
-    /// streams as Murm opens on one.
     pub(crate) async fn reuse(
         &self,
         peer: PeerID,
@@ -161,11 +132,6 @@ impl Mux {
         }
     }
 
-    /// Open a stream for `alpn` on `handle`'s connection, just dialled.
-    ///
-    /// # Errors
-    ///
-    /// The connection is full or ended as the stream opened.
     pub(crate) async fn stream(
         &self,
         handle: &Handle,
@@ -177,14 +143,6 @@ impl Mux {
         })
     }
 
-    /// Set up a connection over the carrier stream `establish` yields, as the
-    /// dialler, and return the connection new streams to its peer go on.
-    /// `expected` is the peer the dial must reach, when known.
-    ///
-    /// # Errors
-    ///
-    /// The dial gate refuses, the carrier fails, or the handshake does not
-    /// prove `expected` declaring yamux.
     pub(crate) async fn dial<S, F>(
         self: &Arc<Self>,
         establish: F,
@@ -210,9 +168,6 @@ impl Mux {
         Ok(self.offer(handle))
     }
 
-    /// Set up an accepted carrier stream as a connection, in a task of its
-    /// own. A carrier stream that finds the accept gate full is dropped
-    /// unread. False once the owner is gone.
     pub(crate) fn admit<S>(owner: &Weak<Self>, carrier: S) -> bool
     where
         S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
@@ -247,7 +202,6 @@ impl Mux {
         true
     }
 
-    /// Start a secured connection's task.
     fn start<S>(
         self: &Arc<Self>,
         secured: PreparedStream<S>,
@@ -286,8 +240,6 @@ impl Mux {
                 lock(&owner.drivers).remove(&shared.id);
             }
         });
-        // The task marks the connection closed before it removes its entry,
-        // so under this lock an ended task is never entered.
         let mut drivers = lock(&self.drivers);
         if !handle.shared.is_closed() {
             drivers.insert(handle.shared.id, task.abort_handle());
@@ -295,9 +247,6 @@ impl Mux {
         handle
     }
 
-    /// Enter a new connection, returning the one new streams to its peer go
-    /// on. Of two live connections to one peer, both sides keep the one the
-    /// smaller `PeerID` dialled.
     fn offer(&self, handle: Handle) -> Handle {
         let peer = handle.peer();
         let mut live = lock(&self.live);
@@ -321,7 +270,6 @@ impl Mux {
         new.facts.initiator() == smaller && current.facts.initiator() != smaller
     }
 
-    /// Stop putting new streams on a connection.
     fn forget(&self, shared: &Shared) {
         let mut live = lock(&self.live);
         let peer = shared.facts.peer();
@@ -349,7 +297,6 @@ fn full() -> TransportError {
     )
 }
 
-/// Open a stream and write its protocol frame.
 async fn open(handle: &Handle, alpn: &Alpn) -> Result<MuxStream, Refusal> {
     let mut counted = handle.open().await?;
     write_len_prefixed(&mut counted.stream, alpn.as_bytes())
@@ -358,8 +305,6 @@ async fn open(handle: &Handle, alpn: &Alpn) -> Result<MuxStream, Refusal> {
     Ok(MuxStream::new(counted, alpn.clone()))
 }
 
-/// Dials that wait their turn by key, so concurrent dials to one peer make
-/// one connection. Keys are kept once used.
 pub(crate) struct Turns<K>(StdMutex<HashMap<K, Arc<Mutex<()>>>>);
 
 impl<K: Eq + Hash> Turns<K> {
@@ -367,7 +312,6 @@ impl<K: Eq + Hash> Turns<K> {
         Self(StdMutex::new(HashMap::new()))
     }
 
-    /// Wait for `key`'s turn; it ends when the guard drops.
     pub(crate) async fn take(&self, key: K) -> OwnedMutexGuard<()> {
         let turn = Arc::clone(lock(&self.0).entry(key).or_default());
         turn.lock_owned().await

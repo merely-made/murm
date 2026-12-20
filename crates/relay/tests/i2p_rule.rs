@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! The I2P-only rule through the relay's rule (layer_map, phase Relay). A
-//! native relay once held one iroh carrier, and `I2pRelayService` holds one
-//! SAM session, so neither could put I2P beside clearnet. A relay leg now
-//! takes any carrier, and I2P reports that its peers learn nothing that
-//! links to this host, so a relay with one leg on I2P refuses a clearnet leg
-//! unless its owner allows it.
-
 #![cfg(feature = "i2p-transport")]
 
 mod support;
@@ -74,14 +64,12 @@ async fn a_relay_with_a_leg_on_i2p_refuses_a_clearnet_leg_unless_its_owner_allow
             .await
             .expect("bind iroh"),
     );
-    // Each carrier reports what its peers learn of this host.
     assert_eq!(entry.carrier_context().resolution, Some(Resolution::Hidden));
     assert_eq!(
         iroh.carrier_context().resolution,
         Some(Resolution::NetworkAddress)
     );
 
-    // I2P in and clearnet out, and clearnet in and I2P out: refused.
     assert!(matches!(
         bridge(RelayLegs::new(
             RelayLeg::native(Arc::clone(&entry)),
@@ -96,7 +84,6 @@ async fn a_relay_with_a_leg_on_i2p_refuses_a_clearnet_leg_unless_its_owner_allow
         )),
         Err(RelayError::HiddenToAddress)
     ));
-    // Unless the owner allows it.
     for allowed in [
         bridge(
             RelayLegs::new(
@@ -117,7 +104,6 @@ async fn a_relay_with_a_leg_on_i2p_refuses_a_clearnet_leg_unless_its_owner_allow
     ] {
         assert!(allowed.is_ok(), "the owner's allowance builds the bridge");
     }
-    // I2P to I2P is what the I2P-only relay always was, on two carriers or one.
     assert!(
         bridge(RelayLegs::new(
             RelayLeg::native(Arc::clone(&entry)),
@@ -139,7 +125,6 @@ async fn a_relay_with_a_leg_on_i2p_refuses_a_clearnet_leg_unless_its_owner_allow
         )
         .is_ok()
     );
-    // A leg with no network at all shows no address either.
     let (memory, _) = MemoryTransport::pair(id(2), id(8));
     let memory = Arc::new(memory);
     assert!(

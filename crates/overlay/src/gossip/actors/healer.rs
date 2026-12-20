@@ -1,7 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Subscribe to address book updates and rejoin the gossip with the given nodes if we're actively
-//! interested in the associated topics.
 use std::collections::HashSet;
 
 use p2panda_core::Topic;
@@ -17,10 +13,8 @@ use crate::utils::from_verifying_key;
 use crate::watchers::WatcherReceiver;
 
 pub enum ToGossipHealer {
-    /// Subscribe to changes regarding nodes for our topics of interest.
     SubscribeToAddressBook(Topic),
 
-    /// Wait for an event on the address book subscription channel.
     WaitForEvent,
 }
 
@@ -50,7 +44,6 @@ impl ThreadLocalActor for GossipHealer {
     ) -> Result<Self::State, ActorProcessingErr> {
         let (my_node_id, address_book, topic, gossip_session_ref) = args;
 
-        // Invoke the handler to subscribe to address book events.
         let _ = myself.cast(ToGossipHealer::SubscribeToAddressBook(topic));
 
         Ok(GossipHealerState {
@@ -81,11 +74,9 @@ impl ThreadLocalActor for GossipHealer {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ToGossipHealer::SubscribeToAddressBook(topic) => {
-                // Watch for changes in the set of interested nodes for this topic.
                 let topic_watcher = state.address_book.watch_topic(topic, false).await?;
                 state.topic_watcher = Some(topic_watcher);
 
-                // Watch for changes of our own transport info to react to connectivity changes.
                 let node_watcher = state
                     .address_book
                     .watch_node_info(state.my_node_id, true)
@@ -103,16 +94,7 @@ impl ThreadLocalActor for GossipHealer {
 
                 tokio::select! {
                     Some(event) = topic_watcher.recv() => {
-                        // Re-join the gossip overlay when the set of interested nodes changed.
-                        //
-                        // We receive this set from the address book / discovery layer and utilise
-                        // this information coming from an external source to "heal" potential
-                        // network fragmentations caused by nodes going offline.
-                        //
-                        // HyParView can't automatically recover from these fragmentations, this
-                        // approach makes it possible & gossipping more robust.
                         state.topic_endpoint_ids = Vec::from_iter(event.value.into_iter().filter_map(|node_id| {
-                            // Remove ourselves from list.
                             if node_id != state.my_node_id {
                                 Some(from_verifying_key(node_id))
                             } else {
@@ -124,10 +106,6 @@ impl ThreadLocalActor for GossipHealer {
                             .send_message(ToGossipSession::JoinNodes(state.topic_endpoint_ids.clone()))?;
                     },
                     Some(_) = node_watcher.recv() => {
-                        // Re-join the gossip overlay when we've changed our transport info.
-                        //
-                        // This accommodates for scenarios where our node went offline / into a
-                        // degraded connectivity state and then back online again.
                         if !state.topic_endpoint_ids.is_empty() {
                             state
                                 .gossip_session_ref

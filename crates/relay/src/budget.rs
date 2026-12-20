@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,33 +6,21 @@ use tokio::time::{Instant, sleep_until};
 
 use super::RelayError;
 
-/// Owner-configured cumulative device allowance, shared across all its pools.
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceLimits {
-    /// Shared setup allowance across every pool and both connection legs.
     pub max_pending: usize,
-    /// Zero disables contributions; at most 256 sessions.
     pub max_sessions: usize,
-    /// Cumulative bytes across both directions and all pools for this budget.
     pub max_bytes: u64,
-    /// Shared fixed-window rate ceiling; zero disables contributions.
     pub bytes_per_second: u64,
 }
 
-/// A single flow's intersected community, contribution and use limits.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowLimits {
-    /// Pool-local active-flow ceiling, intersected with the shared device slots.
     pub max_sessions: usize,
-    /// Combined bytes in both directions, including forwarded crypto framing.
     pub max_bytes: u64,
-    /// Maximum combined forwarding rate in a one-second accounting window.
     pub bytes_per_second: u64,
-    /// One fixed buffer per direction, between 1 and 65,536 bytes.
     pub buffer_bytes: usize,
-    /// Total lifetime from the reservation, including target connection setup.
     pub lifetime: Duration,
-    /// Maximum time between live authority rechecks.
     pub authority_interval: Duration,
 }
 
@@ -57,16 +42,11 @@ impl FlowLimits {
     }
 }
 
-/// Counter-only observations; no targets, identities or payloads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeviceStats {
-    /// Setups still holding the shared service admission gate.
     pub pending_setups: usize,
-    /// Reservations currently held.
     pub active: usize,
-    /// Highest simultaneous reservations.
     pub peak_active: usize,
-    /// Charged bytes, including bytes whose subsequent write failed.
     pub charged_bytes: u64,
 }
 
@@ -75,7 +55,6 @@ struct Rate {
     used: u64,
 }
 
-/// Cloneable device-wide budget. Share this exact handle across its pools.
 #[derive(Clone)]
 pub struct DeviceBudget {
     inner: Arc<DeviceInner>,
@@ -91,10 +70,6 @@ struct DeviceInner {
 }
 
 impl DeviceBudget {
-    /// Create an owner allowance. Cloning never resets accounting.
-    ///
-    /// # Errors
-    /// `InvalidLimits` when more than 256 sessions or pending setups are asked for.
     pub fn new(limits: DeviceLimits) -> Result<Self, RelayError> {
         if limits.max_sessions > 256 || limits.max_pending > 256 {
             return Err(RelayError::InvalidLimits);
@@ -118,7 +93,6 @@ impl DeviceBudget {
         self.inner.setup.clone()
     }
 
-    /// Read aggregate counters across every holder of the budget.
     pub fn stats(&self) -> DeviceStats {
         DeviceStats {
             pending_setups: self.inner.setup.stats().pending,
@@ -167,7 +141,6 @@ pub(crate) struct Reservation {
     _permit: OwnedSemaphorePermit,
 }
 
-/// Same pool/device reservation for every admitted carrier profile.
 pub(crate) struct PoolBudget {
     pub device: DeviceBudget,
     flow: FlowLimits,
@@ -236,7 +209,6 @@ impl Reservation {
 
     pub async fn charge(&self, amount: usize) -> Result<(), RelayError> {
         let amount = amount as u64;
-        // Reserve rate under both locks atomically; never hold either over await.
         loop {
             let wait = {
                 let now = Instant::now();

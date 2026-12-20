@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The mux over Noise on loopback TCP (`NoiseListener`), and over a pipe.
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -38,7 +30,6 @@ async fn listener(seed: u8, alpns: &[&str]) -> NoiseListener {
         .unwrap()
 }
 
-/// Wait up to five seconds for `ready`.
 async fn until(mut ready: impl FnMut() -> bool) {
     for _ in 0..500 {
         if ready() {
@@ -49,9 +40,6 @@ async fn until(mut ready: impl FnMut() -> bool) {
     panic!("timed out waiting");
 }
 
-/// Each dialled stream writes its index; each accepted one reads it and
-/// answers with the index plus ten. Returns the accepted sessions in dial
-/// order.
 async fn pair_up(
     dialled: &mut [MuxStream],
     accepted: Vec<AcceptedSession<MuxStream>>,
@@ -94,7 +82,6 @@ async fn several_alpns_share_one_tcp_connection_and_one_handshake() {
     }
     let accepted = pair_up(&mut dialled, accepted).await;
 
-    // One TCP connection entered setup on each side, and one handshake ran.
     let (served, dialed) = (server.accept_setup_stats(), client.dial_setup_stats());
     assert_eq!(
         (served.established, served.admitted, served.pending),
@@ -110,7 +97,6 @@ async fn several_alpns_share_one_tcp_connection_and_one_handshake() {
         assert_eq!(session.stream.handshake().handshake_hash(), &hash);
         assert_eq!(stream.handshake().initiator(), id(2));
         assert_eq!(stream.handshake().responder(), id(1));
-        // Each accepted stream reports what a session did before the mux.
         assert_eq!(&session.protocol, stream.protocol());
         assert_eq!(session.stream.protocol(), stream.protocol());
         assert_eq!(session.peer, Some(id(2)));
@@ -128,16 +114,12 @@ async fn setup_budgets_count_connections_not_streams() {
     let client = listener(4, &[]).await;
     let (addr, a) = (server.local_addr().unwrap(), Alpn::new(A));
 
-    // A connection that never speaks holds the only setup lease...
     let silent = TcpStream::connect(addr).await.unwrap();
     until(|| server.accept_setup_stats().pending == 1).await;
-    // ...so the next is dropped unread,
     assert!(client.connect_addr(addr, &a).await.is_err());
     until(|| server.accept_setup_stats().capacity_refused == 1).await;
-    // until the silent one runs out its deadline.
     until(|| server.accept_setup_stats().timed_out == 1).await;
 
-    // Then one connection carries many streams on one lease.
     let mut dialled = Vec::new();
     for _ in 0..6 {
         dialled.push(client.connect_addr(addr, &a).await.unwrap().0);
@@ -170,7 +152,6 @@ async fn each_stream_goes_to_its_protocols_queue_and_an_unserved_one_is_reset() 
     let addr = server.local_addr().unwrap();
     let (a, b, unserved) = (Alpn::new(A), Alpn::new(B), Alpn::new("mere/unserved/v1"));
 
-    // A stream on B arrives first and waits in B's queue, not in A's way.
     let (mut on_b, _) = client.connect_addr(addr, &b).await.unwrap();
     on_b.write_all(b"b").await.unwrap();
     let (mut on_a, _) = client.connect_addr(addr, &a).await.unwrap();
@@ -190,7 +171,6 @@ async fn each_stream_goes_to_its_protocols_queue_and_an_unserved_one_is_reset() 
     let mut byte = [0u8; 1];
     let read = timeout(Duration::from_secs(5), refused.read(&mut byte)).await;
     assert_eq!(read.unwrap().unwrap(), 0, "the reset reads as the end");
-    // The connection still serves.
     let (mut again, _) = client.connect_addr(addr, &a).await.unwrap();
     again.write_all(b"c").await.unwrap();
     let mut accepted = server.accept_alpn(&a).await.unwrap();
@@ -222,7 +202,6 @@ async fn an_idle_connection_closes_and_the_next_connect_dials_again() {
     let (addr, a) = (server.local_addr().unwrap(), Alpn::new(A));
 
     let (held, _) = client.connect_addr(addr, &a).await.unwrap();
-    // A stream alive keeps the connection past its idle time.
     sleep(Duration::from_millis(400)).await;
     let (second, _) = client.connect_addr(addr, &a).await.unwrap();
     assert_eq!(second.handshake(), held.handshake());
@@ -256,13 +235,10 @@ async fn hosts_that_dial_each_other_keep_the_connection_the_smaller_peer_dialled
     } else {
         id(21)
     };
-    // Once each side has taken the other's connection in, both open new
-    // streams on the one the smaller peer dialled.
     let mut agreed = None;
     for _ in 0..200 {
         let (from_x, _) = x.connect_addr(y_addr, &a).await.unwrap();
         let (from_y, _) = y.connect_addr(x_addr, &a).await.unwrap();
-        // Each side's facts name its own role, so compare the hash.
         if from_x.handshake().handshake_hash() == from_y.handshake().handshake_hash() {
             agreed = Some(from_x.handshake().initiator());
             break;
@@ -304,8 +280,6 @@ async fn a_full_connection_refuses_the_next_open_and_stays_up() {
     }
     let refused = dialler.stream(&handle, &alpn).await.unwrap_err();
     assert!(refused.to_string().contains("as many streams"), "{refused}");
-    // The refusal is Murm's own: yamux never saw the open, and the
-    // connection takes a stream again once one goes.
     streams.pop();
     let again = dialler.stream(&handle, &alpn).await.unwrap();
     assert_eq!(again.handshake(), streams[0].handshake());

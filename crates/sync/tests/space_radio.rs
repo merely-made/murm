@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Several graphs on one radio carrier (layer_map D6, phase Radio keys).
-//!
-//! Persona O's device Dev holds graphs A and B. On the hub both share the
-//! device alias, one Reticulum endpoint bound to an unassociated key, and
-//! each graph's host proves that graph's carrier key inside the link. Ada
-//! (a persona of her own) is a member of A, Bo of B. A dialler names its
-//! graph inside the link before the device proves a key. A setting per
-//! graph picks the alias or an endpoint of the graph's own.
-
 #![cfg(feature = "reticulum")]
 
 mod support;
@@ -35,12 +20,9 @@ use transport::{
 use support::radio::*;
 use support::*;
 
-/// The names graph A's and graph B's hosts are given: in an app, made from
-/// each graph id under a context of the app's own.
 const NAME_A: [u8; 32] = [0xa1; 32];
 const NAME_B: [u8; 32] = [0xb2; 32];
 
-/// Personas by master seed, and each device's tag and document key.
 const O: u8 = 1;
 const DEV: (&str, u8) = ("dddddddddddddddd", 2);
 const ADA: u8 = 5;
@@ -48,7 +30,6 @@ const ADA_DEVICE: (&str, u8) = ("aaaaaaaaaaaaaaaa", 6);
 const BO: u8 = 7;
 const BO_DEVICE: (&str, u8) = ("bbbbbbbbbbbbbbbb", 8);
 
-/// Carrier keys: Dev's for A and for B, Ada's, Bo's.
 const KEY_DEV_A: u8 = 21;
 const KEY_DEV_B: u8 = 22;
 const KEY_ADA: u8 = 25;
@@ -59,14 +40,10 @@ const LANE_B: &[u8] = b"murm/test/radio/b";
 
 const RETICULUM: TransportKind = TransportKind::Reticulum;
 
-/// Dev's gate for graph A: it offers Dev's document listing A's key, and
-/// admits O and Ada.
 fn dev_gate_a() -> Arc<murm_sync::DocumentGate> {
     gate(offer(O, DEV, "graph-a", KEY_DEV_A), &[O, ADA])
 }
 
-/// A host for each of Dev's graphs on the alias. A second host of A on it,
-/// or one with no name, is refused.
 fn dev_hosts(alias: &murm_sync::SharedCarrier<ReticulumTransport>) -> (SpaceHost, SpaceHost) {
     let hosts = (
         on_alias(alias, NAME_A, KEY_DEV_A),
@@ -82,10 +59,6 @@ fn dev_hosts(alias: &murm_sync::SharedCarrier<ReticulumTransport>) -> (SpaceHost
     hosts
 }
 
-/// Done-condition 1: graphs A and B share Dev's alias, bound to an
-/// unassociated key, and each admits only a peer that proves a carrier key
-/// a document of one of its members lists. Bo, a member of B given A's
-/// name, dials A and is refused at A's door.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_graphs_share_one_carrier_and_each_admits_only_its_own_members() {
     let port = 47_931;
@@ -104,8 +77,6 @@ async fn two_graphs_share_one_carrier_and_each_admits_only_its_own_members() {
     );
     hears(&ada_t, alias_id).await;
     hears(&bo_t, alias_id).await;
-    // Bo, given A's name, holds A's topic: were he admitted, A's five
-    // operations would reach him.
     let (dev_a_peer, ada_peer, bo_at_a_peer) = graph_peers().await;
     let (dev_b_peer, bo_peer, _) = graph_peers().await;
     let dev_a = End::new(dev_a_peer, dev_a_host);
@@ -153,7 +124,6 @@ async fn two_graphs_share_one_carrier_and_each_admits_only_its_own_members() {
     }
 }
 
-/// Every announce the hub carries to `observer` for four seconds.
 async fn announces_heard(observer: &Endpoint) -> Vec<PeerAnnounce> {
     let mut heard = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(4), async {
@@ -165,9 +135,6 @@ async fn announces_heard(observer: &Endpoint) -> Vec<PeerAnnounce> {
     heard
 }
 
-/// The alias announces one destination, the space sync name any Murm host
-/// announces, under its own key and with no app data; no announce on the
-/// hub carries either graph's key.
 fn assert_announces_name_no_graph(heard: &[PeerAnnounce], alias: &[u8; 32]) {
     let sync_name = DestinationName::new("murm", ["sync", "v1"]);
     let from_alias: Vec<_> = heard
@@ -188,8 +155,6 @@ fn assert_announces_name_no_graph(heard: &[PeerAnnounce], alias: &[u8; 32]) {
     }
 }
 
-/// Open a raw link to `alias`, send `first`, and return what comes back
-/// before the stream ends, or `None` if it is still open after 5 s.
 async fn probe(carrier: &ReticulumTransport, alias: PeerID, first: &[u8]) -> Option<Vec<u8>> {
     let mut stream = carrier
         .connect(alias, space_sync_alpn())
@@ -208,12 +173,6 @@ async fn probe(carrier: &ReticulumTransport, alias: PeerID, first: &[u8]) -> Opt
     ended.ok().map(|()| read)
 }
 
-/// Done-condition 2: Ada, a member of A who dials Dev, is shown nothing
-/// that names graph B. Announces name no graph. A dial that names no graph
-/// Dev holds ends with no byte, as on an alias that holds no graph, and
-/// well inside the 10 s a host in setup would wait for a Noise handshake;
-/// a dial that names no graph at all is proven no key. The dial that names
-/// A is shown A's key and A's documents and no other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_of_one_graph_is_shown_nothing_that_names_the_other() {
     let port = 47_932;
@@ -275,9 +234,6 @@ async fn a_peer_of_one_graph_is_shown_nothing_that_names_the_other() {
     }
 }
 
-/// Graph A has a TCP server of its own; graph B has no interface of its
-/// own; graph C has one and is set to the alias anyway. Each binds what its
-/// setting picks.
 async fn bind_three(
     alias: &murm_sync::SharedCarrier<ReticulumTransport>,
     own_port: u16,
@@ -301,12 +257,6 @@ async fn bind_three(
     legs.try_into().expect("three legs")
 }
 
-/// Done-condition 3: a setting per graph picks an endpoint of its own or
-/// the shared alias, and unset follows whether the graph has an interface
-/// to itself. Graph A binds its own endpoint on its own TCP server, from
-/// its key; B and C take the alias on the hub. Ada reaches A on A's
-/// interface alone, Bo reaches B through the alias, and neither hears the
-/// other's endpoint.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_setting_per_graph_picks_its_own_endpoint_or_the_shared_alias() {
     let (port, own_port) = (47_933, 47_934);

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A killed peer off the overlay, a child process of this test binary.
-
 use transport::Alpn;
 
 use super::*;
@@ -13,8 +5,6 @@ use super::*;
 const KILLED_PEER_SEED: &str = "MURM_SYNC_KILLED_PEER_SEED";
 const KILLED_PEER_ALPN: &str = "mere/test/killed/v1";
 
-/// The killed peer of the tests below: binds a carrier, prints its ticket,
-/// and waits to be killed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a child process of the killed-peer tests"]
 async fn killed_peer_child() {
@@ -29,7 +19,6 @@ async fn killed_peer_child() {
         .bind()
         .await
         .expect("bind the child");
-    // Keep the ticket on its own line in either harness mode.
     println!("\nCHILD_TICKET {}", child.ticket().await.expect("ticket"));
     use std::io::Write as _;
     std::io::stdout().flush().expect("flush");
@@ -38,7 +27,6 @@ async fn killed_peer_child() {
     }
 }
 
-/// Kills the child when dropped, so a failing test leaves nothing running.
 struct ChildPeer(std::process::Child);
 
 impl ChildPeer {
@@ -79,23 +67,14 @@ impl Drop for ChildPeer {
     }
 }
 
-/// When each rule let go of a killed child, measured from the kill.
 #[derive(Debug)]
 struct KilledPeer {
-    /// The held connection's close event.
     closed: Duration,
-    /// The live rule's first "not connected".
     not_connected: Duration,
-    /// iroh's path rule, read once at 59 s. Not at 60 s: iroh drops the path
-    /// 60 s after the peer's actor last stirred, which can be the kill itself.
     path_at_59_s: bool,
-    /// iroh's path rule's first "not connected" from 59 s, if within 150 s.
     path_cleared: Option<Duration>,
 }
 
-/// A child off the overlay holding one own-ALPN connection, killed and read by
-/// `rule` and by iroh's path, while `pollers` tasks read the directory and the
-/// child's paths every 200 ms, as djinn's directory does.
 async fn killed_peer_off_the_overlay(
     seed: u8,
     rule: LiveRule,
@@ -196,9 +175,6 @@ async fn killed_peer_off_the_overlay(
     })
 }
 
-/// Off the overlay, a killed peer reads not connected when its last connection
-/// closes, and three directory pollers do not move that delay; iroh's path
-/// takes 60 s or more (rulings 47, 48, 53, 55).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_killed_peer_off_the_overlay_reads_not_connected_when_its_connection_closes() {
     let (quiet, polled) = tokio::join!(
@@ -228,7 +204,6 @@ async fn a_killed_peer_off_the_overlay_reads_not_connected_when_its_connection_c
              more: {run:?}"
         );
     }
-    // Each run against its own close event (ruling 53).
     let delay = |run: &KilledPeer| run.not_connected.saturating_sub(run.closed);
     let moved = delay(&quiet).abs_diff(delay(&polled));
     assert!(
@@ -237,8 +212,6 @@ async fn a_killed_peer_off_the_overlay_reads_not_connected_when_its_connection_c
     );
 }
 
-/// The killed-peer scenario fails without the count: off the overlay, only
-/// the carrier's open-connection count says a live peer is connected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_the_count_the_killed_peer_scenario_fails() {
     let failed = killed_peer_off_the_overlay(138, LiveRule::NoCount, 0)

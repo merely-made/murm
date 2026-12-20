@@ -1,43 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Session limits derived from what a carrier reports (murm_under_p2mere B1).
-//!
-//! A carrier reports up to four facts on a session's
-//! [`IngressContext`]: whether it is reliable, its frame ceiling, its rate
-//! class and whether it is metered. [`StreamSyncLimits::for_carrier`] turns
-//! them into frame, budget and deadline bounds, so a caller on a radio link no
-//! longer runs with iroh-shaped defaults. The owner can replace any derived
-//! value through [`StreamSyncOverrides`].
-//!
-//! The setup deadline (security and admission, before the session starts)
-//! follows the rate class too: [`setup_timeout_for`] raises the owner's
-//! [`SetupLimits`](transport::security::SetupLimits) timeout to the class
-//! floor. Only the deadline moves; the handshake's byte and frame budgets are
-//! fixed by the protocol, not by the carrier.
-//!
-//! A stream whose carrier says it may drop or reorder bytes is refused with
-//! [`StreamSyncError::Unreliable`]. Nothing upgrades it silently: catch-up sync
-//! needs every byte in order, and a hole in the stream would surface later as
-//! a decode fault far from its cause (decision 5).
-//!
-//! An absent fact is unknown, and unknown keeps today's defaults.
-
 use std::time::Duration;
 
 use transport::{IngressContext, RateClass};
 
 use crate::{StreamSyncError, StreamSyncLimits};
 
-/// Bounds for one rate class: frame ceiling, read budget, deadline.
-///
-/// Broadband (and unknown) keeps [`StreamSyncLimits::default`]. Constrained
-/// sizes for tens of kilobytes a second over I2P tunnels: 16 MiB in ten
-/// minutes. Narrowband sizes for a packet radio moving a few hundred bytes a
-/// second: 512 KiB inside the hour the deadline allows.
 fn class_bounds(rate: Option<RateClass>) -> (u32, u64, Duration) {
     match rate {
         Some(RateClass::Narrowband) => (64 * 1024, 512 * 1024, Duration::from_secs(3600)),
@@ -53,10 +19,6 @@ fn class_bounds(rate: Option<RateClass>) -> (u32, u64, Duration) {
     }
 }
 
-/// The least setup deadline for a rate class. Constrained gives an I2P
-/// tunnel round trip room for three handshake steps several times over;
-/// narrowband takes the gate's ceiling, since one radio round trip with
-/// retransmission can take tens of seconds.
 fn setup_floor(rate: Option<RateClass>) -> Duration {
     match rate {
         Some(RateClass::Narrowband) => Duration::from_secs(300),
@@ -65,25 +27,13 @@ fn setup_floor(rate: Option<RateClass>) -> Duration {
     }
 }
 
-/// The setup deadline for a session on `context`: the owner's `base`, raised
-/// to the rate class's floor. Unknown and broadband keep `base`.
 pub fn setup_timeout_for(context: &IngressContext, base: Duration) -> Duration {
     base.max(setup_floor(context.rate))
 }
 
-/// A metered carrier gets a quarter of the class budget.
 const METERED_BUDGET_DIVISOR: u64 = 4;
 
 impl StreamSyncLimits {
-    /// Derive bounds from a carrier's facts.
-    ///
-    /// The rate class picks the frame ceiling, read budget and deadline. A
-    /// metered carrier quarters the budget. A carrier frame ceiling caps the
-    /// frame. The budget never falls below one frame.
-    ///
-    /// # Errors
-    /// [`StreamSyncError::Unreliable`] when the carrier says the stream may
-    /// drop or reorder bytes.
     pub fn for_carrier(context: &IngressContext) -> Result<Self, StreamSyncError> {
         if context.may_drop() {
             return Err(StreamSyncError::Unreliable);
@@ -99,11 +49,6 @@ impl StreamSyncLimits {
         Self::new(frame, budget, deadline)
     }
 
-    /// Replace each value the owner set, then check the result against the
-    /// hard ceilings.
-    ///
-    /// # Errors
-    /// [`StreamSyncError::Limits`] when the combination is out of range.
     pub fn with_overrides(self, overrides: StreamSyncOverrides) -> Result<Self, StreamSyncError> {
         Self::new(
             overrides.max_frame_bytes.unwrap_or(self.max_frame_bytes()),
@@ -115,26 +60,15 @@ impl StreamSyncLimits {
     }
 }
 
-/// An owner's replacements for limits derived from carrier facts.
-///
-/// Each value left `None` keeps the derived one. Overrides change bounds, not
-/// refusal: an unreliable stream is refused whatever is set here. The first
-/// three replace [`StreamSyncLimits`]; `setup_timeout` replaces the derived
-/// setup deadline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamSyncOverrides {
-    /// Largest accepted frame body.
     pub max_frame_bytes: Option<u32>,
-    /// Most bytes one session may read.
     pub max_session_bytes: Option<u64>,
-    /// One deadline for the whole session.
     pub deadline: Option<Duration>,
-    /// One deadline for setup: establishment, security and admission.
     pub setup_timeout: Option<Duration>,
 }
 
 impl StreamSyncOverrides {
-    /// Replace every derived value with `limits`.
     pub fn all(limits: StreamSyncLimits) -> Self {
         Self {
             max_frame_bytes: Some(limits.max_frame_bytes()),
@@ -144,17 +78,10 @@ impl StreamSyncOverrides {
         }
     }
 
-    /// Derive from `context`, then apply these overrides.
-    ///
-    /// # Errors
-    /// [`StreamSyncError::Unreliable`] for a stream that may drop or reorder;
-    /// [`StreamSyncError::Limits`] when the overridden bounds are out of range.
     pub fn resolve(&self, context: &IngressContext) -> Result<StreamSyncLimits, StreamSyncError> {
         StreamSyncLimits::for_carrier(context)?.with_overrides(*self)
     }
 
-    /// The setup deadline for `context`: this override if set, otherwise
-    /// `base` raised to the rate class's floor.
     pub fn setup_timeout(&self, context: &IngressContext, base: Duration) -> Duration {
         self.setup_timeout
             .unwrap_or_else(|| setup_timeout_for(context, base))

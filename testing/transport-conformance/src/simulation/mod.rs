@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Exploratory retained-repair design tool. Slots and byte costs are authored
-//! units; these experiments establish no RF timing, throughput or application admission.
-
 pub mod campaign;
 mod checkpoint;
 mod receiver;
@@ -284,7 +275,6 @@ fn seeded_loss(seed: u64, ordinal: u64, per_million: u32) -> bool {
             .try_into()
             .expect("fixed digest prefix"),
     );
-    // Integer threshold without modulo bias, in authored opportunities rather than RF probability.
     u128::from(sample) * 1_000_000 < u128::from(per_million) * (u128::from(u64::MAX) + 1)
 }
 
@@ -315,7 +305,6 @@ pub(crate) fn validate_pending(
 mod tests {
     #[test]
     fn external_original_is_returned_byte_exact_after_decode_and_resume() {
-        // Opaque binary bytes deliberately have no application serialization meaning.
         let original: Vec<u8> = (0..301).map(|i| (i * 73 % 256) as u8).collect();
         let hexadecimal = hex::encode(&original);
         let mut scenario: super::Scenario = serde_json::from_value(serde_json::json!({

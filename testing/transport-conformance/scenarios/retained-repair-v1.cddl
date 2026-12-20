@@ -1,8 +1,3 @@
-; Copyright 2026 Mark Alan Boykin
-; SPDX-License-Identifier: MPL-2.0
-; Authored simulation envelope; not COSE or a physical radio protocol.
-; RFC 8949 core deterministic encoding applies in addition to this schema.
-
 envelope = [body: bstr, signature: bstr .size 64]
 
 manifest = [
@@ -27,7 +22,3 @@ symbol = [
   manifest-body-blake3: bstr .size 32,
   raptorq-packet: bstr
 ]
-
-; Body is the exact deterministic encoding of either manifest or symbol.
-; RaptorQ packet is the four-octet SBN/ESI payload ID followed by one full
-; T-octet symbol. Receiver validation supplies OTI-dependent length/work bounds.

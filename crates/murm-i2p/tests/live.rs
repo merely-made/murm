@@ -1,16 +1,3 @@
-//! I2P2's live receipt: two retinue endpoints on one embedded emissary exchange an announce,
-//! a link and a Resource in both directions, after the same exchange over loopback TCP as
-//! the positive control in the same run.
-//!
-//! Ignored by default: it reseeds from the public I2P network and builds real tunnels.
-//!
-//! ```sh
-//! MURM_I2P_STORAGE=<dir> cargo test -p murm-i2p --test live -- --ignored --nocapture
-//! ```
-//!
-//! `MURM_I2P_RECEIPT=<file>` also writes the measurements as JSON. The I2P3 tests also need
-//! `MURM_I2P_EXTERNAL_SAM=<host:port>`, an external router's SAM bridge.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,7 +14,6 @@ use retinue::hash::AddressHash;
 use retinue::identity::{Identity, PrivateIdentity};
 use truchman::Bridge;
 
-/// What one exchange measured, each from the start of the exchange.
 #[derive(Debug)]
 struct Exchange {
     announces: Duration,
@@ -37,7 +23,6 @@ struct Exchange {
     resource_b_to_a: Duration,
 }
 
-/// An endpoint with an echo destination and a resource destination, serving both.
 fn node(seed: u8, tag: &'static str) -> (Arc<Endpoint>, [DestinationName; 2]) {
     let ep = Arc::new(Endpoint::with_network_stamp_policy(
         PrivateIdentity::from_secret_bytes(&[seed; 64]),
@@ -68,8 +53,6 @@ fn node(seed: u8, tag: &'static str) -> (Arc<Endpoint>, [DestinationName; 2]) {
     (ep, [echo, resource])
 }
 
-/// Announce `names` every two seconds until `listener` has heard both, returning what it
-/// heard keyed by app data ("echo", "resource").
 async fn hear(
     speaker: &Arc<Endpoint>,
     names: &[DestinationName; 2],
@@ -121,7 +104,6 @@ async fn resource(from: &Endpoint, to: &Arc<Endpoint>, (dest, identity): (Addres
     assert_eq!(receiver.await.unwrap(), ReceivedPayload::Resource(payload));
 }
 
-/// The whole exchange between `a` and `b`, within `limit`.
 async fn exchange(
     (a, a_names): (&Arc<Endpoint>, &[DestinationName; 2]),
     (b, b_names): (&Arc<Endpoint>, &[DestinationName; 2]),
@@ -150,8 +132,6 @@ async fn exchange(
     .expect("exchange within its limit")
 }
 
-/// Positive control: the exchange over loopback TCP, held at the 500-byte protocol MTU the
-/// I2P interface uses, so both runs packetize alike and the payload is a Resource in each.
 async fn control() -> Exchange {
     let (a, a_names) = node(0x31, "tcp-a");
     let (b, b_names) = node(0x32, "tcp-b");
@@ -173,7 +153,6 @@ async fn control() -> Exchange {
     control
 }
 
-/// The embedded router, client-only, from `MURM_I2P_STORAGE`, with how long it took to start.
 async fn emissary() -> (EmbeddedRouter, Duration) {
     let storage = std::env::var_os("MURM_I2P_STORAGE").expect("set MURM_I2P_STORAGE");
     let started = Instant::now();
@@ -185,14 +164,11 @@ async fn emissary() -> (EmbeddedRouter, Duration) {
     (router, up)
 }
 
-/// The external router's bridge from `MURM_I2P_EXTERNAL_SAM` (`host:port`).
 fn external() -> Bridge {
     let addr = std::env::var("MURM_I2P_EXTERNAL_SAM").expect("set MURM_I2P_EXTERNAL_SAM");
     Bridge::new(addr.parse().expect("MURM_I2P_EXTERNAL_SAM is host:port"))
 }
 
-/// A hub listening through `hub_bridge` and a leaf dialing it through `leaf_bridge`, run
-/// through the exchange. Returns it with the hub's b32 name.
 async fn over_i2p(
     hub_bridge: Bridge,
     leaf_bridge: Bridge,
@@ -227,7 +203,6 @@ async fn over_i2p(
     (i2p, key.destination().b32())
 }
 
-/// `work`, failing at once if the embedded router ends before it does.
 async fn watched<T>(router: &EmbeddedRouter, work: impl std::future::Future<Output = T>) -> T {
     tokio::select! {
         out = work => out,
@@ -289,7 +264,6 @@ async fn two_endpoints_exchange_over_an_embedded_emissary() {
     router.shutdown().await;
 }
 
-/// I2P3: both endpoints on an external router (i2pd or Java I2P) at `MURM_I2P_EXTERNAL_SAM`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "live: needs a running external router and builds tunnels on the public I2P network"]
 async fn two_endpoints_exchange_over_an_external_router() {
@@ -304,8 +278,6 @@ async fn two_endpoints_exchange_over_an_external_router() {
     ));
 }
 
-/// I2P3: across two routers, each way: a hub on the embedded emissary with its leaf on the
-/// external router, then a hub on the external router with its leaf on emissary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "live: needs a running external router and builds tunnels on the public I2P network"]
 async fn endpoints_exchange_across_emissary_and_an_external_router() {

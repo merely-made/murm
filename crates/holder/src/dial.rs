@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Dialing a holder to ask for an acknowledgement, over any carrier.
-//!
-//! The holder is named by the Noise key it must prove, so a stranger cannot
-//! answer for a configured holder. Which carrier and address reach it is a
-//! separate matter ([`Reach`]).
-
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -24,44 +12,32 @@ use transport::{Alpn, PeerID, Transport};
 use crate::ack::{ACK_LEN, Ack};
 use crate::service::{ACK_REQUEST, bounded};
 
-/// How to reach one holder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// By peer id on a peer-addressed carrier (memory, Reticulum).
     Peer(PeerID),
-    /// By socket address over Noise on TCP.
     NoiseTcp(SocketAddr),
 }
 
-/// One configured holder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HolderTarget {
-    /// The key the holder proves, and signs acknowledgements with.
     pub holder: PeerID,
-    /// Where to dial it.
     pub reach: Reach,
 }
 
-/// Why a holder did not answer.
 #[derive(Debug, thiserror::Error)]
 pub enum DialError {
-    /// No enabled dialer handles this reach.
     #[error("no enabled carrier reaches this holder")]
     NoCarrier,
-    /// The lane, carrier or Noise proof failed.
     #[error(transparent)]
     Lane(#[from] SyncLaneError),
-    /// The holder answered that it does not hold the log.
     #[error("holder does not hold the log")]
     NotHeld,
-    /// The reply was not an acknowledgement.
     #[error("holder sent no usable acknowledgement")]
     NoAck,
 }
 
 type Slot = Arc<Mutex<Option<Option<Ack>>>>;
 
-/// The publisher's side of one acknowledgement request.
 pub struct AckSession {
     key: [u8; 32],
     challenge: [u8; 32],
@@ -117,14 +93,9 @@ impl StreamSession for AckSession {
     }
 }
 
-/// A carrier the publisher can dial a holder over.
 pub trait Dial {
-    /// Short name for traces.
     fn name(&self) -> &'static str;
-    /// Whether this dialer handles `reach`.
     fn handles(&self, reach: &Reach) -> bool;
-    /// Ask `target` to acknowledge `key` for `challenge`. The answer is
-    /// unverified; the caller checks it.
     fn ask<'a>(
         &'a self,
         target: &'a HolderTarget,
@@ -149,7 +120,6 @@ fn answer(slot: &Slot) -> Result<Ack, DialError> {
     }
 }
 
-/// Any [`Transport`] whose peers are named by id.
 pub struct TransportDialer<T> {
     name: &'static str,
     transport: T,
@@ -158,7 +128,6 @@ pub struct TransportDialer<T> {
 }
 
 impl<T: Transport> TransportDialer<T> {
-    /// Dial over `transport` as `noise_key`, on the generic release ALPN.
     pub fn new(name: &'static str, transport: T, noise_key: Ed25519Keypair) -> Self {
         Self {
             name,
@@ -168,8 +137,6 @@ impl<T: Transport> TransportDialer<T> {
         }
     }
 
-    /// Dial on the per-key ALPN, for carriers whose holders announce a name
-    /// that carries the log key (Reticulum).
     #[must_use]
     pub fn per_key_alpn(mut self) -> Self {
         self.per_key_alpn = true;
@@ -216,13 +183,11 @@ impl<T: Transport> Dial for TransportDialer<T> {
     }
 }
 
-/// Noise over TCP, for holders named by address.
 pub struct NoiseTcpDialer {
     noise_key: Ed25519Keypair,
 }
 
 impl NoiseTcpDialer {
-    /// Dial as `noise_key`.
     pub fn new(noise_key: Ed25519Keypair) -> Self {
         Self { noise_key }
     }

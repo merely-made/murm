@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The LXMF adapter for a round trip with stock LXMF, driven by
-//! `crates/comms/oracle/lxmf_stock_round_trip.py`.
-//!
-//! It runs `LxmfAdapter` on an `OutriderCarrier` over a retinue endpoint listening
-//! on TCP on loopback, under stock RNS 1.6.2's network stamp rules, and prints what
-//! it does as lines the script reads: `LISTENING <port>` and `DESTINATION <hex>`
-//! at start. It then reads `STOCK <hex>`, stock's delivery destination, from
-//! stdin, sends stock one message through the adapter and prints `SENT <id>` and
-//! `STATUS <status>`; then waits for stock's message and prints `RECEIVED <id>`,
-//! its `TITLE` and `CONTENT` as hex, and `RECEIVED_STATUS <status>`.
-
 use std::io::BufRead;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +13,6 @@ use retinue::network_stamp::NetworkStampPolicy;
 const SEED: [u8; 64] = [0x4d; 64];
 const TITLE: &str = "MURM TITLE";
 const BODY: &str = "MURM BODY";
-/// Stock mines a destination stamp before its announce goes out, which can take minutes.
 const WAIT: Duration = Duration::from_secs(600);
 
 fn hex(bytes: &[u8]) -> String {
@@ -141,7 +123,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("CONVERSATIONS {}", adapter.conversations().await?.len());
 
-    // Let the last proof leave before the interface goes.
     tokio::time::sleep(Duration::from_secs(2)).await;
     announcing.abort();
     serving.abort();

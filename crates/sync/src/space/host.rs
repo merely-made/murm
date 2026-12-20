@@ -1,25 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The space host: one space sync service over one carrier or several
-//! (decision 43; layer_map, phase Legs).
-//!
-//! The host accepts `murm/sync/v1` on each of its carriers (see
-//! [`leg`](super::leg)) and hands each session to the lane joined under
-//! the key the dialer names. Every carrier proves the same key, so a lane
-//! sees one peer per member whatever carrier its session rides, and relay
-//! (decision 44) runs between sessions on different carriers as between
-//! sessions on one. A dial tries the carriers in the order the host's
-//! [`CarrierPreference`] gives.
-//!
-//! Several graphs' hosts share a carrier through a [`SharedCarrier`], each
-//! proving its own graph's key on it; a dial to a device alias names the
-//! graph first, by the [`graph_name`](SpaceHostBuilder::graph_name) its
-//! host is given (layer_map, phase Radio keys).
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -37,58 +15,35 @@ use super::shared::{SharedCarrier, graph_frame};
 use crate::sync_lane::{SyncLane, SyncLaneError, space_sync_alpn};
 use crate::{JoinError, StreamSyncLimits};
 
-/// Sessions the host lets sit in setup at once, across all its lanes and
-/// carriers.
 const MAX_PENDING: usize = 16;
 
-/// Inbound sessions the host lets stand at a door at once, across all its
-/// gated lanes. One over the cap is refused before its stream is admitted.
 const MAX_AT_DOOR: usize = 16;
 
-/// A dialled session: the stream, its bounds, the key the peer proved and
-/// the session's context.
 pub(crate) type Dialled = (BoxedStream, StreamSyncLimits, PeerID, IngressContext);
 
-/// What a lane needs from its host: who this end is, and a way to dial.
 pub(crate) trait Dialer: Send + Sync {
-    /// The id this end proves inside a session.
     fn local(&self) -> PeerID;
-    /// Whether `carrier` is one of this host's own carrier ids, so a lane
-    /// does not dial itself.
     fn is_local(&self, carrier: PeerID) -> bool;
-    /// Dial `peer`, secure the session, and name `lane`. Returns the stream,
-    /// its bounds, the key the peer proved and the carrier's context.
     fn dial(
         &self,
         peer: SpacePeer,
         lane: [u8; 32],
     ) -> BoxFuture<'_, Result<Dialled, SyncLaneError>>;
-    /// Hold a lane under `key`. Fails while another lane holds it.
     fn register(&self, key: [u8; 32], lane: Weak<dyn LaneEntry>) -> Result<(), JoinError>;
 }
 
-/// Why a [`SpaceHostBuilder`] refused to build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SpaceHostError {
-    /// No carrier was given.
     #[error("a space host needs a carrier")]
     NoCarrier,
-    /// Two carriers prove different keys: a lane would see two peers for one
-    /// member.
     #[error("the host's carriers prove two keys")]
     KeysDiffer {
-        /// The key the first carrier proves, as its 32 bytes.
         first: [u8; 32],
-        /// The first key that differs from it, as its 32 bytes.
         other: [u8; 32],
     },
-    /// A carrier is shared and the host was given no
-    /// [`graph_name`](SpaceHostBuilder::graph_name) to be found by on it.
     #[error("a host on a shared carrier needs its graph's name")]
     NoGraphName,
-    /// Another live host already holds this graph's name on a shared
-    /// carrier.
     #[error("another host holds this graph's name on the shared carrier")]
     GraphNameTaken,
 }
@@ -100,10 +55,6 @@ struct Host {
     local: PeerID,
 }
 
-/// One space sync service over one carrier or several, shared by every
-/// space joined on it. Clones share the service. Build it within a tokio
-/// runtime: it starts accepting at once, and stops when the last clone and
-/// the last space joined on it are gone.
 #[derive(Clone)]
 pub struct SpaceHost {
     host: Arc<Host>,
@@ -119,11 +70,6 @@ impl std::fmt::Debug for SpaceHost {
 }
 
 impl SpaceHost {
-    /// Serve spaces on any carrier through Noise, proving `key`. The carrier
-    /// must accept [`space_sync_alpn`](crate::sync_lane::space_sync_alpn).
-    ///
-    /// # Panics
-    /// Never: a host of one carrier proves one key.
     pub fn noise<C>(carrier: Arc<C>, key: Ed25519Keypair) -> Self
     where
         C: Transport + 'static,
@@ -134,24 +80,6 @@ impl SpaceHost {
             .expect("one carrier proves one key")
     }
 
-    /// Serve spaces on a carrier whose streams carry their own proof
-    /// ([`NativeSecured`]): iroh, or I2P, whose connections each ran one
-    /// Noise handshake. The carrier's key is the peer id, and no second
-    /// handshake runs inside a session. The carrier must accept
-    /// [`space_sync_alpn`](crate::sync_lane::space_sync_alpn).
-    ///
-    /// A carrier that proves no peer of its own, such as Reticulum, does not
-    /// compile here; serve it with [`noise`](Self::noise):
-    ///
-    /// ```compile_fail
-    /// # use std::sync::Arc;
-    /// fn host(carrier: Arc<transport::memory::MemoryTransport>) -> murm_sync::SpaceHost {
-    ///     murm_sync::SpaceHost::native(carrier)
-    /// }
-    /// ```
-    ///
-    /// # Panics
-    /// Never: a host of one carrier proves one key.
     pub fn native<C>(carrier: Arc<C>) -> Self
     where
         C: Transport + 'static,
@@ -163,8 +91,6 @@ impl SpaceHost {
             .expect("one carrier proves one key")
     }
 
-    /// Start a host over several carriers. Each proves the same key, the
-    /// graph's carrier key (D72); [`SpaceHostBuilder::build`] refuses two.
     pub fn builder() -> SpaceHostBuilder {
         SpaceHostBuilder {
             shared: Arc::new(Shared {
@@ -179,12 +105,10 @@ impl SpaceHost {
         }
     }
 
-    /// The id this host proves to its peers.
     pub fn local_peer_id(&self) -> PeerID {
         self.host.local
     }
 
-    /// Which carrier a dial tries first.
     pub fn preference(&self) -> CarrierPreference {
         *self
             .host
@@ -193,8 +117,6 @@ impl SpaceHost {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Change which carrier a dial tries first. Every dial after this follows
-    /// it; a session already running stays on its carrier until it ends.
     pub fn set_preference(&self, preference: CarrierPreference) {
         *self
             .host
@@ -208,8 +130,6 @@ impl SpaceHost {
     }
 }
 
-/// A [`SpaceHost`] being built from its carriers, in the order the owner
-/// prefers among carriers the [`CarrierPreference`] ties.
 pub struct SpaceHostBuilder {
     shared: Arc<Shared>,
     legs: Vec<Arc<dyn Leg>>,
@@ -228,9 +148,6 @@ impl std::fmt::Debug for SpaceHostBuilder {
 }
 
 impl SpaceHostBuilder {
-    /// Serve on a carrier through Noise, proving `key`, as
-    /// [`SpaceHost::noise`] does. The carrier itself may be bound to another
-    /// key; `key` is what the host proves on it.
     #[must_use]
     pub fn noise<C>(mut self, carrier: Arc<C>, key: Ed25519Keypair) -> Self
     where
@@ -241,9 +158,6 @@ impl SpaceHostBuilder {
         self
     }
 
-    /// Serve on a carrier whose streams carry their own proof, as
-    /// [`SpaceHost::native`] does. The carrier's own key is what the host
-    /// proves on it.
     #[must_use]
     pub fn native<C>(mut self, carrier: Arc<C>) -> Self
     where
@@ -255,10 +169,6 @@ impl SpaceHostBuilder {
         self
     }
 
-    /// Serve on a carrier other graphs' hosts share, through Noise, proving
-    /// `key`: a device alias (layer_map D6). The shared carrier accepts for
-    /// this host the streams that name its graph, so the host must be given
-    /// its [`graph_name`](Self::graph_name).
     #[must_use]
     pub fn shared<C>(mut self, carrier: &SharedCarrier<C>, key: Ed25519Keypair) -> Self
     where
@@ -269,36 +179,18 @@ impl SpaceHostBuilder {
         self
     }
 
-    /// The name this host's graph goes by on a carrier it shares with other
-    /// graphs: 32 bytes the host makes from the graph id under a context of
-    /// its own, so that only the graph's members and invitees can make them.
-    /// Every host of the graph is given the same name. A host with a name
-    /// names its graph when it dials a peer whose carrier id is not the key
-    /// the peer proves, a peer on a device alias; a host without one dials
-    /// as before.
     #[must_use]
     pub fn graph_name(mut self, name: [u8; 32]) -> Self {
         self.graph_name = Some(name);
         self
     }
 
-    /// Which carrier a dial tries first; [`CarrierPreference::default`]
-    /// unless set.
     #[must_use]
     pub fn preference(mut self, preference: CarrierPreference) -> Self {
         self.preference = preference;
         self
     }
 
-    /// Start accepting on every carrier. Call it within a tokio runtime.
-    ///
-    /// # Errors
-    /// [`SpaceHostError::NoCarrier`] with no carrier,
-    /// [`SpaceHostError::KeysDiffer`] when two carriers prove different
-    /// keys, [`SpaceHostError::NoGraphName`] for a shared carrier with no
-    /// graph name, and [`SpaceHostError::GraphNameTaken`] when another live
-    /// host holds the name on a shared carrier. Nothing has started
-    /// accepting then.
     pub fn build(self) -> Result<SpaceHost, SpaceHostError> {
         let first = self.legs.first().ok_or(SpaceHostError::NoCarrier)?.proves();
         if let Some(other) = self

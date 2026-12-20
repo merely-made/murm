@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use std::collections::HashSet;
 use std::fmt::Debug;
 
@@ -95,7 +93,6 @@ impl ThreadLocalActor for DiscoverySession {
 
         let (connection, tx, rx) = match args {
             DiscoverySessionRole::Connect => {
-                // Try to establish a direct connection with this node.
                 let connection = endpoint
                     .connect_with_config(
                         remote_node_id,
@@ -112,13 +109,9 @@ impl ThreadLocalActor for DiscoverySession {
             },
         };
 
-        // Establish bi-directional QUIC stream as part of the direct connection and use our
-        // encoding for message framing.
         let mut tx = into_codec_sink::<PsiHashMessage<NodeId, NodeInfo>, _>(tx);
         let mut rx = into_codec_stream::<PsiHashMessage<NodeId, NodeInfo>, _>(rx);
 
-        // Run the discovery protocol.
-        // TODO: Have a timeout to cancel session if it's running overtime.
         let protocol = PsiHashDiscoveryProtocol::<AddressBookStoreHandle, _, NodeId, NodeInfo>::new(
             store.clone(),
             LocalTopicsProvider { store, my_node_id },
@@ -139,10 +132,8 @@ impl ThreadLocalActor for DiscoverySession {
             },
         };
 
-        // Inform manager about our results.
         let _ = manager_ref.send_message(ToDiscoveryManager::OnSuccess(myself.clone(), result));
 
-        // Stop this actor for good.
         myself.stop(None);
 
         Ok(())

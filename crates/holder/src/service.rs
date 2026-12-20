@@ -1,16 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The holder's side of one stream: serve a log, or acknowledge custody.
-//!
-//! Two requests share the release ALPN, told apart by their first byte. `R`
-//! is the resolver's read request. `A` is an acknowledgement request: log key
-//! and a 32-byte challenge. The reply to `A` is one byte, then the signed
-//! statement when the holder agreed to hold the log and has verified editions.
-
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
@@ -41,7 +28,6 @@ pub(crate) async fn bounded<T>(
     }
 }
 
-/// One accepted stream's worth of holder service.
 pub struct HolderService<B> {
     holder: Arc<Holder<B>>,
     agreements: Agreements,

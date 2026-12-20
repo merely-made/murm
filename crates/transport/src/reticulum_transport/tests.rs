@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Bilateral-lane tests for [`ReticulumTransport`] over TCP loopback.
-
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
@@ -14,8 +6,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::{ReticulumInterface, ReticulumTransport};
 use crate::{Alpn, PeerID, Resolution, Transport, TransportKind};
 
-/// A distinct-per-test loopback port. Reticulum's TCP interface takes a string
-/// address and does not expose an ephemeral-port readback, so tests pin a port.
 fn iface_server(port: u16) -> ReticulumInterface {
     ReticulumInterface::TcpServer {
         bind: format!("127.0.0.1:{port}").parse().unwrap(),
@@ -47,9 +37,7 @@ async fn derived_identity_is_stable_and_peer_id_matches() {
         .await
         .expect("bind b");
 
-    // PeerID is the master public key, independent of the transport.
     assert_eq!(a.local_peer_id(), expected);
-    // Same master seed => same Reticulum destination address across instances.
     assert_eq!(a.local_peer_id(), b.local_peer_id());
 }
 
@@ -85,7 +73,6 @@ async fn announce_identity_is_the_peer_and_fits_a_direct_phy_frame() {
         "the verified Reticulum signing key is Mere's PeerID"
     );
 
-    // Stamped, as RNS 1.6.1 emits by default: the extension must fit the frame too.
     let stamped = crate::NetworkStampPolicy {
         destination_cost: crate::StampCost::from_integer(8),
         destination_value: crate::StampCost::from_integer(8),
@@ -158,7 +145,6 @@ async fn bilateral_round_trip_over_tcp_loopback() {
         .await
         .expect("bind client");
 
-    // Server accepts an inbound link and echoes a reply.
     let alpn_server = alpn.clone();
     let accept = tokio::spawn(async move {
         let accepted =
@@ -167,10 +153,6 @@ async fn bilateral_round_trip_over_tcp_loopback() {
                 .expect("accept timed out")
                 .expect("accept failed");
 
-        // Best-effort Reticulum acceptance cannot identify its initiator, so
-        // the honest answer is `None` — an application identity arrives later
-        // through a session proof (plan D4/D6). Ingress is still a fact: the
-        // interface and link the session actually arrived on.
         assert!(
             !accepted.is_transport_authenticated(),
             "reticulum best-effort must not claim an authenticated peer"
@@ -186,8 +168,6 @@ async fn bilateral_round_trip_over_tcp_loopback() {
             accepted.ingress.link.is_some(),
             "the link identity must survive accept"
         );
-        // Over a TCP interface the other side may be the far end of the TCP
-        // connection, which sees this end's address (layer_map D7).
         assert_eq!(
             accepted.ingress.resolution,
             Some(Resolution::NetworkAddress)
@@ -199,11 +179,9 @@ async fn bilateral_round_trip_over_tcp_loopback() {
         assert_eq!(&buf, b"hello");
         stream.write_all(b"world").await.expect("server write");
         stream.flush().await.expect("server flush");
-        // Keep the server (and its link) alive long enough for the reply to land.
         tokio::time::sleep(Duration::from_millis(500)).await;
     });
 
-    // Client connects to the server and exchanges one message each way.
     assert_eq!(
         client.carrier_context().resolution,
         Some(Resolution::NetworkAddress)
@@ -268,9 +246,6 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
     let (mut server_outbound, server_sink) = server_interface.split();
     let (mut client_outbound, client_sink) = client_interface.split();
 
-    // This is the same packet seam a Tulle radio driver owns. Keeping the
-    // bridge deterministic proves ReticulumTransport does not depend on TCP
-    // before a serial port and real RF enter the receipt.
     let bridge = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -306,7 +281,6 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
         assert_eq!(accepted.ingress.transport, TransportKind::Reticulum);
         assert!(accepted.ingress.interface.is_some());
         assert!(accepted.ingress.link.is_some());
-        // No IP interface: the other side learns a destination only.
         assert_eq!(accepted.ingress.resolution, Some(Resolution::MeshPseudonym));
 
         let mut stream = accepted.into_stream();
@@ -340,8 +314,6 @@ async fn bilateral_round_trip_over_attached_packet_interfaces() {
     bridge.abort();
 }
 
-/// Path segments become separate aspects, and the expanded name (which the destination
-/// hash is taken over) is the same dotted string the single-aspect mapping produced.
 #[test]
 fn alpn_segments_map_to_aspects_with_the_same_expanded_name() {
     let name = super::destination_name_for_alpn(&Alpn::new("murm/sync/v1"));

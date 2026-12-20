@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 #[cfg(test)]
 use mock_instant::thread_local::Instant;
 use rand::RngExt;
@@ -10,10 +8,6 @@ use std::time::Instant;
 use rand_chacha::ChaCha20Rng;
 use tracing::trace;
 
-/// Simple, incremental backoff logic.
-///
-/// It starts at an initial value and gets incremented by another, random value, until it hits a
-/// ceiling. Another random parameter controls when the backoff gets reset.
 #[derive(Debug)]
 pub struct Backoff {
     value: Duration,
@@ -25,22 +19,16 @@ pub struct Backoff {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Backoff will always begin with this initial value. Defaults to zero / no backoff.
     initial_value: Duration,
 
-    /// Minimum increment value when increasing backoff value.
     min_increment: Duration,
 
-    /// Maximum increment value when increasing backoff value.
     max_increment: Duration,
 
-    /// Maximum reachable backoff value.
     max_value: Duration,
 
-    /// Minimum waiting time until backoff will be reset to initial value.
     min_reset: Duration,
 
-    /// Maximum waiting time until backoff will be reset to initial value.
     max_reset: Duration,
 }
 
@@ -71,7 +59,6 @@ impl Backoff {
     }
 
     pub fn increment(&mut self) {
-        // Increment backoff by random value within configured range until it reached maximum.
         if self.value > self.config.max_value {
             self.value = self.config.max_value;
         } else if self.value < self.config.max_value {
@@ -79,7 +66,6 @@ impl Backoff {
             self.value += increment;
         }
 
-        // Reset backoff after we've waited long enough.
         if self.last_reset_at.elapsed() >= self.reset_after {
             self.reset();
         }
@@ -134,7 +120,6 @@ mod tests {
 
         let mut backoff = Backoff::new(config.clone(), rng);
 
-        // Backoff should be at initial value in the beginning.
         assert_eq!(backoff.value, config.initial_value);
 
         let mut last_value = backoff.value.clone();
@@ -142,21 +127,17 @@ mod tests {
         for _ in 0..10 {
             backoff.increment();
 
-            // Increments should gradually increase backoff.
             assert!(last_value < backoff.value);
 
-            // Increments should be within configured range.
             assert!(backoff.value - last_value >= config.min_increment);
             assert!(backoff.value - last_value <= config.max_increment);
 
-            // Increments should be random.
             assert_ne!(backoff.value - last_value, last_increment);
 
             last_increment = backoff.value - last_value;
             last_value = backoff.value.clone();
         }
 
-        // Force backoff to reach maximum by incrementing it many times.
         for _ in 0..100 {
             backoff.increment();
         }
@@ -174,35 +155,26 @@ mod tests {
             let last_reset_after = backoff.reset_after.clone();
             backoff.reset();
 
-            // Reset should bring up a new, random "reset_after" value.
             assert_ne!(backoff.reset_after, last_reset_after);
 
-            // Reset should bring it back to initial value.
             assert_eq!(backoff.value, config.initial_value);
 
-            // Waiting time until next reset should be within configured range.
             assert!(backoff.reset_after >= config.min_reset);
             assert!(backoff.reset_after <= config.max_reset);
         }
 
         let last_reset_after = backoff.reset_after.clone();
 
-        // Advance time to a moment right _before_ we want to reset.
         MockClock::advance(config.min_reset - Duration::from_secs(1));
 
-        // Trigger to update its state.
         backoff.increment();
 
-        // We should not reset anything yet.
         assert_eq!(last_reset_after, backoff.reset_after);
 
-        // Advance time to a moment right _after_ we want to reset.
         MockClock::advance(config.max_reset + Duration::from_secs(1));
 
-        // Trigger to update its state.
         backoff.increment();
 
-        // Backoff was reset as it reached the max. waiting time.
         assert_ne!(last_reset_after, backoff.reset_after);
     }
 }

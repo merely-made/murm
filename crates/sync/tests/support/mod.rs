@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Peers, keys and a lane shared by the lane tests: two in-process peers
-//! holding different halves of one log set.
-
 #![allow(dead_code)]
 
 #[cfg(feature = "reticulum")]
@@ -67,7 +58,6 @@ impl Peer {
         }
     }
 
-    /// Write `count` operations to `key`'s log, returning the last one's hash.
     pub async fn author(&self, key: &SigningKey, count: u32) -> Option<Hash> {
         let mut backlink: Option<Hash> = None;
         for seq in 0..count {
@@ -76,7 +66,6 @@ impl Peer {
         backlink
     }
 
-    /// Store one operation in `key`'s log and return it.
     pub async fn write(&self, key: &SigningKey, seq: u32, backlink: Option<Hash>) -> Operation<()> {
         let payload = format!("release {seq}");
         let header = Header::<()>::builder()
@@ -96,7 +85,6 @@ impl Peer {
         op
     }
 
-    /// A session that stays live after catch-up, and its handle.
     pub fn live_session(&self) -> (impl StreamSession, LiveSender<()>) {
         StreamSync::<_, u64, (), _>::new(
             self.topic.clone(),
@@ -119,7 +107,6 @@ impl Peer {
     }
 }
 
-/// Two peers, each holding operations the other lacks.
 pub async fn halves() -> (Peer, Peer) {
     let topic = Topic::random();
     let (ada, bea) = (SigningKey::generate(), SigningKey::generate());
@@ -153,8 +140,6 @@ pub fn done(outcome: Result<StreamSyncOutcome, SyncLaneError>) -> StreamSyncOutc
     outcome.expect("lane session")
 }
 
-/// The `accept` a joined space drains into: `peer`'s processor, counting
-/// what it inserts.
 pub fn accept(
     peer: &Peer,
 ) -> impl FnMut(Operation<()>) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>> + Send + 'static
@@ -171,7 +156,6 @@ pub fn accept(
     }
 }
 
-/// Wait until every peer in `peers` holds `count` operations.
 pub async fn wait_for(peers: &[&Peer], count: usize, what: &str) {
     tokio::time::timeout(Duration::from_secs(90), async {
         loop {

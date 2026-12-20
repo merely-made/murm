@@ -1,30 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The misfin adapter: a mailbox as conversations, gemmail as messages.
-//!
-//! A [`MisfinAdapter`] reads the receive server's [`MailboxStore`](misfin::MailboxStore)
-//! for one mailbox and groups its mail by correspondent: each sender is a
-//! conversation, each received gemmail a message (its gemtext body rides nematic,
-//! its first heading is the subject).
-//!
-//! ## Read-only for now
-//!
-//! This adapter surfaces received mail. Sending a misfin message rides errand's
-//! transport plus a vault-derived client certificate (see the comms-shell plan's
-//! P1/P2), which the pane wires; here [`send`](ProtocolAdapter::send) reports
-//! `Unsupported`.
-//!
-//! ## Correspondents are keyed by what the server knows
-//!
-//! The v1 server stores a sender's certificate fingerprint, not yet its claimed
-//! `mailbox@host` (that needs a certificate-DN parse, deferred in the server's
-//! P3b′). So a correspondent is grouped by `sender_address` when present and
-//! falls back to the fingerprint otherwise.
-
 use async_trait::async_trait;
 
 use misfin::{MailboxStore, ReceivedMessage, parse_gemmail};
@@ -35,7 +8,6 @@ use crate::model::{
     ProtocolKind,
 };
 
-/// Presents one misfin mailbox as comms conversations.
 pub struct MisfinAdapter {
     identity: Identity,
     mailbox: String,
@@ -43,8 +15,6 @@ pub struct MisfinAdapter {
 }
 
 impl MisfinAdapter {
-    /// Read `mailbox` (an addr-spec, `mailbox@host`) from `store`, presenting it
-    /// under the local `identity`.
     pub fn new(identity: Identity, mailbox: impl Into<String>, store: MailboxStore) -> Self {
         Self {
             identity,
@@ -53,7 +23,6 @@ impl MisfinAdapter {
         }
     }
 
-    /// Every message in this mailbox, newest store order, or a backend error.
     fn all_mail(&self) -> Result<Vec<ReceivedMessage>, AdapterError> {
         self.store
             .list(&self.mailbox)
@@ -61,8 +30,6 @@ impl MisfinAdapter {
     }
 }
 
-/// The correspondent key for a received message: its sender address when the
-/// server resolved one, else the certificate fingerprint.
 fn correspondent_key(message: &ReceivedMessage) -> String {
     message
         .sender_address
@@ -70,8 +37,6 @@ fn correspondent_key(message: &ReceivedMessage) -> String {
         .unwrap_or_else(|| message.sender_fingerprint.clone())
 }
 
-/// Map a received gemmail into a comms message. The gemtext body is parsed to
-/// lift its subject; the body is kept as gemtext for nematic to render.
 fn received_to_message(message: &ReceivedMessage) -> Message {
     let gemmail = parse_gemmail(&message.body);
     let display_name = gemmail.sender.and_then(|sender| sender.blurb);
@@ -82,7 +47,6 @@ fn received_to_message(message: &ReceivedMessage) -> Message {
         author,
         body: MessageBody::Gemtext(gemmail.body),
         subject: gemmail.subject,
-        // The store records seconds; the model is milliseconds.
         timestamp_ms: Some(message.received_at.saturating_mul(1_000)),
         direction: Direction::Incoming,
     }
@@ -99,7 +63,6 @@ impl ProtocolAdapter for MisfinAdapter {
     }
 
     async fn conversations(&self) -> Result<Vec<Conversation>, AdapterError> {
-        // Group mail by correspondent, preserving first-seen order.
         let mut conversations: Vec<Conversation> = Vec::new();
         for message in self.all_mail()? {
             let key = correspondent_key(&message);
@@ -118,7 +81,6 @@ impl ProtocolAdapter for MisfinAdapter {
                 });
             }
         }
-        // Most recent first; Comms re-sorts the merged set, but be tidy here too.
         conversations.sort_by(|a, b| b.last_activity_ms.cmp(&a.last_activity_ms));
         Ok(conversations)
     }
@@ -157,9 +119,6 @@ mod tests {
         MisfinAddress::parse(spec).unwrap()
     }
 
-    /// A mailbox with mail from two correspondents: Ana (with a resolved address,
-    /// and a gemmail carrying her sender line + a subject) and an anonymous sender
-    /// known only by fingerprint.
     fn populated_store() -> MailboxStore {
         let store = MailboxStore::in_memory().unwrap();
         let mark = addr("mark@example.test");
@@ -167,7 +126,6 @@ mod tests {
             address: addr("ana@example.test"),
             blurb: Some("Ana".to_string()),
         };
-        // Realistic gemmail: a `< sender blurb` line, then a heading + body.
         store
             .store(
                 &mark,
@@ -186,8 +144,6 @@ mod tests {
                 3_000,
             )
             .unwrap();
-        // A sender the server couldn't resolve to an address (fingerprint only),
-        // whose gemmail carries no sender line.
         store
             .store(&mark, "fp-anon", None, "anon hello", 2_000)
             .unwrap();
@@ -202,12 +158,9 @@ mod tests {
     async fn conversations_group_by_correspondent() {
         let conversations = adapter().conversations().await.unwrap();
         assert_eq!(conversations.len(), 2);
-        // Ana's last activity (3000s) is more recent than the anon's (2000s).
-        // Keyed by her resolved address, titled by her gemmail blurb.
         assert_eq!(conversations[0].id.key, "ana@example.test");
         assert_eq!(conversations[0].title, "Ana");
         assert_eq!(conversations[0].unread, 2);
-        // The anonymous sender is keyed (and titled) by fingerprint.
         assert_eq!(conversations[1].id.key, "fp-anon");
         assert_eq!(conversations[1].title, "fp-anon");
         assert_eq!(conversations[1].unread, 1);
@@ -223,7 +176,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(messages.len(), 2);
-        // Time-sorted; the first carries the gemtext heading as its subject.
         assert_eq!(messages[0].subject.as_deref(), Some("Hi"));
         assert!(matches!(messages[0].body, MessageBody::Gemtext(_)));
         assert_eq!(messages[0].direction, Direction::Incoming);

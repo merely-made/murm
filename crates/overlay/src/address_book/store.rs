@@ -1,25 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Store-agnostic handle for the address book.
-//!
-//! The address book actor, its api and the discovery strategies all need *a*
-//! [`AddressBookStore`], not a particular one. [`AddressBookStoreHandle`] is
-//! that indirection: it owns some concrete store behind a trait object and
-//! implements [`AddressBookStore`] itself, so every existing consumer keeps
-//! its non-generic types.
-//!
-//! Two things make the erasure necessary. [`AddressBookStore`] returns
-//! `impl Future` from its methods, which is not dyn-compatible, so
-//! `DynAddressBookStore` mirrors it with boxed futures. And its associated
-//! `Error` differs per backend, so [`StoreError`] boxes it behind one type
-//! that still satisfies the trait's `Error` bound.
-//!
-//! Transactions fold into the write methods rather than being exposed. Every
-//! call site in the actor wrapped exactly one store operation in `tx!`, so a
-//! permit spanning several operations was never taken; a backend whose
-//! operations are already atomic needs no permit at all, and one that provides
-//! [`Transaction`] takes one per write, which is what the actor did before.
-
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
@@ -34,7 +12,6 @@ use p2panda_store::address_book::AddressBookStore;
 use crate::NodeId;
 use crate::addrs::NodeInfo;
 
-/// Error from the address book's backing store, with the backend's own type erased.
 #[derive(Debug)]
 pub struct StoreError(Box<dyn Error + Send + Sync + 'static>);
 
@@ -56,20 +33,8 @@ impl Error for StoreError {
     }
 }
 
-/// Future returned by every `DynAddressBookStore` method.
-///
-/// Deliberately not `Send`. [`AddressBookStore`] does not declare its returned
-/// futures `Send`, so there is no stable way to require it of an arbitrary
-/// backend, and nothing here needs it: the address book actor, the discovery
-/// manager, its walker and its sessions are all `ThreadLocalActor`s, so a
-/// future is created and awaited on one thread. This also leaves room for a
-/// browser backend awaiting JS promises, which could not be `Send` at all.
-///
-/// The *handle* is still `Send + Sync`, because ractor moves actor arguments
-/// and messages to the actor's thread. Only the futures stay put.
 type StoreFuture<'a, T> = LocalBoxFuture<'a, Result<T, StoreError>>;
 
-/// Dyn-compatible mirror of `AddressBookStore<NodeId, NodeInfo>`.
 trait DynAddressBookStore: Send + Sync + 'static {
     fn insert_node_info_tx(&self, info: NodeInfo) -> StoreFuture<'_, bool>;
 
@@ -98,7 +63,6 @@ trait DynAddressBookStore: Send + Sync + 'static {
     fn random_bootstrap_node(&self) -> StoreFuture<'_, Option<NodeInfo>>;
 }
 
-/// Generates the read-only methods, which are identical for both wrappers.
 macro_rules! dyn_reads {
     () => {
         fn node_info(&self, id: &NodeId) -> StoreFuture<'_, Option<NodeInfo>> {
@@ -179,7 +143,6 @@ macro_rules! dyn_reads {
     };
 }
 
-/// Wrapper for a store whose own operations are already atomic.
 struct Direct<S>(S);
 
 impl<S> DynAddressBookStore for Direct<S>
@@ -223,7 +186,6 @@ where
     dyn_reads!();
 }
 
-/// Wrapper for a store that provides [`Transaction`], taking one permit per write.
 struct Transacted<S>(S);
 
 impl<S> DynAddressBookStore for Transacted<S>
@@ -289,12 +251,10 @@ where
     dyn_reads!();
 }
 
-/// A cloneable handle to whichever store backs the address book.
 #[derive(Clone)]
 pub struct AddressBookStoreHandle(Arc<dyn DynAddressBookStore>);
 
 impl AddressBookStoreHandle {
-    /// Wraps a store whose operations are already atomic on their own.
     pub fn new<S>(store: S) -> Self
     where
         S: AddressBookStore<NodeId, NodeInfo> + Send + Sync + 'static,
@@ -303,7 +263,6 @@ impl AddressBookStoreHandle {
         Self(Arc::new(Direct(store)))
     }
 
-    /// Wraps a store that provides [`Transaction`], taking a permit per write.
     pub fn with_transactions<S>(store: S) -> Self
     where
         S: AddressBookStore<NodeId, NodeInfo> + Transaction + Send + Sync + 'static,

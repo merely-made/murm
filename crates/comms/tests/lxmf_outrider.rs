@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The LXMF adapter on two outrider carriers over an in-process interface pair: a
-//! round trip with its delivery proofs, a sender heard only after its message
-//! arrives, stamps asked and short, and a correspondent never heard.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -47,7 +37,6 @@ fn endpoint(seed: u8) -> (Arc<Endpoint>, PrivateIdentity) {
     (endpoint, identity)
 }
 
-/// Start a carrier and its adapter on `endpoint`, recording what it receives.
 fn party(endpoint: Arc<Endpoint>, identity: PrivateIdentity, options: OutriderOptions) -> Party {
     let carrier =
         Arc::new(OutriderCarrier::start(Arc::clone(&endpoint), identity.clone(), options).unwrap());
@@ -74,7 +63,6 @@ fn named(name: &str) -> OutriderOptions {
     }
 }
 
-/// Carry packets both ways, holding back `quiet`'s announces until `heard` is set.
 fn connect(a: &Endpoint, b: &Endpoint, quiet: Option<(AddressHash, Arc<AtomicBool>)>) {
     let (mut a_out, a_sink) = a.attach_interface().split();
     let (mut b_out, b_sink) = b.attach_interface().split();
@@ -106,9 +94,6 @@ fn draft(to: &LxmfDestination, subject: Option<&str>, body: &str) -> Draft {
     draft
 }
 
-/// Wait until `party` has heard `other` announce. A send that has to ask for its
-/// correspondent's path can see that path's answer close its receipt unproved
-/// (layer_map plan, Findings, step 8), so the round trip starts once both have heard.
 async fn hear(party: &Party, other: &Party) {
     let other = other.destination();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -120,7 +105,6 @@ async fn hear(party: &Party, other: &Party) {
     .expect("the announce is heard");
 }
 
-/// Wait until `party` holds `count` messages from `from`.
 async fn wait_for(party: &Party, from: &LxmfDestination, count: usize) -> Vec<comms::Message> {
     let conversation = LxmfAdapter::conversation_id(from);
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -173,7 +157,6 @@ async fn a_message_round_trips_between_two_carriers_with_its_proofs() {
     assert_eq!(conversations.len(), 1);
     assert_eq!(conversations[0].title, "Ada");
 
-    // The signed object each side keeps is the same object.
     let packed = |party: &Party| party.history.records().unwrap()[0].packed.clone();
     assert_eq!(packed(&ada), packed(&bo));
 
@@ -213,7 +196,6 @@ async fn a_message_from_a_sender_not_yet_heard_is_shown_once_it_announces() {
         .send(&draft(&bo.destination(), None, "before my announce"))
         .await
         .unwrap();
-    // Proved on arrival, as stock proves, though Bo cannot yet verify it.
     let to_bo = LxmfAdapter::conversation_id(&bo.destination());
     assert_eq!(
         ada.adapter.delivery_status(&to_bo, &sent).await,
@@ -253,8 +235,6 @@ async fn a_stamp_the_recipient_asks_is_minted_and_a_message_without_it_is_droppe
         .unwrap();
     assert_eq!(wait_for(&bo, &ada.destination(), 1).await[0].id, stamped);
 
-    // A sender that read Bo's announce as asking nothing sends no stamp. Bo proves the
-    // packet, as stock does, and then drops it.
     let bo_address = AddressHash::from_bytes(bo.destination());
     let peer = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -283,7 +263,6 @@ async fn a_stamp_the_recipient_asks_is_minted_and_a_message_without_it_is_droppe
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(bo.history.records().unwrap().len(), 1);
 
-    // A sender whose budget cannot meet a cost fails the send and records nothing.
     let (cy_endpoint, cy_identity) = endpoint(0x47);
     let (dee_endpoint, dee_identity) = endpoint(0x49);
     connect(&cy_endpoint, &dee_endpoint, None);

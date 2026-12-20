@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use ractor::ActorCell;
 use ractor::thread_local::{ThreadLocalActor, ThreadLocalActorSpawner};
 
@@ -25,11 +23,9 @@ impl ChildActor for MdnsDiscovery {
         thread_pool: ThreadLocalActorSpawner,
     ) -> ChildActorFut<'_> {
         Box::pin(async move {
-            // Spawn our actor as a child of the supervisor.
             let (actor_ref, _) =
                 MdnsActor::spawn_linked(None, self.args.clone(), supervisor, thread_pool).await?;
 
-            // Update the reference to our actor, we need this to send messages to it.
             let mut inner = self.inner.write().await;
             inner.actor_ref.replace(actor_ref.clone());
 

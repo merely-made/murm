@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The comms pane's view state — the host-neutral view-model a host renders, the
-//! way a host renders `chrome`'s `ToolbarState`.
-//!
-//! [`CommsPane`] holds the dock geometry, the conversation-list snapshot, the
-//! open thread, and the draft. The host fills the list / thread from
-//! [`Comms`](crate::Comms) (async) and renders the pane; the pane owns the view
-//! mutations (toggle, select, compose). It reaches no backend itself.
-//!
-//! [`DockState`] / [`DockSide`] are the minimal dock contract this first pane
-//! needs (per the peripheral-panes architecture). They graduate to shared dock
-//! infrastructure when a second pane lands; built here, scoped to what comms uses,
-//! rather than as a speculative catalog.
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,37 +5,25 @@ use std::sync::Arc;
 use crate::comms::{AdapterFailure, Inbox};
 use crate::model::{Conversation, ConversationId, Draft, Message, ProtocolKind};
 
-/// The edge a pane docks to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DockSide {
-    /// Docked to the left edge (vertical strip).
     Left,
-    /// Docked to the right edge (vertical strip). The comms default.
     #[default]
     Right,
-    /// Docked to the bottom edge (horizontal strip).
     Bottom,
 }
 
 impl DockSide {
-    /// Whether this side is a vertical strip (its [`DockState::size`] is a width).
     pub fn is_vertical(self) -> bool {
         matches!(self, DockSide::Left | DockSide::Right)
     }
 }
 
-/// Minimal dock geometry shared by peripheral panes: whether the pane is open,
-/// which edge it hangs on, its size along the docking axis, and whether it holds
-/// input focus.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DockState {
-    /// Whether the pane is shown.
     pub open: bool,
-    /// The edge the pane docks to.
     pub side: DockSide,
-    /// Width (for a left/right dock) or height (for a bottom dock), in px.
     pub size: f32,
-    /// Whether the pane currently holds input focus.
     pub focused: bool,
 }
 
@@ -69,21 +38,13 @@ impl Default for DockState {
     }
 }
 
-/// The compose-new form's state: which protocol to send over, the recipient
-/// (a misfin `mailbox@host`), and the body. The host owns the live editing
-/// buffers and syncs them in on send.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewMessageForm {
-    /// The protocol the new message is sent over.
     pub protocol: ProtocolKind,
-    /// The recipient address (misfin `mailbox@host`).
     pub to: String,
-    /// The message body.
     pub body: String,
 }
 
-/// A local thread-load request. Its identity binds a completion to the pane's
-/// latest request, including a reload of the same conversation. Never durable.
 #[derive(Clone, Debug)]
 pub struct ThreadRequest {
     conversation: ConversationId,
@@ -102,48 +63,30 @@ impl PartialEq for ThreadRequest {
     }
 }
 
-/// The comms pane's view state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommsPane {
-    /// Drafts belong to this view, separately from its current attention.
     drafts: HashMap<ConversationId, Draft>,
     pending_thread: Option<ThreadRequest>,
-    /// Dock geometry (open / side / size / focus).
     pub dock: DockState,
-    /// The conversation-list snapshot, recency-sorted, as the host last loaded it.
     pub inbox: Vec<Conversation>,
-    /// Backends that failed the last load, surfaced (not hidden) in the pane.
     pub failures: Vec<AdapterFailure>,
-    /// The selected conversation, or `None` for the list-only view.
     pub selected: Option<ConversationId>,
-    /// The selected conversation's messages, as the host last loaded them.
     pub thread: Vec<Message>,
-    /// The reply being composed for the selected conversation.
     pub draft: Draft,
-    /// A transient one-line outcome of the last send (e.g. "Delivered", "Mailbox
-    /// doesn't exist", "Send failed: …"), shown under the compose box. Cleared on
-    /// selecting another conversation. Useful where a send has no in-thread echo
-    /// (misfin: sent mail isn't kept locally).
     pub send_status: Option<String>,
-    /// The open compose-new form, or `None` when not composing a new message.
     pub new_message: Option<NewMessageForm>,
-    /// This install's misfin receive address (`me@<host>`), surfaced so the user
-    /// knows where peers send to reach them. `None` until the host reports it.
     pub misfin_address: Option<String>,
 }
 
 impl CommsPane {
-    /// A closed comms pane with defaults (right dock, 360px).
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Whether the pane is open.
     pub fn is_open(&self) -> bool {
         self.dock.open
     }
 
-    /// Toggle the pane open/closed. Opening focuses it; closing drops focus.
     pub fn toggle(&mut self) {
         if self.dock.open {
             self.close();
@@ -152,22 +95,16 @@ impl CommsPane {
         }
     }
 
-    /// Open the pane and give it focus.
     pub fn open(&mut self) {
         self.dock.open = true;
         self.dock.focused = true;
     }
 
-    /// Close the pane and drop focus. View state (selection, thread, draft) is
-    /// kept so reopening returns where you were.
     pub fn close(&mut self) {
         self.dock.open = false;
         self.dock.focused = false;
     }
 
-    /// Replace the conversation list + failures from a freshly loaded
-    /// [`Inbox`](crate::Inbox). Keeps the current selection if it still exists,
-    /// clearing it (and the thread) otherwise.
     pub fn set_inbox(&mut self, inbox: Inbox) {
         self.inbox = inbox.conversations;
         self.failures = inbox.failures;
@@ -178,8 +115,6 @@ impl CommsPane {
         }
     }
 
-    /// Select a conversation, preserving the prior draft and restoring this
-    /// conversation's draft. Selecting it again leaves its edits and thread alone.
     pub fn select(&mut self, id: ConversationId) {
         if self.selected.as_ref() == Some(&id) {
             return;
@@ -195,7 +130,6 @@ impl CommsPane {
         self.send_status = None;
     }
 
-    /// Return to the list-only view. Deselecting preserves edits locally.
     pub fn clear_selection(&mut self) {
         self.park_draft();
         self.selected = None;
@@ -211,43 +145,33 @@ impl CommsPane {
         }
     }
 
-    /// Set the transient send-outcome line shown under the compose box.
     pub fn set_send_status(&mut self, status: impl Into<String>) {
         self.send_status = Some(status.into());
     }
 
-    /// Open the compose-new form (a fresh form; misfin by default), dropping any
-    /// open conversation so the form takes the pane.
     pub fn open_new_message(&mut self) {
         self.clear_selection();
         self.new_message = Some(NewMessageForm::default());
     }
 
-    /// Close the compose-new form.
     pub fn close_new_message(&mut self) {
         self.new_message = None;
     }
 
-    /// Whether the compose-new form is open.
     pub fn new_message_open(&self) -> bool {
         self.new_message.is_some()
     }
 
-    /// Set the protocol on the open compose-new form (a no-op when closed).
     pub fn set_new_protocol(&mut self, protocol: ProtocolKind) {
         if let Some(form) = self.new_message.as_mut() {
             form.protocol = protocol;
         }
     }
 
-    /// Record this install's connect info from the host: the misfin receive
-    /// address.
     pub fn set_identity(&mut self, misfin_address: String) {
         self.misfin_address = Some(misfin_address);
     }
 
-    /// Explicitly unbind this identity and forget its transient compose state.
-    /// A temporary transport outage should preserve drafts and report a failure.
     pub fn clear_identity(&mut self) {
         self.misfin_address = None;
         self.send_status = None;
@@ -256,13 +180,10 @@ impl CommsPane {
         self.close_new_message();
     }
 
-    /// The currently selected conversation id, if any.
     pub fn selected(&self) -> Option<&ConversationId> {
         self.selected.as_ref()
     }
 
-    /// Begin a load for the selected conversation. A newer request supersedes
-    /// the old one, even when its conversation is the same.
     pub fn begin_thread_load(&mut self) -> Option<ThreadRequest> {
         let request = ThreadRequest {
             conversation: self.selected.clone()?,
@@ -272,8 +193,6 @@ impl CommsPane {
         Some(request)
     }
 
-    /// Apply only the latest requested thread. A late completion cannot attach
-    /// to a different selection, a reopened selection or another pane.
     pub fn set_thread(&mut self, request: &ThreadRequest, messages: Vec<Message>) -> bool {
         if self.pending_thread.as_ref() != Some(request)
             || self.selected.as_ref() != Some(request.conversation())
@@ -285,7 +204,6 @@ impl CommsPane {
         true
     }
 
-    /// The loaded misfin conversation with `correspondent` (`mailbox@host`), if any.
     pub fn misfin_conversation(&self, correspondent: &str) -> Option<ConversationId> {
         self.inbox
             .iter()
@@ -296,27 +214,20 @@ impl CommsPane {
             .map(|c| c.id.clone())
     }
 
-    /// The selected conversation's metadata from the loaded list, if present.
     pub fn selected_conversation(&self) -> Option<&Conversation> {
         let id = self.selected.as_ref()?;
         self.inbox.iter().find(|c| &c.id == id)
     }
 
-    /// Set the committed draft body (the host syncs its live editor buffer in).
     pub fn set_draft_body(&mut self, body: impl Into<String>) {
         self.draft.body = body.into();
     }
 
-    /// Clear the draft body after a successful send, keeping it aimed at the
-    /// selected conversation.
     pub fn clear_draft(&mut self) {
         self.draft.body.clear();
         self.draft.subject = None;
     }
 
-    /// Acknowledge an exact submitted draft after the owner confirms success.
-    /// Preserve newer edits and a different selected conversation. Failures do
-    /// not call this method. This records no transport or read-receipt claim.
     pub fn acknowledge_sent(&mut self, submitted: &Draft) -> bool {
         let Some(id) = submitted.conversation.as_ref() else {
             return false;
@@ -335,7 +246,6 @@ impl CommsPane {
         false
     }
 
-    /// Whether the draft is ready to send (has a target and non-empty body).
     pub fn can_send(&self) -> bool {
         self.draft.conversation.is_some() && !self.draft.is_empty()
     }
@@ -450,7 +360,6 @@ mod tests {
         let mut misfin_row = conversation("ana@example.test", 10);
         misfin_row.id = ana.clone();
         pane.set_inbox(Inbox {
-            // A chat conversation keyed the same is not a misfin correspondent.
             conversations: vec![conversation("ana@example.test", 20), misfin_row],
             failures: Vec::new(),
         });

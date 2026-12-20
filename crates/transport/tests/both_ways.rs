@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Replies on an accepted connection while the two carriers also hold a
-//! connection the other way, with segmentation offload on and off
-//! (murm_under_p2mere D23).
-//!
-//! iroh #4708: on Windows with offload on, such replies are silently lost.
-//! The shape is that issue's repro, run through `IrohTransport`: each round
-//! the dialer opens a fresh connection, sends 16 bytes and waits for a
-//! 4,000-byte reply, while the listener asks over its own standing
-//! connection to the dialer.
-//!
-//! `BOTH_WAYS_ROUNDS` and `BOTH_WAYS_REPLY_MS` override the round count and
-//! the wait for one reply.
-
 use std::time::Duration;
 
 use iroh::address_lookup::memory::MemoryLookup;
@@ -28,7 +9,6 @@ use transport::{IrohTransport, PeerID, Transport};
 const ALPN: &[u8] = b"murm/both-ways/0";
 const REPLY: usize = 4000;
 
-/// Answers every request stream on a connection with `size` bytes.
 #[derive(Debug, Clone)]
 struct Reply {
     size: usize,
@@ -50,7 +30,6 @@ impl ProtocolHandler for Reply {
     }
 }
 
-/// One request on `conn`; the reply's length.
 async fn ask(conn: &Connection) -> Option<usize> {
     let (mut send, mut recv) = conn.open_bi().await.ok()?;
     send.write_all(&[1u8; 16]).await.ok()?;
@@ -58,7 +37,6 @@ async fn ask(conn: &Connection) -> Option<usize> {
     Some(recv.read_to_end(1 << 20).await.ok()?.len())
 }
 
-/// A loopback carrier with `offload` set, or the default when `None`.
 async fn carrier(seed: u8, offload: Option<bool>, reply: usize) -> (IrohTransport, PeerID) {
     let mut builder = IrohTransport::builder_from_seed_ref(&[seed; 32]).loopback();
     if let Some(on) = offload {
@@ -77,7 +55,6 @@ fn setting(name: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// Rounds whose reply did not arrive in time, of `rounds`.
 async fn missing_replies(seeds: (u8, u8), offload: Option<bool>, both_ways: bool) -> (u64, u64) {
     let rounds = setting("BOTH_WAYS_ROUNDS", 100);
     let wait = Duration::from_millis(setting("BOTH_WAYS_REPLY_MS", 3000));
@@ -123,7 +100,6 @@ async fn missing_replies(seeds: (u8, u8), offload: Option<bool>, both_ways: bool
     (missing, rounds)
 }
 
-/// The carrier's default setting loses no reply, in either shape.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_default_setting_loses_no_reply() {
     for (seeds, both_ways) in [((201, 202), false), ((203, 204), true)] {
@@ -135,9 +111,6 @@ async fn the_default_setting_loses_no_reply() {
     }
 }
 
-/// The issue's own setup on bare iroh, as the control for the carrier's
-/// numbers: IPv4 loopback only, no relay, default QUIC settings but for
-/// offload.
 async fn bare(lookup: &MemoryLookup, offload: bool, reply: usize) -> Endpoint {
     let config = QuicTransportConfig::builder()
         .enable_segmentation_offload(offload)
@@ -162,7 +135,6 @@ async fn bare(lookup: &MemoryLookup, offload: bool, reply: usize) -> Endpoint {
     endpoint
 }
 
-/// [`missing_replies`] on bare iroh endpoints.
 async fn bare_missing_replies(offload: bool, both_ways: bool) -> (u64, u64) {
     let rounds = setting("BOTH_WAYS_ROUNDS", 100);
     let wait = Duration::from_millis(setting("BOTH_WAYS_REPLY_MS", 3000));
@@ -201,9 +173,6 @@ async fn bare_missing_replies(offload: bool, both_ways: bool) -> (u64, u64) {
     (missing, rounds)
 }
 
-/// The measurement behind the default: missing replies for each setting and
-/// shape, on bare iroh (the control) and through the carrier. Prints;
-/// asserts nothing, since the loss is the platform's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "measurement: run with --ignored --nocapture"]
 async fn missing_replies_by_setting() {

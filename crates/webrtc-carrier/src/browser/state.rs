@@ -1,32 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Mapping `web_sys` state enums onto [`BrowserError`].
-//!
-//! Kept apart from the event-handler wiring in [`super::initiator`] because
-//! the mapping itself needs nothing but the enum value — no peer connection,
-//! no event, no closure — which is what makes it checkable directly, with
-//! `wasm_bindgen_test` but no `RtcPeerConnection` anywhere.
-
 use web_sys::{RtcDataChannelState, RtcPeerConnectionState};
 
 use super::error::BrowserError;
 
-/// What a peer-connection state transition means for the carrier, if
-/// anything.
-///
-/// `New`, `Connecting`, and `Connected` are not failures — `None` — and are
-/// left to the caller's own liveness handling rather than turned into an
-/// error here. `Failed` and `Disconnected` are the two states plan §4 names
-/// explicitly; `Closed` is added because a connection can close (locally or
-/// remotely) without the data channel's own `onclose` having fired first,
-/// and that race must not read as silence. `RtcPeerConnectionState` is
-/// `#[non_exhaustive]`, so a future browser-added state falls through the
-/// wildcard as "not a failure" rather than failing to compile — the honest
-/// default for a state this crate does not yet know the meaning of.
 pub(crate) fn connection_state_error(state: RtcPeerConnectionState) -> Option<BrowserError> {
     match state {
         RtcPeerConnectionState::Failed => Some(BrowserError::ConnectionFailed),
@@ -36,15 +11,6 @@ pub(crate) fn connection_state_error(state: RtcPeerConnectionState) -> Option<Br
     }
 }
 
-/// What a data-channel ready-state means for a send attempt.
-///
-/// `Connecting` is not yet an error — a caller awaiting
-/// [`BrowserInitiator::wait_until_open`](super::BrowserInitiator::wait_until_open)
-/// is exactly the honest way to wait it out. `Open` is the only state a send
-/// may proceed in; `Closing` and `Closed` each become
-/// [`BrowserError::NotOpen`], carrying the state's `Debug` text so the
-/// message names which of the two it was, rather than a send silently
-/// vanishing into a channel that will never deliver it.
 pub(crate) fn channel_not_open_error(state: RtcDataChannelState) -> Option<BrowserError> {
     match state {
         RtcDataChannelState::Open => None,

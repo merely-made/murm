@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use futures_util::StreamExt;
 use iroh::address_lookup::{AddressLookup, EndpointData, UserData};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
@@ -21,16 +19,10 @@ const MDNS_SERVICE_NAME: &str = "p2pandav1";
 
 #[allow(clippy::large_enum_variant)]
 pub enum ToMdns {
-    /// Start mDNS "ambient" discovery.
     Initialise(iroh::EndpointId, MdnsDiscoveryMode),
 
-    /// Address book informed us about our own node info being updated.
     UpdateNodeInfo(NodeInfo),
 
-    /// mDNS discovery service found an updated endpoint address.
-    ///
-    /// Since this came from an external discovery source we now need to translate this information
-    /// into our "meta" transport info types.
     DiscoveredEndpointInfo {
         endpoint_id: iroh::EndpointId,
         endpoint_addr: Option<iroh::EndpointAddr>,
@@ -67,7 +59,6 @@ impl ThreadLocalActor for MdnsActor {
         let my_node_id = endpoint.node_id();
         let network_id = endpoint.network_id();
 
-        // Automatically initialise mDNS service after starting actor.
         myself.send_message(ToMdns::Initialise(from_verifying_key(my_node_id), mode))?;
 
         Ok(MdnsState {
@@ -105,24 +96,11 @@ impl ThreadLocalActor for MdnsActor {
                     return Ok(());
                 }
 
-                // NOTE: We're _not_ hooking iroh's endpoint into this service (iroh would use the
-                // resolving interface) as we're already handling that ourselves with checked and
-                // authenticated addresses.
-
                 let mdns = MdnsAddressLookup::builder()
-                    // Do not advertise our own endpoint address if in "passive" mode.
                     .advertise(mode.is_active())
                     .service_name(format!(
                         "{}{}",
                         MDNS_SERVICE_NAME,
-                        // Include a digest of the network id in the service name to make sure nodes
-                        // don't discover each other when in separate networks.
-                        //
-                        // The network id is strictly not a secret, but we still only use a digest
-                        // to defend against future changes which might accidentially leak it.
-                        //
-                        // We can't take the full 64 hex characters since this would exceed the max.
-                        // DNS domain name length.
                         &hex::encode(Hash::digest(state.network_id))[0..32]
                     ))
                     .build(endpoint_id)?;
@@ -130,16 +108,12 @@ impl ThreadLocalActor for MdnsActor {
                 let handle = {
                     let myself = myself.clone();
 
-                    // Subscribe to incoming discovery events of mDNS service.
                     let mut stream = mdns.subscribe().await;
 
-                    // Subscribe to address book to listen to changes of our own node info.
                     let mut rx = state
                         .address_book
                         .watch_node_info(
                             state.my_node_id,
-                            // Disable "updates only" to inform mdns about our current transport
-                            // info as soon as possible.
                             false,
                         )
                         .await?;
@@ -157,23 +131,10 @@ impl ThreadLocalActor for MdnsActor {
                                             });
                                         }
                                         Some(DiscoveryEvent::Expired { .. }) => {
-                                            // At this point we know another node has not responded anymore
-                                            // within the local network.
-                                            //
-                                            // We can't do much here though since "removing" the iroh
-                                            // endpoint address from the transport info would need to be
-                                            // signed, and we don't have a signature here anymore.
-                                            //
-                                            // Additionally we don't know if that node might actually still
-                                            // be reachable (just not inside the same local area network).
                                         }
                                         Some(_) => {
-                                            // `DiscoveryEvent` is marked as non-exhaustive so we
-                                            // need this wildcard check to satisfy the compiler; do
-                                            // nothing.
                                         }
                                         None => {
-                                            // The stream has seized, close actor.
                                             myself.stop(Some("mdns stream stopped".into()));
                                         }
                                     }
@@ -206,8 +167,6 @@ impl ThreadLocalActor for MdnsActor {
 
                 match UserDataTransportInfo::try_from(user_data) {
                     Ok(txt) => {
-                        // Assemble a transport info manually by combining the extra user data
-                        // (timestamp, signature) with actual addressing information from iroh.
                         let transport_info = AuthenticatedTransportInfo {
                             timestamp: txt.timestamp,
                             signature: txt.signature,
@@ -215,8 +174,6 @@ impl ThreadLocalActor for MdnsActor {
                                 endpoint_addr
                                     .clone()
                                     .map(|mut addr| {
-                                        // Optionally add relay url if it was delivered via user
-                                        // data as well.
                                         if let Some(relay_url) = txt.relay_url {
                                             addr = addr.with_relay_url(relay_url);
                                         }
@@ -226,7 +183,6 @@ impl ThreadLocalActor for MdnsActor {
                             },
                         };
 
-                        // Check authenticity.
                         if transport_info
                             .verify(&to_verifying_key(endpoint_id))
                             .is_err()
@@ -267,8 +223,6 @@ impl ThreadLocalActor for MdnsActor {
                 trace!("received updated node info");
                 let Ok(endpoint_addr) = TryInto::<iroh::EndpointAddr>::try_into(node_info.clone())
                 else {
-                    // Node info doesn't contain any iroh-related address information. This is
-                    // unlikely to happen currently as our only transport is iroh.
                     return Ok(());
                 };
 
@@ -277,11 +231,9 @@ impl ThreadLocalActor for MdnsActor {
                     .expect("if there's an endpoint address then there's transport info");
 
                 let TransportInfo::Authenticated(transport_info) = transport_info else {
-                    // Only publish authenticated transport info.
                     return Ok(());
                 };
 
-                // Inform mDNS service about our updated transport info.
                 if let Ok(user_data) = UserData::try_from(transport_info) {
                     state
                         .service

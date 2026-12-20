@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The pieces of the iroh carrier that read a bound `iroh::Endpoint`: the
-//! stream, the accept queues, the blobs handlers, the connection count, the
-//! bind addresses, the held seed, and the questions asked of the endpoint.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
@@ -31,11 +21,7 @@ pub(crate) use stream::{QueuedStream, StreamQueueHandler};
 use crate::peer_route::{PeerPath, peer_addr};
 use crate::{PeerID, TransportError};
 
-/// A carrier that opens raw iroh connections for a Mere ALPN, salted as its
-/// endpoint salts it: what [`BlobStore::fetch_from`](crate::BlobStore::fetch_from)
-/// dials through. [`IrohTransport`](crate::IrohTransport) implements it.
 pub trait RawConnect: Send + Sync {
-    /// Open a raw iroh `Connection` to `peer` for `alpn`.
     fn connect_raw(
         &self,
         peer: PeerID,
@@ -54,7 +40,6 @@ impl RawConnect for crate::IrohTransport {
     }
 }
 
-/// Hosts hold a carrier in an `Arc` and pass `&self.transport` to blob fetch.
 impl<T: RawConnect> RawConnect for std::sync::Arc<T> {
     fn connect_raw(
         &self,
@@ -72,17 +57,12 @@ mod raw_connect_tests {
 
     fn takes(_: &impl RawConnect) {}
 
-    /// The call shape graphshell and distillery use: `&Arc<carrier>`.
     #[allow(dead_code)]
     fn an_arc_of_the_carrier_is_a_raw_connect(carrier: &std::sync::Arc<crate::IrohTransport>) {
         takes(carrier);
     }
 }
 
-/// The seed a builder holds (vault lock ruling 51): boxed, so moving the
-/// builder through `bind`'s futures moves a pointer, and the bytes stay in
-/// one allocation, cleared when it drops. A `[u8; 32]` is `Copy`, and every
-/// future frame that took one by value kept a copy.
 pub(crate) type HeldSeed = Box<Zeroizing<[u8; 32]>>;
 
 pub(crate) fn hold(seed: &[u8; 32]) -> HeldSeed {
@@ -91,16 +71,8 @@ pub(crate) fn hold(seed: &[u8; 32]) -> HeldSeed {
     held
 }
 
-/// `endpoint`'s dialable address: iroh's candidates, after a brief wait for
-/// interface discovery off loopback, plus wildcard binds rewritten to
-/// loopback so same-machine peers dial even with no network up.
 pub(crate) async fn endpoint_addr(endpoint: &iroh::Endpoint) -> EndpointAddr {
-    // iroh discovers its direct (interface) addresses asynchronously just
-    // after bind; give it a beat so the address carries the LAN
-    // candidates a remote machine actually needs, not only the loopback
-    // fallback below.
     let mut addr = endpoint.addr();
-    // A loopback bind has no LAN candidates to wait for.
     let wait = !endpoint
         .bound_sockets()
         .iter()
@@ -112,8 +84,6 @@ pub(crate) async fn endpoint_addr(endpoint: &iroh::Endpoint) -> EndpointAddr {
         tokio::time::sleep(Duration::from_millis(25)).await;
         addr = endpoint.addr();
     }
-    // Wildcard binds are not dialable as-is; add their loopback rewrite
-    // so same-machine pairs connect even on an interface-less host.
     for sock in endpoint.bound_sockets() {
         let dial = if sock.ip().is_unspecified() {
             let ip = if sock.is_ipv4() {
@@ -130,7 +100,6 @@ pub(crate) async fn endpoint_addr(endpoint: &iroh::Endpoint) -> EndpointAddr {
     addr
 }
 
-/// A ticket string's address and the peer it names.
 pub fn parse_ticket(ticket: &str) -> Result<(PeerID, EndpointAddr), TransportError> {
     let ticket: EndpointTicket = ticket
         .trim()
@@ -147,8 +116,6 @@ fn remote_key(peer: PeerID) -> Result<iroh::PublicKey, TransportError> {
         .map_err(|e| TransportError::Backend(format!("peer key: {e}")))
 }
 
-/// The addresses `endpoint` holds for `peer` as a ticket, sorted so one
-/// address set always yields one string; `None` when it holds none.
 pub(crate) async fn peer_ticket(
     endpoint: &iroh::Endpoint,
     peer: PeerID,
@@ -166,8 +133,6 @@ pub(crate) async fn peer_ticket(
     Ok(Some(EndpointTicket::from(addr).to_string()))
 }
 
-/// Every address `endpoint` holds for `peer`, each marked active when it
-/// carries traffic now, sorted by address.
 pub(crate) async fn peer_paths(
     endpoint: &iroh::Endpoint,
     peer: PeerID,

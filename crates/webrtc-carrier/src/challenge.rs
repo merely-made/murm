@@ -1,48 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The link challenge: what a WebRTC session is bound to, and the 16 bytes
-//! Notochord gets out of it.
-//!
-//! A WebRTC carrier reports no authenticated initiator. Notochord establishes
-//! the subject itself, and the only thing that stops a captured hello from
-//! being replayed onto a second connection is a link identifier that differs
-//! between the two. Reticulum already supplies one from its link handshake;
-//! WebRTC has no equivalent, so the carrier computes one.
-//!
-//! [`LinkChallenge`] is the transcript that gets computed over. It binds
-//! exactly six things, per the browser WebRTC carrier plan §5:
-//!
-//! 1. the protocol,
-//! 2. the data-channel label,
-//! 3. the invite id,
-//! 4. a fresh client nonce,
-//! 5. a fresh server nonce,
-//! 6. the role-tagged SHA-256 DTLS fingerprints of both ends.
-//!
-//! Both nonces are **inputs**. This crate has no randomness — not on native,
-//! not in the browser — so freshness is the runtime adapter's obligation and
-//! is visible in its signature rather than hidden in a core that quietly
-//! reaches for the OS.
-//!
-//! ## Two names, frozen
-//!
-//! [`LINK_CHALLENGE_VERSION`] opens the transcript itself. The transcript
-//! bytes get used twice — the host signs them (C2) and both ends hash them
-//! (here) — so they carry their own version tag, and a signature over them
-//! cannot be reinterpreted as a signature over a later transcript shape.
-//!
-//! [`SHARED_LINK_DOMAIN`] separates the derivation. The link id is not a bare
-//! blake3 of the transcript: it is a hash under one domain string that means
-//! "16-byte Notochord link identifier" and nothing else, so no other use of
-//! the same transcript bytes can ever collide with it.
-//!
-//! Both strings are wire behaviour. Changing either changes every link both
-//! ends derive, and browser and native must move together.
-
 use blake3::Hasher;
 
 use crate::codec::push_field;
@@ -50,32 +5,16 @@ use crate::error::ChallengeError;
 use crate::fingerprint::{DtlsFingerprint, FingerprintRole};
 use crate::invite::InviteId;
 
-/// Width of each handshake nonce.
 pub const NONCE_BYTES: usize = 32;
 
-/// Width of Notochord's link identifier.
 pub const SHARED_LINK_BYTES: usize = 16;
 
-/// Ceiling on a variable-length transcript field.
-///
-/// The protocol and channel label are short names, not payloads. Bounding
-/// them keeps a transcript small enough to sign, hash, and log without a
-/// second thought, and keeps the four-byte length prefixes honest.
 pub const MAX_TRANSCRIPT_FIELD_BYTES: usize = 255;
 
-/// The version tag that opens every encoded transcript.
 pub const LINK_CHALLENGE_VERSION: &str = "mere.webrtc-carrier/link-challenge/v1";
 
-/// The domain separation string for shared-link derivation.
 pub const SHARED_LINK_DOMAIN: &str = "mere.webrtc-carrier/shared-link/v1";
 
-/// The pre-admission binding between one WebRTC connection and one invitation.
-///
-/// Construct it on both ends from the same six facts and both ends derive the
-/// same [`shared_link`](Self::shared_link). Any disagreement — a substituted
-/// fingerprint, a stale nonce, the wrong invitation — produces a different
-/// link, and the Notochord handshake above it fails rather than admitting a
-/// session bound to something else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkChallenge {
     protocol: Vec<u8>,
@@ -88,14 +27,6 @@ pub struct LinkChallenge {
 }
 
 impl LinkChallenge {
-    /// Assembles a transcript, checking the role slots and the field bounds.
-    ///
-    /// The fingerprint arguments are named for the slots they fill, and a
-    /// fingerprint carrying the other role is refused rather than accepted
-    /// and tagged. Passing the two the wrong way round is the exact mistake
-    /// the role tag exists to catch, so it is caught here, at the
-    /// constructor, and not left to show up as an unexplained link mismatch
-    /// at the far end.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         protocol: impl Into<Vec<u8>>,
@@ -123,48 +54,34 @@ impl LinkChallenge {
         })
     }
 
-    /// The protocol this channel carries, e.g. `mere/graphshell/v1`.
     pub fn protocol(&self) -> &[u8] {
         &self.protocol
     }
 
-    /// The negotiated data-channel label.
     pub fn channel_label(&self) -> &[u8] {
         &self.channel_label
     }
 
-    /// The invitation this connection belongs to.
     pub const fn invite(&self) -> InviteId {
         self.invite
     }
 
-    /// The browser's nonce.
     pub const fn client_nonce(&self) -> &[u8; NONCE_BYTES] {
         &self.client_nonce
     }
 
-    /// The host's nonce.
     pub const fn server_nonce(&self) -> &[u8; NONCE_BYTES] {
         &self.server_nonce
     }
 
-    /// The browser's DTLS fingerprint.
     pub const fn client_fingerprint(&self) -> &DtlsFingerprint {
         &self.client_fingerprint
     }
 
-    /// The host's DTLS fingerprint.
     pub const fn server_fingerprint(&self) -> &DtlsFingerprint {
         &self.server_fingerprint
     }
 
-    /// The canonical encoding: the bytes the host signs and both ends hash.
-    ///
-    /// Every field is length-prefixed, fixed-width fields included, so the
-    /// encoding is injective — no regrouping of the same bytes across two
-    /// fields can produce the same transcript, which is what stops a
-    /// `protocol` that swallowed the channel label from deriving the link a
-    /// legitimate pair would.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         push_field(&mut out, LINK_CHALLENGE_VERSION.as_bytes());
@@ -178,25 +95,8 @@ impl LinkChallenge {
         out
     }
 
-    /// Derives Notochord's 16-byte link identifier.
-    ///
-    /// `blake3( domain || len(transcript) || transcript )`,
-    /// truncated to the first 16 bytes. The domain string is length-prefixed
-    /// for the same reason the transcript's own fields are: so the two inputs
-    /// cannot be re-split into a different pair that hashes identically.
-    ///
-    /// This is the value [`IngressContext::webrtc`][ingress] carries into
-    /// Notochord's `SessionFacts`, and the value Notochord's
-    /// `initiator_link_binding` proves possession of — the same grammar
-    /// Reticulum already uses for a carrier that cannot authenticate peers.
-    ///
-    /// [ingress]: https://docs.rs/transport
     pub fn shared_link(&self) -> [u8; SHARED_LINK_BYTES] {
         let transcript = self.encode();
-        // The same shape `graphshell::browser_carrier` uses for its own link:
-        // blake3, the domain raw at the front, then a u64-le length prefix.
-        // Two carriers filling the same 16-byte Notochord slot by two
-        // different recipes is a difference with no reason behind it.
         let mut hasher = Hasher::new();
         hasher.update(SHARED_LINK_DOMAIN.as_bytes());
         hasher.update(&(transcript.len() as u64).to_le_bytes());

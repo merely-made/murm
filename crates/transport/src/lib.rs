@@ -1,48 +1,4 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! # Mere-Transport
-//!
-//! Peer transport layer for the [`mere`](https://crates.io/crates/mere)
-//! browser workspace. Wraps [iroh](https://www.iroh.computer) for
-//! authenticated, encrypted QUIC streams between known peers, and exposes
-//! the [`Transport`] trait the rest of the workspace consumes.
-//!
-//! ## Design
-//!
-//! - **Identity** is provider-neutral at the transport boundary: Mere callers
-//!   can supply an [`identity`] keypair, while external providers can supply a
-//!   raw Ed25519 seed. The same signing key determines the [`PeerID`].
-//! - **Streams are byte-oriented**: the [`Transport::Stream`] associated
-//!   type is `AsyncRead + AsyncWrite`, so consumers can layer their own
-//!   framing (a space's p2panda operations, MLS's TLS-style, etc.) on top.
-//! - **ALPNs are explicit**: each protocol registers its own ALPN string
-//!   (`murm/sync/v1`, `mere/coop/v1`, etc.) so multiple protocols can share
-//!   one peer connection without ambiguity.
-//! - **Generic over implementation**: consumers take `T: Transport` rather
-//!   than `Box<dyn Transport>`, so the same code works against real iroh in
-//!   production and against an in-memory transport in tests.
-//!
-//! ## Status
-//!
-//! Pre-1.0. The trait surface and the in-memory test fixture
-//! ([`memory::MemoryTransport`]) shipped in 0.0.1 (Phase 2B).
-//! `IrohTransport` (the default-on `iroh` feature) is the production
-//! carrier: it binds its own iroh endpoint, runs the accept loop and the
-//! salted ALPN table, and serves blobs. Gossip, discovery and topics are an
-//! overlay mounted on it from `murm-sync`, not part of this crate.
-//!
-//! ## Consumers
-//!
-//! - [`murm-sync`](https://crates.io/crates/murm-sync) — a space's sync rides
-//!   on transport streams
-//! - [`gemot`](https://crates.io/crates/gemot) — community/federation
-//!   sync (planned)
-//! - Future: [`eidetic`](https://crates.io/crates/eidetic) sync, co-op session orchestration
-
+#![cfg_attr(doctest, doc = include_str!("../tests/doctests.md"))]
 #![doc(html_root_url = "https://docs.rs/transport/0.0.1")]
 #![warn(missing_docs)]
 
@@ -55,22 +11,17 @@ pub mod blobs;
 mod error;
 #[cfg(feature = "i2p")]
 pub mod i2p;
-/// I2P as a [`Transport`], each stream a Noise session (graphshell:mere-cli D12).
 #[cfg(feature = "i2p-transport")]
 pub mod i2p_transport;
 #[cfg(feature = "iroh")]
 mod iroh_carrier;
-/// The iroh carrier: binds its own endpoint (murm_under_p2mere A2).
 #[cfg(feature = "iroh")]
 pub mod iroh_transport;
 #[cfg(feature = "directory")]
 pub mod directory;
 pub mod memory;
-/// One connection per peer on the stream carriers: Noise, then yamux.
 #[cfg(feature = "mux")]
 pub mod mux;
-/// An encrypted session layer that composes *over* a carrier's stream, rather
-/// than being a carrier itself. See the module docs for the layering.
 #[cfg(feature = "noise")]
 pub mod noise;
 #[cfg(feature = "notochord")]
@@ -82,7 +33,6 @@ mod peer_route;
 #[cfg(feature = "reticulum")]
 pub mod reticulum_transport;
 mod rns_route;
-/// Owner-selected session security with bounded setup and admission leases.
 #[cfg(feature = "noise")]
 pub mod security;
 mod transport;
@@ -116,27 +66,17 @@ pub use crate::reticulum_transport::{
 };
 pub use crate::rns_route::{RNS_ROUTE_SCHEME, RnsRoute, RnsRouteError};
 pub use crate::transport::Transport;
-/// A relay URL for [`IrohTransportBuilder::relay_url`], so a consumer needs
-/// no iroh dependency of its own to configure one.
 #[cfg(feature = "iroh")]
 pub use iroh::RelayUrl;
-/// The Reticulum stack itself, for drivers of
-/// [`ReticulumTransport::attach_packet_interface`]: its packet queues, sinks
-/// and the deterministic loss model in `retinue::lossy`.
 #[cfg(feature = "reticulum")]
 pub use retinue;
-/// Network stamp policy and cost for [`ReticulumTransportBuilder::network_stamps`].
 #[cfg(feature = "reticulum")]
 pub use retinue::{endpoint::NetworkStampPolicy, stamp::StampCost};
 
-// Re-export commonly-used identity types so consumers don't need a direct
-// dependency on `identity` for the basic identity-into-transport flow.
 pub use identity::{Ed25519PublicKey, IdentityProvider};
 
-/// Crate version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Lifecycle stage marker.
 pub const STAGE: &str = "pre-alpha";
 
 #[cfg(test)]

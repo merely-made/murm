@@ -1,18 +1,3 @@
-//! retinue on an embedded emissary, driven over stdin/stdout by the oracle's
-//! `interop_i2p.py` against stock RNS (I2P plan, I2P4).
-//!
-//! ```text
-//! rns_i2p_peer run --storage <emissary dir> --carrier <tcp:HOST:PORT | i2p-dial:PEER | i2p-listen>
-//!              [--ifac NETWORK:PASSPHRASE] [--seed HEXBYTE] [--sam HOST:PORT] [--keep-session]
-//! rns_i2p_peer keyfile <rns storagepath> <interface name>
-//! ```
-//!
-//! Commands on stdin: `ANNOUNCE`, `ECHO <dest> <msg>`, `PUBLISH <dest> <len>`,
-//! `ROUTE <dest>`, `STATS`, `EXIT`. Events on stdout, one per line: `READY`, `B32`, `HEARD`, `ONLINE`,
-//! `IFACES`, `RX`, `ECHO_OK`/`ECHO_ERR`, `PUBLISH_OK`/`PUBLISH_ERR`, `RES_IN`, `ROUTE`,
-//! `SAM_CMD`/`SAM_REPLY` (from a logging proxy in front of emissary's SAM port, so redial
-//! timing is observable without instrumenting retinue), and `ROUTER_END`.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,8 +33,6 @@ fn main() {
     std::process::exit(code);
 }
 
-/// Print where retinue looks for interface `name`'s key under RNS `storage`, and the b32 of
-/// the key found there.
 fn keyfile(storage: &str, name: &str) -> i32 {
     let storage = std::path::Path::new(storage);
     let secret = std::fs::read(storage.join("transport_identity")).expect("transport_identity");
@@ -87,7 +70,6 @@ fn parse_dest(text: &str) -> Option<AddressHash> {
     AddressHash::from_slice(&bytes)
 }
 
-/// The oracle's payload, byte for byte: `(i * 31 + 7) mod 256`.
 fn payload(len: usize) -> Vec<u8> {
     (0..len)
         .map(|i| (i.wrapping_mul(31).wrapping_add(7)) as u8)
@@ -117,7 +99,6 @@ async fn run(args: &[String]) -> i32 {
     ep.register_resource(resource_name.clone(), b"resource");
     serve(&ep, start);
 
-    // `--sam HOST:PORT` uses an external router's bridge instead of an embedded emissary.
     let external = arg(args, "--sam").map(|a| Bridge::new(a.parse().expect("--sam HOST:PORT")));
     let router = if carrier.starts_with("i2p") && external.is_none() {
         let storage = arg(args, "--storage").expect("--storage");
@@ -226,7 +207,6 @@ async fn run(args: &[String]) -> i32 {
     code
 }
 
-/// Echo stream data and receive Resources, printing what arrives.
 fn serve(ep: &Arc<Endpoint>, start: Instant) {
     let streams = Arc::clone(ep);
     tokio::spawn(async move {
@@ -282,8 +262,6 @@ fn listen_announces(ep: &Arc<Endpoint>, heard: Heard, start: Instant) {
     });
 }
 
-/// Report the dialed interface going online and offline, and the interface count (a
-/// listener's spawned interfaces).
 fn watch_interfaces(
     ep: &Arc<Endpoint>,
     watched: Option<retinue::endpoint::InterfaceId>,
@@ -360,8 +338,6 @@ async fn publish(ep: &Endpoint, heard: &Heard, dest: &str, len: &str, start: Ins
     }
 }
 
-/// A SAM proxy in front of `bridge` that prints each connection's command (the line after
-/// `HELLO`) and the bridge's reply to it, then splices the two sockets.
 async fn logging_proxy(bridge: Bridge, start: Instant) -> Bridge {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -383,7 +359,6 @@ async fn splice_logged(
     mut upstream: TcpStream,
     start: Instant,
 ) -> std::io::Result<()> {
-    // HELLO and its reply, then the command and its reply; then raw bytes either way.
     for i in 0..2 {
         let line = copy_line(&mut client, &mut upstream).await?;
         if i == 1 {
@@ -398,9 +373,6 @@ async fn splice_logged(
     Ok(())
 }
 
-/// Copy one line, newline included, returning it without the newline. The line is forwarded
-/// in a single write: i2pd 3.0.0 drops a SAM connection whose `HELLO` arrives split across
-/// segments (found 2026-10-23; see the I2P plan's upstream ledger).
 async fn copy_line(from: &mut TcpStream, to: &mut TcpStream) -> std::io::Result<String> {
     let mut line = Vec::new();
     loop {

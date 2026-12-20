@@ -1,12 +1,8 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
-//! Join a set of nodes on a gossip topic.
 use iroh_gossip::GossipSender as IrohGossipSender;
 use ractor::thread_local::ThreadLocalActor;
 use ractor::{ActorProcessingErr, ActorRef};
 
 pub enum ToGossipJoiner {
-    /// Join the given set of nodes.
     JoinNodes(Vec<iroh::EndpointId>),
 }
 

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Exact independent OpenRQ symbols and retained bidirectional peer observations.
-
 use super::{Oti, checked_packet_for_alignment, checked_payload_id, interop, require};
 use raptorq::{Decoder, Encoder, EncodingPacket};
 use serde::{Deserialize, Serialize};
@@ -121,7 +113,6 @@ pub(super) fn run() -> Result<Value, String> {
             )?;
             ids.push(id);
         }
-        // Only fully preflighted object/metadata/IDs reach assertion-based encoding APIs.
         let encoder = Encoder::new(&object, oti.to_crate()?);
         let rust_packets = interop::encode_ids(&encoder, &ids)?;
         let mut generated = BTreeMap::new();

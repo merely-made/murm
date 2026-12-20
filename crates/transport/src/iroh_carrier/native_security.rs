@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::IrohStream;
 use crate::security::{NATIVE_PROFILE, NativeChannelFacts, NativeSecured, sealed};
 use crate::{PeerID, TransportError};
@@ -11,12 +5,6 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 impl IrohStream {
-    /// Derive native authenticated evidence for this exact bidirectional stream.
-    ///
-    /// The exporter context binds the stream ID as well as both role-ordered
-    /// identities, selected ALPN and profile/version. A second stream on the
-    /// same TLS connection therefore cannot reuse this admission transcript.
-    /// Raw exporter material is cleared and never returned as public evidence.
     pub fn native_channel_facts(&self) -> Result<NativeChannelFacts, TransportError> {
         let remote = PeerID::from_bytes(self._connection.remote_id().as_bytes())
             .map_err(|_| TransportError::Backend("native peer identity invalid".into()))?;
@@ -26,9 +14,6 @@ impl IrohStream {
         } else {
             (remote, self.local_peer)
         };
-        // The carrier authenticates a network-salted hash of the service ALPN in
-        // TLS. The registered/dialled service name is backend metadata; bind
-        // both its spelling and the actual negotiated TLS value.
         let protocol = self.service_protocol.clone();
         let mut context = Vec::new();
         context.extend_from_slice(&(NATIVE_PROFILE.len() as u16).to_be_bytes());

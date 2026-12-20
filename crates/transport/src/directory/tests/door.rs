@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Documents presented at the door (D51): a machine never seen is admitted
-//! on them; a persona not accepted, a carrier they do not list, documents
-//! that do not verify and a silent or oversized end are each refused. A
-//! proof (D66) crosses the door as opaque bytes, under the same limits.
-
 use std::time::Duration;
 
 use super::*;
@@ -16,13 +5,11 @@ use super::*;
 const NEW: [(&str, u8); 1] = [(TAG_D, 6)];
 const HOME: [(&str, u8); 1] = [(TAG_A, 2)];
 
-/// The new machine N, the acceptor A, and X, which no document lists.
 fn three() -> [MemoryTransport; 3] {
     let nodes = MemoryTransport::mesh(&[peer(31), peer(11), peer(41)]);
     nodes.try_into().ok().unwrap()
 }
 
-/// What N presents: persona 5, and its device with carrier key 31.
 fn of_the_new_machine() -> Presented {
     let keys = (public(30), public(31));
     Presented {
@@ -31,7 +18,6 @@ fn of_the_new_machine() -> Presented {
     }
 }
 
-/// What A presents: persona 1, and its device with carrier key 11.
 fn of_the_acceptor() -> Presented {
     let keys = (public(10), public(11));
     Presented {
@@ -40,7 +26,6 @@ fn of_the_acceptor() -> Presented {
     }
 }
 
-/// The documents in an offer; a proof is not accepted where documents are.
 fn documents(offered: &Offered) -> Result<&Presented, DoorError> {
     match offered {
         Offered::Documents(presented) => Ok(presented),
@@ -52,7 +37,6 @@ fn accepting(master: u8) -> impl FnOnce(&Uuid, &[u8; 32]) -> bool {
     move |id, key| *key == public(master) && *id == persona_uuid(&public(master))
 }
 
-/// `from` dials A and presents `presented`; A, accepting persona 5, judges.
 async fn knock(
     from: &MemoryTransport,
     a: &MemoryTransport,
@@ -87,7 +71,6 @@ async fn a_machine_never_seen_is_admitted_on_the_documents_it_presents() {
     let limits = DoorLimits::default();
     let mut outbound = n.connect_session(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
-    // The control: before the door, A's directory answers for nobody.
     assert_eq!(admit(&held_by_a, &inbound), Err(Refused::Unlisted));
 
     let ours_n = Offered::Documents(of_the_new_machine());
@@ -121,15 +104,12 @@ async fn a_machine_never_seen_is_admitted_on_the_documents_it_presents() {
     assert_eq!(dialled.tag, TAG_A);
     assert_eq!(dialled.carrier, a.local_peer_id());
 
-    // Each now holds the other's documents: routed by author, admitted by
-    // carrier, and able to pass the signed text on.
     assert_eq!(route(&held_by_a, &public(30)).unwrap().tag, TAG_D);
     assert_eq!(route(&held_by_n, &public(10)).unwrap().tag, TAG_A);
     assert_eq!(admit(&held_by_a, &inbound).unwrap().tag, TAG_D);
     let kept = held_by_a.persona_text(&persona_uuid(&public(5)));
     assert_eq!(kept, Some(of_the_new_machine().persona.as_str()));
 
-    // The stream is the application's from here.
     outbound.stream.write_all(b"ping").await.unwrap();
     let mut read = [0; 4];
     inbound.stream.read_exact(&mut read).await.unwrap();
@@ -163,7 +143,6 @@ async fn a_persona_the_app_does_not_accept_is_refused_with_its_documents() {
     );
     assert_eq!(held.personas().count(), 0, "nothing of a stranger is kept");
 
-    // A sent nothing back, and closing the session is all the dialler hears.
     drop(inbound);
     let heard = read_offered(&mut outbound.stream, &limits).await;
     assert!(matches!(heard, Err(DoorError::Io(_))), "{heard:?}");
@@ -174,17 +153,14 @@ async fn documents_that_do_not_answer_for_the_session_are_refused() {
     let [n, a, x] = three();
     let good = of_the_new_machine();
 
-    // X presents N's documents: they verify and do not list X's carrier.
     let mut held = Directory::new();
     let borrowed = knock(&x, &a, &good, &mut held).await;
     assert!(
         matches!(borrowed, Err(DoorError::Refused(Refused::Unlisted))),
         "{borrowed:?}"
     );
-    // The control: the same documents from N's own carrier are admitted.
     assert_eq!(knock(&n, &a, &good, &mut held).await.unwrap().tag, TAG_D);
 
-    // A changed document of either kind does not verify.
     for changed in [
         Presented {
             persona: good.persona.replace(TAG_D, TAG_C),
@@ -200,7 +176,6 @@ async fn documents_that_do_not_answer_for_the_session_are_refused() {
         assert!(matches!(refused, Err(DoorError::Invalid(_))), "{refused:?}");
     }
 
-    // A device document under a persona that was not presented.
     let other = [(TAG_C, 8)];
     let elsewhere = Presented {
         device: signed_device(
@@ -215,15 +190,12 @@ async fn documents_that_do_not_answer_for_the_session_are_refused() {
     let refused = knock(&n, &a, &elsewhere, &mut held).await;
     assert!(matches!(refused, Err(DoorError::Invalid(_))), "{refused:?}");
 
-    // A holds a later persona document that dropped the device: the earlier
-    // one presented is left out and its device document no longer stands.
     let mut held = Directory::new();
     held.take_persona(&signed_listing(5, &[], LATER)).unwrap();
     let refused = knock(&n, &a, &good, &mut held).await;
     assert!(matches!(refused, Err(DoorError::Invalid(_))), "{refused:?}");
     assert_eq!(route(&held, &public(30)), Err(Refused::Unlisted));
 
-    // A session the transport authenticated nobody for keeps nothing.
     let mut held = Directory::new();
     let anonymous = take_presented(&mut held, &good, None, accepting(5));
     assert!(
@@ -246,7 +218,6 @@ async fn a_silent_closed_oversized_or_unreadable_end_stays_outside() {
         ..DoorLimits::default()
     };
 
-    // Nothing presented in time, then nothing at all.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
     let silent = read_offered(&mut inbound.stream, &brief).await;
@@ -256,8 +227,6 @@ async fn a_silent_closed_oversized_or_unreadable_end_stays_outside() {
     let closed = read_offered(&mut inbound.stream, &brief).await;
     assert!(matches!(closed, Err(DoorError::Io(_))), "{closed:?}");
 
-    // A document over the reader's limit is refused at its length, unread;
-    // one over the sender's own limit is not sent.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
     send_offered(&mut outbound, &good, &DoorLimits::default())
@@ -268,7 +237,6 @@ async fn a_silent_closed_oversized_or_unreadable_end_stays_outside() {
     let unsent = send_offered(&mut outbound, &good, &small).await;
     assert!(matches!(unsent, Err(DoorError::TooLarge)), "{unsent:?}");
 
-    // Another frame version, another kind, and text that is not UTF-8.
     for frame in [
         &[1u8, 1, 0, 0, 0, 0][..],
         &[2, 9][..],
@@ -293,7 +261,6 @@ async fn a_proof_crosses_the_door_as_bytes_under_the_same_limits() {
     let proof = Offered::Proof(b"an attestation".to_vec());
     let ours = Offered::Documents(of_the_acceptor());
 
-    // The acceptor's rule sees the bytes and the proved key, and answers.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
     let peer = inbound.peer;
@@ -327,7 +294,6 @@ async fn a_proof_crosses_the_door_as_bytes_under_the_same_limits() {
         "the acceptor answered with its documents"
     );
 
-    // A proof over the reader's limit is refused at its length, unread.
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();
     let large = Offered::Proof(vec![7; 17]);
@@ -336,7 +302,6 @@ async fn a_proof_crosses_the_door_as_bytes_under_the_same_limits() {
     assert!(matches!(refused, Err(DoorError::TooLarge)), "{refused:?}");
     let unsent = send_offered(&mut outbound, &large, &small).await;
     assert!(matches!(unsent, Err(DoorError::TooLarge)), "{unsent:?}");
-    // The control: one at the limit is read whole.
     let fits = Offered::Proof(vec![7; 16]);
     let mut outbound = n.connect(a.local_peer_id(), alpn()).await.unwrap();
     let mut inbound = a.accept(alpn()).await.unwrap();

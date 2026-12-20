@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Portable, isolated probes. A passing case establishes only its named scope.
-//! RFC6330 metadata preflight does not certify the underlying RaptorQ codec.
-
 use raptorq::{Decoder, Encoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,7 +17,6 @@ use preflight::{oti_cases, packet_preflight_cases, payload_id_cases};
 use primitives::{blake3_vectors, ed25519_known_answer, ed25519_tamper};
 
 pub const RECEIPT_SCHEMA: &str = "transport-conformance.receipt/v1";
-/// RFC6330 section 3.3.2, as corrected by Verified Technical erratum 5548.
 pub const MAX_TRANSFER_LENGTH: u64 = 942_574_504_275;
 const MAX_SYMBOLS_PER_BLOCK: u64 = 56_403;
 const MAX_ESI: u32 = 0xFF_FFFF;
@@ -90,7 +80,6 @@ pub fn case_catalog() -> Result<Vec<CaseMetadata>, String> {
     Ok(catalog()?.cases)
 }
 
-/// The authored retention/channel model has its own evidence class and receipt.
 pub fn run_simulation() -> Result<Value, String> {
     let mut receipt = simulation::campaign::run_campaign()?;
     receipt
@@ -382,7 +371,6 @@ fn repair_composition() -> Result<Value, String> {
         let mut decoder = Decoder::new(config);
         let mut packets = encoder.get_encoded_packets(24);
         let offered = packets.len();
-        // Drop every third offered packet, reverse arrival order, duplicate survivors.
         packets = packets
             .into_iter()
             .enumerate()
@@ -405,7 +393,6 @@ fn repair_composition() -> Result<Value, String> {
             result.as_deref() == Some(data.as_slice()),
             "repair scenario did not recover exact bytes",
         )?;
-        // One symbol for only the first of two blocks cannot complete the object.
         let mut incomplete = Decoder::new(config);
         let source_packet = encoder.get_block_encoders()[0].source_packets().remove(0);
         require(

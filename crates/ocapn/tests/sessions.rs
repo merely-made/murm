@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use futures_util::FutureExt;
 use murm_ocapn::{
     Bootstrap, BoxFuture, CallContext, CallError, Capability, HostObject, Limits, PeerLocator,
@@ -378,9 +372,6 @@ async fn write_raw(peer: &mut DuplexStream, bytes: &[u8]) {
     peer.write_all(b":").await.unwrap();
     peer.write_all(bytes).await.unwrap();
 }
-// These tests exercise protocol rejection after a valid signature, without
-// claiming transport authentication. The loopback peer reflects the fresh
-// test handshake; production service hosts bind expected_remote themselves.
 async fn raw_peer() -> (
     SessionHandle,
     DuplexStream,
@@ -479,8 +470,6 @@ async fn slow_consumer_writer_has_a_deadline_without_pending_requests() {
         .send(&handle.bootstrap(), vec![Value::Bytes(vec![7; 32768])])
         .await
         .unwrap();
-    // No reply was requested. Only the writer deadline (not a response
-    // deadline) can produce this timeout while the peer stops reading.
     timeout(Duration::from_secs(2), handle.closed())
         .await
         .unwrap();

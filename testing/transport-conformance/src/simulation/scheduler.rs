@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::types::{GenerationTxReport, MAX_ACTIVE, MAX_GENERATED, Scenario, TransmitterReport};
 use super::wire::{self, AuthenticatedFrame, Manifest};
 use crate::{Oti, checked_packet, checked_payload_id, interop, require};
@@ -72,7 +66,6 @@ pub(crate) fn block_counts(oti: Oti) -> Vec<u32> {
 
 impl Scheduler {
     pub fn new(scenario: &Scenario) -> Result<Self, String> {
-        // Check signed frame costs for every declared generation before any encoder.
         for spec in &scenario.generations {
             let object = wire::original(spec, &wire::namespace(scenario.namespace))?;
             let (manifest, bytes) = wire::manifest(spec, scenario, &object)?;
@@ -280,7 +273,6 @@ impl Scheduler {
         lane: Lane,
     ) -> Result<Transmission, String> {
         let id = checked_payload_id(block as u8, esi)?;
-        // Encoder is derived from the retained original, never accumulated repair bytes.
         let packet = interop::encode_ids(&source.encoder, &[id])?
             .pop()
             .ok_or("encoder returned no symbol")?
@@ -370,7 +362,6 @@ impl Scheduler {
                 "checkpoint round-robin membership",
             )?;
         }
-        // Validate every retained original first; only then allocate codecs.
         let mut active = BTreeMap::new();
         for (source, original, manifest, block_k) in validated {
             let encoder = Encoder::new(&original, manifest.oti.to_crate()?);

@@ -1,10 +1,6 @@
 # house hooks --no-decisions --bans . --bans crates/retained-repair --clippy-base '--workspace --all-targets'
-# Written by `house hooks` (eidetic, crates/house); `house hooks --check` fails when this file drifts from it.
-# `house` is on the PATH: cargo install --git https://github.com/merely-made/eidetic house
 fail_fast: true
 default_install_hook_types: [pre-commit, post-commit, pre-push]
-# Hooks without stages run at pre-commit only, so the notes push inside
-# `house resolved push` reruns nothing but that hook.
 default_stages: [pre-commit]
 repos:
   - repo: local
@@ -33,8 +29,6 @@ repos:
         language: system
         files: '(^|/)(Cargo\.toml|rust-toolchain(\.toml)?|deny\.toml|duplicates\.toml|\.pre-commit-config\.yaml|\.cargo/.*|[^/]+\.rs)$'
         pass_filenames: false
-      # No Cargo.lock is tracked; what cargo resolved rides on each commit as a
-      # git note under refs/notes/resolved (`house resolved show <commit>`).
       - id: record-resolved
         name: record resolved versions
         entry: house resolved record

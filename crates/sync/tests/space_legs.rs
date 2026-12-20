@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! One space host over several carriers (layer_map, phase Legs).
-//!
-//! A host proves one key on every carrier and refuses to build on two. It
-//! dials a peer on a carrier that holds a route to it, and a peer it reaches
-//! on two carriers holds one session, on the carrier the dialling end's
-//! [`CarrierPreference`] picks from what each carrier reports of itself.
-//! iroh and Reticulum over TCP report neither a rate nor whether they are
-//! metered, so the preference tests wrap them in a carrier that does.
-
 #![cfg(feature = "reticulum")]
 
 mod support;
@@ -35,8 +20,6 @@ use transport::{
 
 use support::*;
 
-/// A carrier that reports a rate class and whether it is metered, as one on
-/// a cellular or packet link would, and passes everything else through.
 struct Reports<T> {
     inner: Arc<T>,
     rate: RateClass,
@@ -122,8 +105,6 @@ async fn reticulum(seed: u8, port: u16, connect: Duration) -> Arc<ReticulumTrans
     )
 }
 
-/// One member on iroh and Reticulum, both bound to its key: iroh reports
-/// itself metered broadband, Reticulum unmetered and constrained.
 struct Member {
     iroh: Arc<IrohTransport>,
     reticulum: Arc<ReticulumTransport>,
@@ -162,8 +143,6 @@ impl Member {
         self.host.local_peer_id()
     }
 
-    /// Learn `other` on both carriers: its iroh address now, its Reticulum
-    /// announce once it comes.
     async fn learn(&self, other: &Member) {
         let addr = other.iroh.endpoint_addr().await.unwrap();
         self.iroh.add_peer(addr).await.unwrap();
@@ -177,9 +156,6 @@ impl Member {
     }
 }
 
-/// Join one space on each host, `sources[i]` naming whom host `i` dials.
-/// Returns the joined spaces once every side holds the five operations
-/// written before joining.
 async fn join_all(
     hosts: &[&SpaceHost],
     sources: &[PeerList],
@@ -224,7 +200,6 @@ fn listing(peers: &[PeerID]) -> PeerList {
     list
 }
 
-/// The kind of carrier `space`'s one session with `peer` runs on.
 fn carrier_of(space: &JoinedSpace<()>, peer: PeerID) -> TransportKind {
     let sessions = space.sessions();
     assert_eq!(sessions.len(), 1, "one session: {sessions:?}");
@@ -248,8 +223,6 @@ async fn a_host_given_two_keys_refuses_to_build() {
             other: two.to_bytes()
         }
     );
-    // A native carrier proves its own key; a Noise carrier the key it is
-    // given, whatever key the carrier itself is bound to.
     let iroh = iroh(93).await;
     let refused = SpaceHost::builder()
         .native(Arc::clone(&iroh))
@@ -271,11 +244,6 @@ async fn a_host_given_two_keys_refuses_to_build() {
     native_secured::<<Reports<IrohTransport> as Transport>::Stream>();
 }
 
-/// Bo on both carriers dials Ada, who is on iroh alone, and Cyd, who is on
-/// Reticulum alone. Bo's Reticulum reports itself unmetered, so the default
-/// preference tries it first. For Ada, whom Reticulum has never heard, it
-/// says it holds no route, and Bo dials iroh at once instead of waiting out
-/// Reticulum's connect timeout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_dials_each_peer_on_a_carrier_that_holds_a_route_to_it() {
     let port = 47_898;
@@ -336,11 +304,6 @@ async fn a_host_dials_each_peer_on_a_carrier_that_holds_a_route_to_it() {
     }
 }
 
-/// Ada dials Bo, whom she reaches on both carriers. Under the default she
-/// takes Reticulum, which reports itself unmetered; once she switches to
-/// fastest first, the next space she joins dials iroh, and the first
-/// session stays where it is. Each end sees one session, on the same
-/// carrier.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_doubly_reachable_peer_holds_one_session_on_the_carrier_the_preference_picks() {
     let port = 47_899;
@@ -369,17 +332,10 @@ async fn a_doubly_reachable_peer_holds_one_session_on_the_carrier_the_preference
     }
 }
 
-/// Ada and Bo list each other and reach each other on both carriers, and
-/// their preferences differ: Ada's picks Reticulum, Bo's iroh. Both dial.
-/// The tie-break keeps the session the smaller id dialled, on the carrier
-/// that end picked, and both ends hold that one session past the redial
-/// interval and stay live on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peers_that_dial_each_other_on_two_carriers_keep_one_session() {
     let port = 47_900;
     let _hub = hub(port).await;
-    // Ada's id is the smaller, so her dial on Reticulum should survive Bo's
-    // on iroh, though iroh's session forms sooner.
     let ada = Member::new(90, port, CarrierPreference::UnmeteredFirst).await;
     let bo = Member::new(89, port, CarrierPreference::FastestFirst).await;
     assert!(ada.id().to_bytes() < bo.id().to_bytes());
@@ -392,8 +348,6 @@ async fn peers_that_dial_each_other_on_two_carriers_keep_one_session() {
         b"murm/test/space-legs/both",
     )
     .await;
-    // Past the redial interval: a losing session that kept redialing would
-    // churn here.
     tokio::time::sleep(Duration::from_secs(6)).await;
     let kept = TransportKind::Reticulum;
     assert_eq!(carrier_of(&joined[0], bo.id()), kept);

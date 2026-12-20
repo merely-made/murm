@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! A space joined with a gate (D64 to D67): the door runs on the sync
-//! session's own stream, and only an admitted peer gets a session.
-//!
-//! Persona P has devices A, B and C; persona Q has device D. Each end is a
-//! Noise space host on the memory mesh whose session key is the carrier key
-//! its device document lists, except the iroh test, where the endpoint key
-//! is.
-
 mod support;
 
 use std::convert::Infallible;
@@ -41,14 +27,11 @@ const LANE: &[u8] = b"murm/test/space-gate/v1";
 const CREATED: &str = "2026-12-08T00:00:00Z";
 const LATER: &str = "2026-12-09T00:00:00Z";
 
-/// Persona P (master 1): devices A, B and C, by tag and document key.
 const A: (&str, u8) = ("aaaaaaaaaaaaaaaa", 2);
 const B: (&str, u8) = ("bbbbbbbbbbbbbbbb", 3);
 const C: (&str, u8) = ("cccccccccccccccc", 4);
-/// Persona Q (master 5): device D.
 const D: (&str, u8) = ("dddddddddddddddd", 6);
 
-/// Session keys: each end's carrier key.
 const KEY_A: u8 = 11;
 const KEY_B: u8 = 12;
 const KEY_C: u8 = 13;
@@ -76,8 +59,6 @@ fn listing(master: u8, devices: &[(&str, u8)]) -> PersonaDocument {
     document
 }
 
-/// Persona `master`'s documents: its listing, signed at `created`, and
-/// `device`'s document naming `carrier` as its carrier key.
 fn offer(
     (master, devices, created): (u8, &[(&str, u8)], &str),
     (tag, document_key): (&str, u8),
@@ -99,7 +80,6 @@ fn persona_text(master: u8, devices: &[(&str, u8)], created: &str) -> String {
     text(listing(master, devices).sign(created, signer(&key(master))).unwrap())
 }
 
-/// A gate accepting the personas of `masters`, offering `ours`.
 fn gate(ours: Offered, masters: &'static [u8]) -> DocumentGate {
     let accepts = move |id: &murm_sync::Uuid, master: &[u8; 32]| {
         masters
@@ -125,7 +105,6 @@ fn accept(
     }
 }
 
-/// One end: its store, its host, the peers it dials, and its space.
 struct End {
     peer: Peer,
     host: SpaceHost,
@@ -178,15 +157,12 @@ impl End {
         self.dials.add(SpacePeer::new(id_of(&key(seed))));
     }
 
-    /// Dial again from scratch: a new supervisor, so a new session.
     fn redial(&self, seed: u8) {
         self.dials.remove(id_of(&key(seed)));
         self.dial(seed);
     }
 }
 
-/// Noise ends on one memory mesh, by session key, over one topic. Ada
-/// writes the first end's history and Bea the second's.
 struct World {
     ends: Vec<End>,
     ada: (SigningKey, Option<Hash>),
@@ -194,7 +170,6 @@ struct World {
 }
 
 impl World {
-    /// Ada's next operation, stored at the first end and published there.
     async fn ada_publishes(&mut self) {
         let (key, head) = &mut self.ada;
         let late = self.ends[0].peer.write(key, 3, *head).await;
@@ -246,13 +221,11 @@ async fn counts(ends: &[&End]) -> Vec<usize> {
     counts
 }
 
-/// Nothing flows for a while: each store keeps its count.
 async fn stays(ends: &[&End], expected: &[usize]) {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(counts(ends).await, expected, "nothing crossed");
 }
 
-/// A dials nobody; B dials A. Both gated with P's documents.
 async fn pair_of_p(world: &mut World) -> (Arc<DocumentGate>, Arc<DocumentGate>) {
     let gate_a = Arc::new(gate(offer(P_AB, A, public(KEY_A)), &[1]));
     let gate_b = Arc::new(gate(offer(P_AB, B, public(KEY_B)), &[1]));
@@ -283,7 +256,6 @@ async fn two_gated_ends_of_one_persona_converge_both_ways() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_persona_the_rule_does_not_accept_gets_no_session() {
     let mut world = world(&[KEY_D, KEY_B]).await;
-    // D, of Q, accepts only Q; B, of P, accepts both. Each dials the other.
     let gate_d = gate(offer(Q_D, D, public(KEY_D)), &[5]);
     let gate_b = gate(offer(P_AB, B, public(KEY_B)), &[1, 5]);
     world.ends[0].join(Some(Arc::new(gate_d))).await;
@@ -291,7 +263,6 @@ async fn a_persona_the_rule_does_not_accept_gets_no_session() {
     world.ends[0].dial(KEY_B);
     world.ends[1].dial(KEY_D);
     let [d, b] = [&world.ends[0], &world.ends[1]];
-    // D refuses B at its own door and B's answer at B's.
     wait_until("both refusals", async || d.status().refused_at_door >= 2).await;
     stays(&[d, b], &[3, 2]).await;
     assert_eq!(b.status().refused_at_door, 0, "B admitted D; D shut it");
@@ -308,7 +279,6 @@ async fn a_gated_end_and_an_ungated_end_never_meet() {
     world.ends[1].dial(KEY_A);
     let [a, b] = [&world.ends[0], &world.ends[1]];
     stays(&[a, b], &[3, 2]).await;
-    // Neither found the other's lane, so no door ran.
     assert_eq!(a.status().refused_at_door, 0);
     assert_eq!(a.status().sync_rounds + b.status().sync_rounds, 0);
 }
@@ -317,7 +287,6 @@ async fn a_gated_end_and_an_ungated_end_never_meet() {
 async fn documents_that_do_not_list_the_proved_key_are_refused() {
     let mut world = world(&[KEY_A, KEY_X, KEY_B]).await;
     let gate_a = Arc::new(gate(offer(P_AB, A, public(KEY_A)), &[1]));
-    // X presents B's documents: they verify and list B's key, not X's.
     let gate_x = gate(offer(P_AB, B, public(KEY_B)), &[1]);
     world.ends[0].join(Some(gate_a)).await;
     world.ends[1].join(Some(Arc::new(gate_x))).await;
@@ -327,7 +296,6 @@ async fn documents_that_do_not_list_the_proved_key_are_refused() {
         wait_until("X refused", async || a.status().refused_at_door >= 1).await;
         stays(&[a, x], &[3, 2]).await;
     }
-    // The control: B, presenting the same documents, is admitted.
     let gate_b = gate(offer(P_AB, B, public(KEY_B)), &[1]);
     world.ends[2].join(Some(Arc::new(gate_b))).await;
     world.ends[2].dial(KEY_A);
@@ -336,7 +304,6 @@ async fn documents_that_do_not_list_the_proved_key_are_refused() {
     assert_eq!(counts(&[a, x]).await, [3, 2], "X still has nothing of A's");
 }
 
-/// A, gated by `gate_a`, and B offering a proof.
 async fn proof_world(gate_a: DocumentGate, proof: &[u8]) -> World {
     let mut world = world(&[KEY_A, KEY_B]).await;
     let gate_b = gate(Offered::Proof(proof.to_vec()), &[1]);
@@ -373,7 +340,6 @@ async fn a_device_the_app_learns_is_dropped_is_closed_and_refused() {
     {
         let [a, b] = [&world.ends[0], &world.ends[1]];
         wait_until("catch-up", async || counts(&[a, b]).await == [5, 5]).await;
-        // The app learns a newer listing without B.
         assert!(gate_a.take_persona(&persona_text(1, &[A], LATER)).unwrap());
         a.space().rejudge();
         assert_eq!(a.status().closed_by_rejudge, 1);
@@ -393,7 +359,6 @@ async fn a_device_dropped_by_news_at_the_door_is_closed_and_refused() {
         let [a, b] = [&world.ends[0], &world.ends[1]];
         wait_until("catch-up", async || counts(&[a, b]).await == [5, 5]).await;
     }
-    // C presents a newer listing of A and C, without B.
     let newer = offer((1, &[A, C], LATER), C, public(KEY_C));
     let gate_c = gate(newer, &[1]);
     world.ends[2].join(Some(Arc::new(gate_c))).await;
@@ -412,7 +377,6 @@ async fn a_device_dropped_by_news_at_the_door_is_closed_and_refused() {
     stays(&[a, b, c], &[6, 5, 6]).await;
 }
 
-/// Names a lane, then offers nothing and reads until the stream closes.
 struct Silent;
 
 impl StreamSession for Silent {
@@ -430,7 +394,6 @@ impl StreamSession for Silent {
     }
 }
 
-/// The gated key, by its documented recipe: this pins it.
 fn gated_key(lane: &[u8]) -> [u8; 32] {
     let ungated = p2panda_core::Hash::digest(lane);
     let mut input = b"murm/sync/gated-lane/v1".to_vec();
@@ -506,13 +469,10 @@ async fn the_host_holds_only_so_many_sessions_at_its_doors() {
     let mut standing = tokio::task::JoinSet::new();
     for _ in 0..CAP {
         standing.spawn(silent(Arc::clone(&lane), Arc::clone(&carrier_s)));
-        // One at a time, so setup's own cap is never what refuses.
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let started = Instant::now();
     let over = silent(Arc::clone(&lane), Arc::clone(&carrier_s));
-    // A session held at a door lasts the wait (the test above); this one
-    // is turned away before its door, so it ends at once.
     let _ = tokio::time::timeout(Duration::from_secs(5), over)
         .await
         .expect("answered");
@@ -524,11 +484,8 @@ async fn the_host_holds_only_so_many_sessions_at_its_doors() {
     assert_eq!(a.status().refused_at_door, CAP as u64, "the doors it cut");
 }
 
-/// D71: a dialler the other end keeps refusing dials less often each time.
-/// Control: one whose gate holds the wait at its first step keeps its pace.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dialler_refused_at_the_door_backs_off() {
-    // D, of Q, accepts only Q. A dialler of P accepts both and dials D.
     let mut refused = Vec::new();
     let mut worlds = Vec::new();
     for ceiling in [None, Some(Duration::from_secs(5))] {
@@ -542,7 +499,6 @@ async fn a_dialler_refused_at_the_door_backs_off() {
         world.ends[1].dial(KEY_D);
         worlds.push(world);
     }
-    // Dials at 0 s and 10 s when backing off; at 0, 5, 10 and 15 s when not.
     tokio::time::sleep(Duration::from_secs(18)).await;
     for world in &worlds {
         refused.push(world.ends[0].status().refused_at_door);

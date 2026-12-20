@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
-
 use ractor::thread_local::{ThreadLocalActor, ThreadLocalActorSpawner};
 use ractor::{ActorCell, SpawnErr};
 
@@ -25,7 +23,6 @@ impl ChildActor for AddressBook {
         thread_pool: ThreadLocalActorSpawner,
     ) -> ChildActorFut<'_> {
         Box::pin(async move {
-            // Spawn our actor as a child of the supervisor.
             let (actor_ref, _) = AddressBookActor::spawn_linked(
                 None,
                 (self
@@ -37,7 +34,6 @@ impl ChildActor for AddressBook {
             )
             .await?;
 
-            // Update the reference to our actor, we need this to send messages to it.
             let mut inner = self.inner.write().await;
             inner.actor_ref.replace(actor_ref.clone());
 
