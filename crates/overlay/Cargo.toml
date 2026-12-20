@@ -21,14 +21,12 @@ supervisor = []
 # Test carrier, SQLite-backed test stores and fixtures for this crate's tests,
 # and integration tests. Never on in a host build.
 test_utils = [
-  "dep:tracing-subscriber",
   "p2panda-core/test_utils",
   "p2panda-store/test_utils",
   "p2panda-discovery/test_utils",
 ]
 
 [dependencies]
-futures-channel = { version = "0.3.32", features = ["sink"] }
 futures-util = "0.3.32"
 hex = "0.4.3"
 iroh = { version = "1.5.0", default-features = false, features = ["tls-ring"] }
@@ -50,7 +48,6 @@ tokio = { version = "1.52.3", features = ["rt", "sync"] }
 tokio-stream = { version = "0.1.18", features = ["sync"] }
 tokio-util = { version = "0.7.16", features = ["codec", "compat"] }
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional = true }
 
 [dev-dependencies]
 clap = { version = "4.5.54", features = ["derive"] }
