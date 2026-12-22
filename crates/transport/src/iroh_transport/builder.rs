@@ -33,6 +33,7 @@ pub struct IrohTransportBuilder<'a> {
     relay_urls: Vec<iroh::RelayUrl>,
     pub(super) bind: BindIps,
     lan_ip: Option<std::net::IpAddr>,
+    relay_only: bool,
     extra_lookup: bool,
     pub(super) bind_port: Option<u16>,
     pub(super) network_id: NetworkId,
@@ -54,6 +55,7 @@ impl<'a> IrohTransportBuilder<'a> {
             relay_urls: Vec::new(),
             bind: BindIps::WILDCARD,
             lan_ip: None,
+            relay_only: false,
             extra_lookup: false,
             bind_port: None,
             network_id: DEFAULT_NETWORK_ID,
@@ -109,6 +111,7 @@ impl<'a> IrohTransportBuilder<'a> {
             relay_urls: self.relay_urls,
             bind: self.bind,
             lan_ip: self.lan_ip,
+            relay_only: self.relay_only,
             extra_lookup: self.extra_lookup,
             bind_port: self.bind_port,
             network_id: self.network_id,
@@ -129,6 +132,11 @@ impl<'a> IrohTransportBuilder<'a> {
 
     pub fn lan_only(mut self, ip: std::net::IpAddr) -> Self {
         self.lan_ip = Some(ip);
+        self
+    }
+
+    pub fn relay_only(mut self) -> Self {
+        self.relay_only = true;
         self
     }
 
@@ -169,6 +177,14 @@ impl<'a> IrohTransportBuilder<'a> {
     pub fn hooks(mut self, hooks: impl EndpointHooks + 'static) -> Self {
         self.steps
             .push(Box::new(move |builder| builder.hooks(hooks)));
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn trust_any_relay(mut self) -> Self {
+        self.steps.push(Box::new(|builder| {
+            builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+        }));
         self
     }
 
@@ -256,6 +272,7 @@ struct KeyedBind {
     open: OpenConnections,
     transport_config: QuicTransportConfig,
     lan: Option<super::lan::Lan>,
+    relay_only: bool,
     bind: BindIps,
     port: Option<u16>,
     steps: Vec<EndpointStep>,
@@ -274,6 +291,7 @@ impl KeyedBind {
             open,
             transport_config,
             lan,
+            relay_only,
             bind,
             port,
             steps,
@@ -306,6 +324,10 @@ impl KeyedBind {
                         .set_is_required(true),
                 )
                 .map_err(invalid)?
+        } else if relay_only {
+            endpoint
+                .clear_ip_transports()
+                .portmapper_config(PortmapperConfig::Disabled)
         } else {
             endpoint
                 .portmapper_config(portmapper(bind))
@@ -353,6 +375,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         blobs,
         relay_urls,
         lan_ip,
+        relay_only,
         extra_lookup,
         bind,
         bind_port,
@@ -368,6 +391,11 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
     let lan = lan_ip
         .map(|ip| super::lan::Lan::local(ip, !relay_urls.is_empty() || extra_lookup))
         .transpose()?;
+    if relay_only && (relay_urls.is_empty() || lan.is_some()) {
+        return Err(TransportError::Backend(
+            "a relay-only transport needs a relay and no LAN address".into(),
+        ));
+    }
     let lookup = MemoryLookup::new();
     let open = OpenConnections::default();
     let keyed = KeyedBind {
@@ -378,6 +406,7 @@ async fn bind(builder: IrohTransportBuilder<'_>) -> Result<IrohTransport, Transp
         transport_config: quic_config(keep_alive, max_idle_timeout, segmentation_offload)?,
         bind,
         lan,
+        relay_only,
         port: bind_port,
         steps,
     };

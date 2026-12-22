@@ -71,7 +71,13 @@ pub(crate) fn hold(seed: &[u8; 32]) -> HeldSeed {
     held
 }
 
+const RELAY_WAIT: Duration = Duration::from_secs(10);
+
 pub(crate) async fn endpoint_addr(endpoint: &iroh::Endpoint) -> EndpointAddr {
+    if endpoint.bound_sockets().is_empty() {
+        let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
+        return endpoint.addr();
+    }
     let mut addr = endpoint.addr();
     let wait = !endpoint
         .bound_sockets()

@@ -84,6 +84,7 @@ name = "reticulum_content"
 required-features = ["reticulum"]
 
 [dev-dependencies]
+iroh = { version = "1.0.3", features = ["test-utils"] }
 blake3 = "1"
 insigne = { workspace = true, features = ["verify"] }
 serde_json.workspace = true

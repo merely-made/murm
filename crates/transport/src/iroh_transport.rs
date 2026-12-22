@@ -317,4 +317,6 @@ impl Transport for IrohTransport {
 #[cfg(test)]
 mod bind_port_tests;
 #[cfg(test)]
+mod relay_only_tests;
+#[cfg(test)]
 mod tests;
