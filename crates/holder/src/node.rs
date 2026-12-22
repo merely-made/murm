@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use identity::Ed25519Keypair;
-use muniment::{Backend, MemoryBackend};
+use muniment::{Backend, MemoryBackend, StoreError};
 use murm_resolve::{Hint, Holder, LogAddress, ResolveError, Resolver};
 use stickleback::edition::{EditionError, EditionLimits, EditionOperation, verify_edition_chain};
 
 use crate::service::HolderService;
+
+const AGREED: &str = "holder/agreed/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Retention {
@@ -28,6 +30,32 @@ pub enum HolderError {
     Conflict(EditionError),
     #[error("retained editions do not verify: {0}")]
     Retained(EditionError),
+    #[error("could not record the agreement: {0}")]
+    Store(#[from] StoreError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agreement {
+    pub log: [u8; 32],
+    pub retention: Retention,
+    pub hints: Vec<Hint>,
+}
+
+fn record_key(log: &[u8; 32]) -> String {
+    use std::fmt::Write;
+    log.iter().fold(AGREED.to_string(), |mut key, byte| {
+        let _ = write!(key, "{byte:02x}");
+        key
+    })
+}
+
+fn recorded_log(key: &str) -> Option<[u8; 32]> {
+    let hex = key.strip_prefix(AGREED).filter(|hex| hex.len() == 64)?;
+    let mut log = [0u8; 32];
+    for (slot, pair) in log.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *slot = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(log)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +105,7 @@ pub(crate) async fn merge<B: Backend + Clone + Send + Sync + 'static>(
 }
 
 pub struct HolderNode<B = MemoryBackend> {
+    backend: B,
     pub(crate) holder: Arc<Holder<B>>,
     pub(crate) agreements: Agreements,
     pub(crate) signer: Arc<Ed25519Keypair>,
@@ -86,7 +115,8 @@ pub struct HolderNode<B = MemoryBackend> {
 impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
     pub fn new(backend: B, signer: Ed25519Keypair, max_logs: usize) -> Self {
         Self {
-            holder: Arc::new(Holder::new(backend)),
+            holder: Arc::new(Holder::new(backend.clone())),
+            backend,
             agreements: Arc::default(),
             signer: Arc::new(signer),
             max_logs,
@@ -100,6 +130,47 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
         }
         agreements.insert(key, retention);
         Ok(())
+    }
+
+    pub async fn settle(&self, wanted: &[Agreement]) -> Result<Vec<[u8; 32]>, HolderError> {
+        if wanted.len() > self.max_logs {
+            return Err(HolderError::TooManyLogs(self.max_logs));
+        }
+        let known = |log: &[u8; 32]| wanted.iter().any(|agreement| agreement.log == *log);
+        let mut dropped = Vec::new();
+        for key in self.backend.list(AGREED).await? {
+            let Some(log) = recorded_log(&key).filter(|log| !known(log)) else {
+                continue;
+            };
+            self.release(&log).await;
+            self.backend.delete(&key).await?;
+            dropped.push(log);
+        }
+        for agreement in wanted {
+            self.backend.put(&record_key(&agreement.log), &[1]).await?;
+            self.agree(agreement.log, agreement.retention)?;
+        }
+        Ok(dropped)
+    }
+
+    pub async fn refresh(
+        &self,
+        resolver: &Resolver,
+        agreements: &[Agreement],
+        now_ms: u64,
+    ) -> Vec<([u8; 32], Result<Acquired, HolderError>)> {
+        self.sweep(now_ms).await;
+        let mut round = Vec::new();
+        for agreement in agreements {
+            if agreement.hints.is_empty() || !self.is_agreed(&agreement.log) {
+                continue;
+            }
+            let result = self
+                .acquire(resolver, agreement.log, &agreement.hints)
+                .await;
+            round.push((agreement.log, result));
+        }
+        round
     }
 
     pub fn is_agreed(&self, key: &[u8; 32]) -> bool {

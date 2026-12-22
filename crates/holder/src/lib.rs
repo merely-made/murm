@@ -10,7 +10,7 @@ pub use dial::{
     AckSession, Dial, DialError, Errand, HolderTarget, IrohDialer, NoiseTcpDialer, PushSession,
     Reach, TransportDialer,
 };
-pub use node::{Acquired, HolderError, HolderNode, Retention};
+pub use node::{Acquired, Agreement, HolderError, HolderNode, Retention};
 pub use pool::{
     CarrierClass, DataVisible, Plan, Planned, Pool, PoolId, PoolRoute, PoolSetting, PrivacyTier,
     Refused, Resolution,

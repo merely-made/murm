@@ -470,3 +470,65 @@ fn the_pool_setting_shows_each_routes_tier_and_refuses_below_the_floor() {
             .all(|p| p.tier.data == murm_holder::DataVisible::Sealed)
     );
 }
+
+#[tokio::test]
+async fn a_restarted_holder_keeps_what_is_agreed_and_forgets_what_is_not() {
+    use murm_holder::Agreement;
+
+    let (kept, dropped) = (Publisher::new(2).await, Publisher::new(3).await);
+    let agree = |publisher: &Publisher| Agreement {
+        log: publisher.log(),
+        retention: forever(),
+        hints: vec![],
+    };
+    let disk = MemoryBackend::new();
+    let first = HolderNode::new(disk.clone(), key(2), 4);
+    let both = [agree(&kept), agree(&dropped)];
+    assert_eq!(first.settle(&both).await.unwrap(), Vec::<[u8; 32]>::new());
+    pull_memory(&first, &kept).await.unwrap();
+    pull_memory(&first, &dropped).await.unwrap();
+    drop(first);
+
+    let second = HolderNode::new(disk.clone(), key(2), 4);
+    assert_eq!(second.settle(&both[..1]).await.unwrap(), [dropped.log()]);
+    assert_eq!(second.head(&kept.log()).await.unwrap(), Some(kept.head()));
+    assert_eq!(second.head(&dropped.log()).await.unwrap(), None);
+    assert!(second.is_agreed(&kept.log()) && !second.is_agreed(&dropped.log()));
+
+    let small = HolderNode::new(MemoryBackend::new(), key(2), 1);
+    assert!(matches!(
+        small.settle(&both).await,
+        Err(HolderError::TooManyLogs(1))
+    ));
+}
+
+#[tokio::test]
+async fn a_refresh_round_reads_every_hinted_log_and_lets_lapsed_ones_go() {
+    use murm_holder::Agreement;
+
+    let (live, lapsed) = (Publisher::new(2).await, Publisher::new(2).await);
+    let holder = node(2);
+    let (holder_t, publisher_t) = MemoryTransport::pair(id_of(&key(101)), id_of(&key(102)));
+    let agree = |publisher: &Publisher, hold_until_ms| Agreement {
+        log: publisher.log(),
+        retention: Retention {
+            max_editions: 8,
+            hold_until_ms,
+        },
+        hints: vec![Hint::Peer(publisher_t.local_peer_id())],
+    };
+    let agreements = [agree(&live, u64::MAX), agree(&lapsed, 10)];
+    holder.settle(&agreements).await.unwrap();
+    let resolver = Resolver::new().with(
+        TransportAdapter::new("memory", holder_t, key(103))
+            .with_peers(vec![publisher_t.local_peer_id()]),
+    );
+    let (round, ()) = tokio::join!(
+        holder.refresh(&resolver, &agreements, 11),
+        publisher_serves(&live, &publisher_t, key(104))
+    );
+    assert_eq!(round.len(), 1);
+    assert_eq!(round[0].0, live.log());
+    assert_eq!(round[0].1.as_ref().unwrap().after, 1);
+    assert!(!holder.is_agreed(&lapsed.log()));
+}
