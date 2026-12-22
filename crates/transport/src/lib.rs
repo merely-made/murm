@@ -13,6 +13,8 @@ pub mod content;
 #[cfg(feature = "directory")]
 pub mod directory;
 mod error;
+#[cfg(feature = "hidden")]
+pub mod hidden_transport;
 #[cfg(feature = "i2p")]
 pub mod i2p;
 #[cfg(feature = "i2p-transport")]

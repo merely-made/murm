@@ -15,6 +15,14 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main" }
 
 [dev-dependencies]
+identity.workspace = true
+tempfile = "3"
+transport = { workspace = true, features = ["i2p-transport"] }
+muniment.workspace = true
+murm-holder = { path = "../holder", features = ["hidden"] }
+murm-resolve = { path = "../resolve", features = ["i2p"] }
+murm-sync = { workspace = true, features = ["sync-lane"] }
+stickleback.workspace = true
 retinue = { workspace = true, features = ["i2p"] }
 sha2 = { version = "0.11", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std", "net"] }

@@ -12,6 +12,8 @@ use stickleback::edition::{
 use transport::PeerID;
 use transport::security::SetupLimits;
 
+pub mod rounds;
+
 pub fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -68,6 +70,16 @@ impl Publisher {
         self.editions.push(edition);
     }
 
+    pub async fn publish_content(&mut self, content: &transport::content::HeldContent) {
+        let mut body = body(self.editions.len() as u8);
+        body.content = ContentRef::Snapshot {
+            digest: EditionId(content.digest()),
+        };
+        let edition = self.writer.append(&body).unwrap();
+        self.store.hold(std::slice::from_ref(&edition)).await;
+        self.editions.push(edition);
+    }
+
     pub fn log(&self) -> [u8; 32] {
         *self.signer.verifying_key().as_bytes()
     }
@@ -90,6 +102,7 @@ pub fn lane() -> SyncLane {
 pub fn forever() -> Retention {
     Retention {
         max_editions: 16,
+        max_content_bytes: 64 * 1024 * 1024,
         hold_until_ms: u64::MAX,
     }
 }

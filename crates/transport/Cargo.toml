@@ -23,7 +23,8 @@ test-identity = []
 sync-lane = ["noise"]
 directory = ["dep:insigne"]
 i2p = ["dep:truchman", "dep:hkdf", "dep:sha2", "dep:x25519-dalek"]
-i2p-transport = ["i2p", "mux"]
+hidden = ["mux"]
+i2p-transport = ["i2p", "hidden"]
 
 [lib]
 name = "transport"

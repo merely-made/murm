@@ -10,7 +10,7 @@ use transport::security::SetupLimits;
 use transport::{Alpn, PeerID, Transport};
 
 use crate::hint::Hint;
-use crate::wire::{ReadSession, key_alpn, release_alpn};
+use crate::wire::{Pull, key_alpn, release_alpn};
 
 pub type Local<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -43,7 +43,7 @@ pub trait Carrier {
         &'a self,
         route: &'a Route,
         ask: &'a Ask<'a>,
-        session: ReadSession,
+        session: Pull,
     ) -> Local<'a, Result<StreamSyncOutcome, PullError>>;
 }
 
@@ -155,7 +155,7 @@ impl<T: Transport> Carrier for TransportAdapter<T> {
         &'a self,
         route: &'a Route,
         ask: &'a Ask<'a>,
-        session: ReadSession,
+        session: Pull,
     ) -> Local<'a, Result<StreamSyncOutcome, PullError>> {
         Box::pin(async move {
             let peer = route.peer.ok_or(PullError::Unusable)?;
@@ -202,7 +202,7 @@ impl Carrier for NoiseTcpAdapter {
         &'a self,
         route: &'a Route,
         _ask: &'a Ask<'a>,
-        session: ReadSession,
+        session: Pull,
     ) -> Local<'a, Result<StreamSyncOutcome, PullError>> {
         Box::pin(async move {
             let (Some(addr), Some(expected)) = (route.addr, route.expected) else {

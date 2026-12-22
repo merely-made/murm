@@ -181,6 +181,7 @@ async fn retention_bounds_logs_and_editions() {
             Retention {
                 max_editions: 2,
                 hold_until_ms: 10,
+                max_content_bytes: 0,
             },
         )
         .unwrap();
@@ -275,7 +276,7 @@ async fn a_holder_refuses_editions_not_signed_by_the_log_key() {
 #[test]
 fn acknowledgements_bind_holder_log_head_and_challenge() {
     let (holder, log, head, challenge) = (key(2), [7; 32], [8; 32], [9; 32]);
-    let ack = Ack::sign(&holder, log, head, 3, challenge);
+    let ack = Ack::sign(&holder, log, head, 3, challenge, false);
     let who = holder.public_key().to_bytes();
     assert_eq!(ack.verify(&who, &log, &challenge), Ok(()));
     assert_eq!(Ack::decode(&ack.encode()).unwrap(), ack);
@@ -290,6 +291,12 @@ fn acknowledgements_bind_holder_log_head_and_challenge() {
     assert_eq!(
         ack.verify(&[1; 32], &log, &challenge),
         Err(AckError::WrongHolder)
+    );
+    let mut claims = ack.encode();
+    claims[132] = 1;
+    assert_eq!(
+        Ack::decode(&claims).unwrap().verify(&who, &log, &challenge),
+        Err(AckError::BadSignature)
     );
     let mut bytes = ack.encode();
     bytes[64] ^= 1;
@@ -514,6 +521,7 @@ async fn a_refresh_round_reads_every_hinted_log_and_lets_lapsed_ones_go() {
         retention: Retention {
             max_editions: 8,
             hold_until_ms,
+            max_content_bytes: 0,
         },
         hints: vec![Hint::Peer(publisher_t.local_peer_id())],
     };

@@ -1,16 +1,17 @@
 use std::time::Duration;
 
-use murm_holder::{
-    Dial, DialError, HolderTarget, Reach, ReplicationStatus, RoundError, TransportDialer, push,
-    request_acks,
-};
+use murm_holder::{Dial, DialError, HolderTarget, Reach, RoundError, TransportDialer, push};
 use murm_resolve::{Holder, LogAddress, Resolver, TransportAdapter, release_alpn};
 use murm_sync::StreamSyncOutcome;
 use stickleback::edition::EditionWriter;
+use transport::Transport;
 use transport::memory::MemoryTransport;
-use transport::{PeerID, Transport};
 
+#[cfg(feature = "i2p")]
+#[path = "support/hidden.rs"]
+mod hidden;
 mod support;
+use support::rounds::*;
 use support::*;
 
 const PATIENCE: Duration = Duration::from_secs(90);
@@ -84,21 +85,6 @@ async fn a_log_without_the_held_head_is_sent_whole() {
     assert_eq!(resolved.chain.head().id.0, rival.head().0);
 }
 
-async fn serve_once<T: Transport>(
-    node: &murm_holder::HolderNode,
-    transport: &T,
-    noise: identity::Ed25519Keypair,
-    alpn: transport::Alpn,
-) {
-    let served = async {
-        let accepted = transport.accept(alpn.clone()).await.unwrap();
-        murm_sync::sync_lane::SyncLane::new(alpn, 4, transport::security::SetupLimits::default())
-            .serve_noise_accepted(&noise, accepted, |_| true, node.service())
-            .await
-    };
-    let _ = tokio::time::timeout(PATIENCE, served).await;
-}
-
 async fn push_memory(
     node: &murm_holder::HolderNode,
     publisher: &Publisher,
@@ -136,6 +122,7 @@ async fn a_push_lands_only_where_it_was_agreed_and_within_bounds() {
     let bounded = murm_holder::Retention {
         max_editions: 3,
         hold_until_ms: u64::MAX,
+        max_content_bytes: 0,
     };
     holder.agree(publisher.log(), bounded).unwrap();
     push_memory(&holder, &publisher).await.unwrap();
@@ -155,41 +142,6 @@ async fn a_push_lands_only_where_it_was_agreed_and_within_bounds() {
     let rival = same_key(&publisher, &[41, 42, 43, 44, 45]).await;
     let _ = push_memory(&holder, &rival).await;
     assert_eq!(holder.head(&publisher.log()).await.unwrap(), Some(kept));
-}
-
-async fn pushed_then_acknowledged(
-    holder: &murm_holder::HolderNode,
-    publisher: &Publisher,
-    target: HolderTarget,
-    dialer: &dyn Dial,
-) {
-    let mut replication = publisher.replication(vec![target.holder.to_bytes()]);
-    let pending = matches!(replication.status(), ReplicationStatus::Pending { .. });
-    assert!(pending);
-    let chain = publisher
-        .store
-        .chain(&publisher.log())
-        .await
-        .unwrap()
-        .unwrap();
-    let rounds = push(&chain, publisher.log(), &[target], &[dialer]).await;
-    assert!(rounds[0].result.is_ok(), "{rounds:?}");
-    let pending = matches!(replication.status(), ReplicationStatus::Pending { .. });
-    assert!(pending);
-    let rounds = request_acks(&mut replication, &[target], &[dialer]).await;
-    assert!(rounds[0].result.is_ok(), "{rounds:?}");
-    assert_eq!(replication.status(), ReplicationStatus::Replicated);
-    assert_eq!(
-        holder.head(&publisher.log()).await.unwrap(),
-        Some(publisher.head())
-    );
-}
-
-fn target(holder: PeerID, peer: PeerID) -> HolderTarget {
-    HolderTarget {
-        holder,
-        reach: Reach::Peer(peer),
-    }
 }
 
 #[cfg(feature = "p2panda")]
@@ -334,59 +286,29 @@ async fn reticulum_holder_takes_a_push_acknowledges_and_serves_a_reader() {
 #[cfg(feature = "i2p")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_i2p_holder_serves_a_release_under_keys_no_persona_shares() {
-    use identity::UnassociatedKeypair;
-    use murm_resolve::{Hint, i2p_adapter};
+    use murm_resolve::i2p_adapter;
     use transport::i2p::fixture::SamFixture;
     use transport::i2p::{I2pSession, TunnelProfile};
-    use transport::i2p_transport::I2pTransport;
 
-    let publisher = Publisher::new(3).await;
-    let holder = node(2);
-    holder.agree(publisher.log(), forever()).unwrap();
     let fixture = SamFixture::start().await;
-    let carrier = async |publish: bool, alpns: Vec<transport::Alpn>| {
-        let session = I2pSession::create(
+    let session = async |publish: bool| {
+        I2pSession::create(
             fixture.bridge(),
             truchman::Key::Transient,
             TunnelProfile::new(2, 2, 2, publish).unwrap(),
             Duration::from_secs(2),
         )
         .await
-        .unwrap();
-        I2pTransport::new(session, &UnassociatedKeypair::generate(), alpns)
-            .with_connect_timeout(Duration::from_secs(5))
+        .unwrap()
     };
-    let holder_t = carrier(true, vec![release_alpn()]).await;
-    let ticket = holder_t.ticket().unwrap();
-    let publisher_t = carrier(false, vec![]).await;
-    let holder_peer = publisher_t.add_peer_ticket(&ticket).unwrap();
-
-    let serve = async {
-        loop {
-            serve_once(&holder, &holder_t, key(2), release_alpn()).await;
-        }
-    };
-    let story = async {
-        let dialer = TransportDialer::new("i2p", publisher_t, key(95));
-        pushed_then_acknowledged(
-            &holder,
-            &publisher,
-            target(id_of(&key(2)), holder_peer),
-            &dialer,
-        )
-        .await;
-        drop(dialer);
-        let resolver = Resolver::new().with(i2p_adapter(carrier(false, vec![]).await, key(96)));
-        let hint = Hint::parse(&format!("i2p:{ticket}")).unwrap();
-        let address = LogAddress::new(publisher.log(), "index.gmi");
-        let read = resolver.resolve(&address, &[hint]).await.unwrap();
-        assert_eq!(read.via.0, "i2p");
-        assert_eq!(read.chain.head().id.0, publisher.head().0);
-        assert!(resolver.resolve(&address, &[]).await.is_err());
-    };
-    tokio::select! {
-        () = async { serve.await } => unreachable!(),
-        done = tokio::time::timeout(PATIENCE, story) => done.expect("i2p holder timed out"),
-    }
+    let sessions = [
+        session(true).await,
+        session(false).await,
+        session(false).await,
+    ];
+    let story = hidden::hidden_holder_story(sessions, Duration::from_secs(5), "i2p", i2p_adapter);
+    tokio::time::timeout(PATIENCE, story)
+        .await
+        .expect("i2p holder timed out");
     fixture.shutdown().await;
 }

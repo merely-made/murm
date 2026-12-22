@@ -8,10 +8,12 @@ use murm_sync::sync_lane::{SyncLane, SyncLaneError};
 use murm_sync::{StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
 use stickleback::edition::{EditionChain, EditionExt, edition_topic};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use transport::content::HeldContent;
 use transport::security::SetupLimits;
 use transport::{Alpn, IrohTransport, PeerID, Transport};
 
 use crate::ack::{ACK_LEN, Ack};
+use crate::deposit::{DepositSession, Deposited};
 use crate::service::{ACK_REQUEST, PUSH_REQUEST, bounded};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub enum DialError {
     Lane(#[from] SyncLaneError),
     #[error("holder does not hold the log")]
     NotHeld,
+    #[error("holder refused the content")]
+    ContentRefused,
     #[error("holder sent no usable acknowledgement")]
     NoAck,
 }
@@ -158,6 +162,7 @@ impl StreamSession for PushSession {
 pub enum Errand {
     Ack(AckSession),
     Push(PushSession),
+    Deposit(DepositSession),
 }
 
 impl StreamSession for Errand {
@@ -172,6 +177,7 @@ impl StreamSession for Errand {
         match self {
             Self::Ack(session) => session.run(stream, limits).await,
             Self::Push(session) => session.run(stream, limits).await,
+            Self::Deposit(session) => session.run(stream, limits).await,
         }
     }
 }
@@ -213,6 +219,29 @@ pub(crate) async fn offer(
         return Err(DialError::NotHeld);
     }
     Ok(())
+}
+
+pub(crate) async fn deposit(
+    dialer: &dyn Dial,
+    target: &HolderTarget,
+    key: [u8; 32],
+    content: &Arc<HeldContent>,
+) -> Result<(), DialError> {
+    let rounds = content.len() / transport::content::SLICE_BYTES + 1;
+    for _ in 0..rounds {
+        let (session, slot) = DepositSession::new(key, content.clone());
+        dialer.run(target, key, Errand::Deposit(session)).await?;
+        let deposited = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match deposited {
+            Some(Deposited::Kept) => return Ok(()),
+            Some(Deposited::Partly) => {},
+            Some(Deposited::Refused) | None => break,
+        }
+    }
+    Err(DialError::ContentRefused)
 }
 
 fn lane(alpn: Alpn) -> SyncLane {

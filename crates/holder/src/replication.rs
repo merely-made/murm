@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::ack::{Ack, AckError};
 use stickleback::edition::EditionChain;
 
-use crate::dial::{Dial, DialError, HolderTarget, ask, offer};
+use crate::dial::{Dial, DialError, HolderTarget, ask, deposit, offer};
+use transport::content::HeldContent;
 
 pub trait AckSink {
     fn accept(&mut self, ack: &Ack, challenge: &[u8; 32]) -> Result<(), AckError>;
@@ -22,6 +24,7 @@ pub struct Replication {
     seq: u32,
     holders: Vec<[u8; 32]>,
     acks: BTreeMap<[u8; 32], Ack>,
+    with_content: bool,
 }
 
 impl Replication {
@@ -32,7 +35,14 @@ impl Replication {
             seq,
             holders,
             acks: BTreeMap::new(),
+            with_content: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_content(mut self) -> Self {
+        self.with_content = true;
+        self
     }
 
     pub fn advance(&mut self, head: [u8; 32], seq: u32) {
@@ -71,7 +81,7 @@ impl AckSink for Replication {
             return Err(AckError::WrongHolder);
         }
         ack.verify(&ack.holder, &self.log, challenge)?;
-        if ack.head == self.head && ack.seq == self.seq {
+        if ack.head == self.head && ack.seq == self.seq && (ack.content || !self.with_content) {
             self.acks.insert(ack.holder, ack.clone());
         }
         Ok(())
@@ -130,6 +140,28 @@ pub async fn push(
         let result = match dialers.iter().find(|dialer| dialer.handles(&target.reach)) {
             None => Err(DialError::NoCarrier.into()),
             Some(dialer) => offer(*dialer, target, log, chain)
+                .await
+                .map_err(RoundError::from),
+        };
+        rounds.push(Round {
+            holder: target.holder.to_bytes(),
+            result,
+        });
+    }
+    rounds
+}
+
+pub async fn push_content(
+    content: &Arc<HeldContent>,
+    log: [u8; 32],
+    targets: &[HolderTarget],
+    dialers: &[&dyn Dial],
+) -> Vec<Round> {
+    let mut rounds = Vec::new();
+    for target in targets {
+        let result = match dialers.iter().find(|dialer| dialer.handles(&target.reach)) {
+            None => Err(DialError::NoCarrier.into()),
+            Some(dialer) => deposit(*dialer, target, log, content)
                 .await
                 .map_err(RoundError::from),
         };

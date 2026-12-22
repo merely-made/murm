@@ -1,13 +1,16 @@
 mod address;
 mod carrier;
+mod content;
+#[cfg(feature = "hidden")]
+mod hidden;
 mod hint;
-#[cfg(feature = "i2p")]
-mod i2p;
 #[cfg(feature = "p2panda")]
 mod p2panda;
 #[cfg(feature = "reticulum")]
 mod reticulum;
 mod wire;
+
+use std::sync::{Arc, Mutex};
 
 use muniment::MemoryBackend;
 use murm_sync::sync_lane::SyncLaneError;
@@ -17,19 +20,26 @@ use stickleback::edition::{
     Edition, EditionChain, EditionError, EditionId, EditionLimits, EditionOperation, EditionPolicy,
     verify_edition_chain,
 };
+use transport::content::ContentReader;
 
 pub use address::{AddressHost, LogAddress, MootCollection, ReleaseAddress};
 pub use carrier::{Ask, Carrier, Local, NoiseTcpAdapter, PullError, Route, TransportAdapter};
-pub use hint::{Hint, HintError};
+pub use content::{
+    CONTENT_REQUEST, ContentAsk, ContentSession, SharedReader, lock_reader, receive_slices,
+    send_slices, serve_content,
+};
 #[cfg(feature = "i2p")]
-pub use i2p::i2p_adapter;
+pub use hidden::i2p_adapter;
+#[cfg(feature = "hidden")]
+pub use hidden::onion_adapter;
+pub use hint::{Hint, HintError};
 #[cfg(feature = "p2panda")]
 pub use p2panda::P2pandaAdapter;
 #[cfg(feature = "reticulum")]
 pub use reticulum::reticulum_adapter;
 pub use wire::{
-    EditionStore, HeldHead, Holder, HolderSession, NOT_HELD, RELEASE_PROTOCOL, ReadSession,
-    key_alpn, release_alpn,
+    EditionStore, HeldHead, Holder, HolderSession, NOT_HELD, Pull, RELEASE_PROTOCOL, ReadSession,
+    key_alpn, names_content, release_alpn,
 };
 
 #[derive(Debug)]
@@ -58,6 +68,8 @@ pub enum ResolveError {
     },
     #[error("no holder gave a verified log")]
     Unresolved { attempts: Vec<Attempt> },
+    #[error("no holder gave the whole content")]
+    NoContent { attempts: Vec<Attempt> },
 }
 
 #[derive(Debug)]
@@ -143,7 +155,7 @@ impl Resolver {
                     processor: processor.clone(),
                     held: held.to_vec(),
                 };
-                let result = match carrier.pull(&route, &ask, session).await {
+                let result = match carrier.pull(&route, &ask, Pull::Log(session)).await {
                     Ok(outcome) => self.judge(&store, &key, address.pin(), outcome).await,
                     Err(error) => Err(classify(error)),
                 };
@@ -165,6 +177,48 @@ impl Resolver {
             return self.finish(&store, &key, address, via, attempts).await;
         }
         Err(ResolveError::Unresolved { attempts })
+    }
+
+    pub async fn content(
+        &self,
+        key: [u8; 32],
+        digest: [u8; 32],
+        hints: &[Hint],
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, ResolveError> {
+        let ask = Ask { key, hints };
+        let reader: SharedReader =
+            Arc::new(Mutex::new(Some(ContentReader::new(digest, max_bytes))));
+        let wanted = || {
+            lock_reader(&reader)
+                .as_ref()
+                .and_then(ContentReader::wanted)
+        };
+        let mut attempts = Vec::new();
+        for carrier in &self.carriers {
+            for route in carrier.routes(&ask).await {
+                loop {
+                    let before = wanted();
+                    let session = ContentSession::new(key, reader.clone());
+                    let result = carrier.pull(&route, &ask, Pull::Content(session)).await;
+                    let after = wanted();
+                    let failed = result.is_err();
+                    attempts.push(Attempt {
+                        carrier: carrier.name(),
+                        route: route.label.clone(),
+                        result: result.map_err(classify),
+                    });
+                    if after.is_none() {
+                        let bytes = lock_reader(&reader).take().and_then(ContentReader::finish);
+                        return bytes.ok_or(ResolveError::NoContent { attempts });
+                    }
+                    if failed || after == before {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(ResolveError::NoContent { attempts })
     }
 
     async fn judge(

@@ -11,11 +11,12 @@ publish = false
 [features]
 p2panda = []
 reticulum = ["transport/reticulum"]
-i2p = ["transport/i2p-transport"]
+hidden = ["transport/hidden"]
+i2p = ["hidden", "transport/i2p-transport"]
 
 [dependencies]
 murm-sync = { workspace = true, features = ["sync-lane"] }
-transport = { workspace = true, features = ["sync-lane"] }
+transport = { workspace = true, features = ["content", "sync-lane"] }
 identity.workspace = true
 stickleback.workspace = true
 muniment.workspace = true

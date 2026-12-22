@@ -220,7 +220,15 @@ impl SyncLane {
     ) -> Result<Opened<T::Stream>, SyncLaneError> {
         let context = carrier.carrier_context();
         self.limits_for(&context)?;
-        let guard = self.gate.reserve(&self.noise_policy(expected, &context))?;
+        let policy = ServiceSecurityPolicy::noise(
+            self.protocol.clone(),
+            expected,
+            SetupLimits {
+                timeout: self.overrides.dial_timeout(&context, self.limits.timeout),
+                ..self.limits.clone()
+            },
+        );
+        let guard = self.gate.reserve(&policy)?;
         let mut outbound = guard
             .run(carrier.connect_session(server, self.protocol.clone()))
             .await??;

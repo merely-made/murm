@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use identity::Ed25519Keypair;
 use muniment::{Backend, MemoryBackend};
-use murm_resolve::{EditionStore, HeldHead, Holder};
+use murm_resolve::{CONTENT_REQUEST, ContentAsk, EditionStore, HeldHead, Holder, serve_content};
 use murm_sync::{
     StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome,
     processor_accept,
@@ -11,8 +11,11 @@ use std::sync::Arc;
 use stickleback::OperationProcessor;
 use stickleback::edition::{EditionExt, EditionPolicy, edition_topic};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use transport::content::HeldContent;
 
 use crate::ack::Ack;
+use crate::content::ContentStore;
+use crate::deposit::{DEPOSIT_REQUEST, Offer, take_deposit};
 use crate::node::{Agreements, HolderNode, lock, merge};
 
 const VERSION: u8 = 1;
@@ -21,7 +24,7 @@ pub(crate) const PUSH_REQUEST: u8 = b'P';
 const READ_REQUEST: u8 = b'R';
 const CATCH_UP_REQUEST: u8 = b'C';
 
-fn protocol(what: impl ToString) -> StreamSyncError {
+pub(crate) fn protocol(what: impl ToString) -> StreamSyncError {
     StreamSyncError::Protocol(what.to_string())
 }
 
@@ -37,6 +40,7 @@ pub(crate) async fn bounded<T>(
 
 pub struct HolderService<B> {
     holder: Arc<Holder<B>>,
+    content: Arc<ContentStore<B>>,
     agreements: Agreements,
     signer: Arc<Ed25519Keypair>,
 }
@@ -48,6 +52,7 @@ impl<B> HolderService<B> {
     {
         Self {
             holder: node.holder.clone(),
+            content: node.content.clone(),
             agreements: node.agreements.clone(),
             signer: node.signer.clone(),
         }
@@ -85,6 +90,34 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
                     .session()
                     .serve_key(stream, key, Some(since), agreed, limits)
                     .await
+            },
+            CONTENT_REQUEST => {
+                let ask = ContentAsk::read(&mut stream, deadline).await?;
+                let held = if agreed {
+                    self.content
+                        .get(&key, &ask.digest)
+                        .await
+                        .map_err(protocol)?
+                } else {
+                    None
+                };
+                let held = held.map(HeldContent::new);
+                serve_content(&mut stream, held.as_ref(), ask.offset, limits).await
+            },
+            DEPOSIT_REQUEST => {
+                let chain = if agreed {
+                    self.holder.chain(&key).await.map_err(protocol)?
+                } else {
+                    None
+                };
+                let offer = Offer {
+                    log: key,
+                    chain: chain.as_ref(),
+                    budget: lock(&self.agreements)
+                        .get(&key)
+                        .map_or(0, |retention| retention.max_content_bytes),
+                };
+                take_deposit(&self.content, offer, &mut stream, limits).await
             },
             PUSH_REQUEST => self.take_push(stream, key, agreed, limits).await,
             ACK_REQUEST => {
@@ -164,12 +197,15 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
         }
         let chain = self.holder.chain(key).await.ok()??;
         let head = chain.head();
+        let content = head.body.content.digest();
+        let content = self.content.has(key, &content).await.ok()?;
         Some(Ack::sign(
             &self.signer,
             *key,
             head.id.0,
             head.seq_num,
             challenge,
+            content,
         ))
     }
 }

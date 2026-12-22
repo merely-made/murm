@@ -1,10 +1,11 @@
 use murm_sync::sync_lane::SyncLane;
 use murm_sync::{IrohOverlay, StreamSyncOutcome};
 use stickleback::edition::edition_topic;
+use transport::Transport;
 use transport::security::SetupLimits;
 
 use crate::carrier::{Ask, Carrier, Local, PullError, Route, short};
-use crate::wire::{ReadSession, release_alpn};
+use crate::wire::{Pull, release_alpn};
 
 pub struct P2pandaAdapter {
     transport: IrohOverlay,
@@ -28,6 +29,8 @@ impl Carrier for P2pandaAdapter {
     fn routes<'a>(&'a self, ask: &'a Ask<'a>) -> Local<'a, Vec<Route>> {
         Box::pin(async move {
             let topic = *edition_topic(&ask.key).as_bytes();
+            let local = self.transport.local_peer_id();
+            let _ = self.transport.add_topics(local, &[topic]).await;
             let known = self
                 .transport
                 .peers_for_topic(topic)
@@ -63,7 +66,7 @@ impl Carrier for P2pandaAdapter {
         &'a self,
         route: &'a Route,
         _ask: &'a Ask<'a>,
-        session: ReadSession,
+        session: Pull,
     ) -> Local<'a, Result<StreamSyncOutcome, PullError>> {
         Box::pin(async move {
             let peer = route.peer.ok_or(PullError::Unusable)?;

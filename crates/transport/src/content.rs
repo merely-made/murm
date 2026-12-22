@@ -44,6 +44,21 @@ impl HeldContent {
         Self { bytes, outboard }
     }
 
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
     pub fn digest(&self) -> [u8; 32] {
         *self.outboard.root.as_bytes()
     }
@@ -156,7 +171,16 @@ mod tests {
     #[test]
     fn slices_rebuild_content_of_every_boundary_size() {
         let slice = SLICE_BYTES as usize;
-        for len in [0, 1, 1024, 16 * 1024 + 1, slice - 1, slice, slice + 1, 2 * slice + 5] {
+        for len in [
+            0,
+            1,
+            1024,
+            16 * 1024 + 1,
+            slice - 1,
+            slice,
+            slice + 1,
+            2 * slice + 5,
+        ] {
             let held = HeldContent::new(bytes(len));
             assert_eq!(held.digest(), *blake3::hash(&bytes(len)).as_bytes());
             let mut reader = ContentReader::new(held.digest(), len as u64);

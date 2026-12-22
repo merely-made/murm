@@ -10,7 +10,8 @@ publish = false
 
 [features]
 reticulum = ["murm-resolve/reticulum", "transport/reticulum"]
-i2p = ["murm-resolve/i2p", "transport/i2p-transport"]
+hidden = ["murm-resolve/hidden", "transport/hidden"]
+i2p = ["hidden", "murm-resolve/i2p", "transport/i2p-transport"]
 p2panda = ["murm-resolve/p2panda"]
 
 [dependencies]
@@ -21,8 +22,8 @@ murm-sync = { workspace = true, features = ["sync-lane"] }
 muniment.workspace = true
 stickleback.workspace = true
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "time"] }
-transport = { workspace = true, features = ["sync-lane"] }
+tokio = { version = "1", features = ["io-util", "sync", "time"] }
+transport = { workspace = true, features = ["content", "sync-lane"] }
 
 [dev-dependencies]
 truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main" }

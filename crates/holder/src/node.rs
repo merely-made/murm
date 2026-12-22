@@ -4,8 +4,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use identity::Ed25519Keypair;
 use muniment::{Backend, MemoryBackend, StoreError};
 use murm_resolve::{Hint, Holder, LogAddress, ResolveError, Resolver};
-use stickleback::edition::{EditionError, EditionLimits, EditionOperation, verify_edition_chain};
+use stickleback::edition::{
+    EditionChain, EditionError, EditionLimits, EditionOperation, verify_edition_chain,
+};
 
+use crate::content::ContentStore;
 use crate::service::HolderService;
 
 const AGREED: &str = "holder/agreed/";
@@ -14,6 +17,7 @@ const AGREED: &str = "holder/agreed/";
 pub struct Retention {
     pub max_editions: usize,
     pub hold_until_ms: u64,
+    pub max_content_bytes: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -41,16 +45,26 @@ pub struct Agreement {
     pub hints: Vec<Hint>,
 }
 
-fn record_key(log: &[u8; 32]) -> String {
+pub(crate) fn hex(bytes: &[u8; 32]) -> String {
     use std::fmt::Write;
-    log.iter().fold(AGREED.to_string(), |mut key, byte| {
+    bytes.iter().fold(String::new(), |mut key, byte| {
         let _ = write!(key, "{byte:02x}");
         key
     })
 }
 
+fn record_key(log: &[u8; 32]) -> String {
+    format!("{AGREED}{}", hex(log))
+}
+
 fn recorded_log(key: &str) -> Option<[u8; 32]> {
-    let hex = key.strip_prefix(AGREED).filter(|hex| hex.len() == 64)?;
+    unhex(key.strip_prefix(AGREED)?)
+}
+
+pub(crate) fn unhex(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
     let mut log = [0u8; 32];
     for (slot, pair) in log.iter_mut().zip(hex.as_bytes().chunks(2)) {
         *slot = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
@@ -64,6 +78,8 @@ pub struct Acquired {
     pub after: u32,
     pub added: usize,
     pub via: &'static str,
+    pub content: usize,
+    pub content_missing: usize,
 }
 
 pub(crate) type Agreements = Arc<Mutex<BTreeMap<[u8; 32], Retention>>>;
@@ -101,12 +117,15 @@ pub(crate) async fn merge<B: Backend + Clone + Send + Sync + 'static>(
         after: merged.head().seq_num,
         added,
         via,
+        content: 0,
+        content_missing: 0,
     })
 }
 
 pub struct HolderNode<B = MemoryBackend> {
     backend: B,
     pub(crate) holder: Arc<Holder<B>>,
+    pub(crate) content: Arc<ContentStore<B>>,
     pub(crate) agreements: Agreements,
     pub(crate) signer: Arc<Ed25519Keypair>,
     max_logs: usize,
@@ -116,6 +135,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
     pub fn new(backend: B, signer: Ed25519Keypair, max_logs: usize) -> Self {
         Self {
             holder: Arc::new(Holder::new(backend.clone())),
+            content: Arc::new(ContentStore::new(backend.clone())),
             backend,
             agreements: Arc::default(),
             signer: Arc::new(signer),
@@ -143,12 +163,19 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
                 continue;
             };
             self.release(&log).await;
+            self.content.forget(&log).await?;
             self.backend.delete(&key).await?;
             dropped.push(log);
         }
         for agreement in wanted {
             self.backend.put(&record_key(&agreement.log), &[1]).await?;
             self.agree(agreement.log, agreement.retention)?;
+            let chain = self.holder.chain(&agreement.log).await;
+            let chain = chain.map_err(HolderError::Retained)?;
+            let budget = agreement.retention.max_content_bytes;
+            self.content
+                .trim(&agreement.log, chain.as_ref(), budget)
+                .await?;
         }
         Ok(dropped)
     }
@@ -179,6 +206,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
 
     pub async fn release(&self, key: &[u8; 32]) -> usize {
         lock(&self.agreements).remove(key);
+        let _ = self.content.forget(key).await;
         self.holder.forget(key).await
     }
 
@@ -221,14 +249,60 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
             .await
             .map_err(|error| HolderError::Resolve(Box::new(error)))?;
         let via = fetched.via.0;
-        merge(
+        let mut acquired = merge(
             &self.holder,
             &self.agreements,
             key,
             fetched.chain.operations(),
             via,
         )
-        .await
+        .await?;
+        (acquired.content, acquired.content_missing) = self.fill(resolver, key, hints).await?;
+        Ok(acquired)
+    }
+
+    async fn fill(
+        &self,
+        resolver: &Resolver,
+        key: [u8; 32],
+        hints: &[Hint],
+    ) -> Result<(usize, usize), HolderError> {
+        let budget = lock(&self.agreements)
+            .get(&key)
+            .map_or(0, |retention| retention.max_content_bytes);
+        let chain = self.holder.chain(&key).await;
+        let Some(chain) = chain.map_err(HolderError::Retained)? else {
+            return Ok((0, 0));
+        };
+        if budget == 0 {
+            return Ok((0, 0));
+        }
+        let wanted = self.content.missing(&key, &chain).await?;
+        let mut fetched = 0;
+        for digest in &wanted {
+            let room = self.content.room(&key, &chain, digest, budget).await?;
+            if room == 0 {
+                break;
+            }
+            if let Ok(bytes) = resolver.content(key, *digest, hints, room).await
+                && self.content.keep(&key, &chain, bytes, budget).await?
+            {
+                fetched += 1;
+            }
+        }
+        Ok((fetched, wanted.len() - fetched))
+    }
+
+    pub async fn chain(&self, key: &[u8; 32]) -> Result<Option<EditionChain>, EditionError> {
+        self.holder.chain(key).await
+    }
+
+    pub async fn content(
+        &self,
+        key: &[u8; 32],
+        digest: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>, HolderError> {
+        Ok(self.content.get(key, digest).await?)
     }
 
     pub fn service(&self) -> HolderService<B> {

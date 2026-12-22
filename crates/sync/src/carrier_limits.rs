@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use transport::{IngressContext, RateClass};
+use transport::{IngressContext, RateClass, Resolution};
 
 use crate::{StreamSyncError, StreamSyncLimits};
 
@@ -29,6 +29,16 @@ fn setup_floor(rate: Option<RateClass>) -> Duration {
 
 pub fn setup_timeout_for(context: &IngressContext, base: Duration) -> Duration {
     base.max(setup_floor(context.rate))
+}
+
+const HIDDEN_DIAL: Duration = Duration::from_secs(300);
+
+pub fn dial_timeout_for(context: &IngressContext, base: Duration) -> Duration {
+    let wait = setup_timeout_for(context, base);
+    match (context.resolution, context.rate) {
+        (Some(Resolution::Hidden), Some(RateClass::Constrained)) => wait.max(HIDDEN_DIAL),
+        _ => wait,
+    }
 }
 
 const METERED_BUDGET_DIVISOR: u64 = 4;
@@ -85,6 +95,11 @@ impl StreamSyncOverrides {
     pub fn setup_timeout(&self, context: &IngressContext, base: Duration) -> Duration {
         self.setup_timeout
             .unwrap_or_else(|| setup_timeout_for(context, base))
+    }
+
+    pub fn dial_timeout(&self, context: &IngressContext, base: Duration) -> Duration {
+        self.setup_timeout
+            .unwrap_or_else(|| dial_timeout_for(context, base))
     }
 }
 
@@ -179,6 +194,12 @@ mod tests {
             ..StreamSyncOverrides::default()
         };
         assert_eq!(owner.setup_timeout(&radio, base), Duration::from_secs(30));
+
+        let hidden = i2p.with_resolution(Resolution::Hidden);
+        assert_eq!(none.setup_timeout(&hidden, base), Duration::from_secs(60));
+        assert_eq!(none.dial_timeout(&hidden, base), HIDDEN_DIAL);
+        assert_eq!(none.dial_timeout(&IngressContext::iroh(), base), base);
+        assert_eq!(owner.dial_timeout(&hidden, base), Duration::from_secs(30));
     }
 
     #[test]

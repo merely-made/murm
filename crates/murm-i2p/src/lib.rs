@@ -20,9 +20,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transit {
     Off,
-    On {
-        max_tunnels: usize,
-    },
+    On { max_tunnels: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

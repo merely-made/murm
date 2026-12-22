@@ -1,8 +1,13 @@
+use std::time::Duration;
+
 use super::*;
+use crate::hidden_transport::{hidden_context, parse_ticket, to_hex};
 use crate::i2p::TunnelProfile;
 use crate::i2p::fixture::SamFixture;
+use crate::{Alpn, PeerID, Transport, TransportError};
 use identity::UnassociatedKeypair;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
 use truchman::Key;
 
 const ALPN: &str = "mere/i2p-test/v1";
@@ -77,9 +82,9 @@ async fn a_destination_answering_as_another_peer_is_refused() {
     )
     .with_connect_timeout(Duration::from_secs(5));
     let impostor = PeerID::from_public_key(UnassociatedKeypair::generate().public_key());
-    let (_, address) = parse_ticket(&server.ticket().unwrap()).unwrap();
+    let (_, address) = parse_ticket::<I2pSession>(&server.ticket().unwrap()).unwrap();
     let forged = format!(
-        "{TICKET_PREFIX}{}.{}",
+        "mi2p1.{}.{}",
         to_hex(&impostor.to_bytes()),
         address.as_str()
     );
@@ -92,7 +97,7 @@ async fn a_destination_answering_as_another_peer_is_refused() {
         .expect_err("the impostor ticket is refused")
         .to_string();
     assert!(error.contains("another peer"), "{error}");
-    assert!(parse_ticket("mi2p1.zz.nope").is_err());
+    assert!(parse_ticket::<I2pSession>("mi2p1.zz.nope").is_err());
     drop((client, server));
     fixture.shutdown().await;
 }
@@ -114,8 +119,8 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
     .with_connect_timeout(Duration::from_secs(5));
     let peer = client.add_peer_ticket(&server.ticket().unwrap()).unwrap();
     let before = fixture.connects();
-    assert_eq!(i2p_context().resolution, Some(crate::Resolution::Hidden));
-    assert_eq!(client.carrier_context(), i2p_context());
+    assert_eq!(hidden_context().resolution, Some(crate::Resolution::Hidden));
+    assert_eq!(client.carrier_context(), hidden_context());
 
     let mut outbound = Vec::new();
     for (index, alpn) in [&a, &b, &a].into_iter().enumerate() {
@@ -126,7 +131,7 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
             Some(client.local_peer_id())
         );
         assert_eq!(session.shared_link, None);
-        assert_eq!(session.context, i2p_context());
+        assert_eq!(session.context, hidden_context());
         session.stream.write_all(&[index as u8]).await.unwrap();
         session.stream.flush().await.unwrap();
         outbound.push(session.stream);
@@ -136,7 +141,7 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
         let mut accepted = server.accept(alpn.clone()).await.unwrap();
         assert_eq!(&accepted.protocol, alpn);
         assert_eq!(accepted.peer, Some(client.local_peer_id()));
-        assert_eq!(accepted.ingress, i2p_context());
+        assert_eq!(accepted.ingress, hidden_context());
         let index = accepted.stream.read_u8().await.unwrap();
         accepted.stream.write_all(&[index + 10]).await.unwrap();
         accepted.stream.flush().await.unwrap();

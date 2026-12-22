@@ -1,4 +1,5 @@
 use std::future::ready;
+use std::sync::Arc;
 use std::time::Duration;
 
 use muniment::{Backend, MemoryBackend};
@@ -13,11 +14,14 @@ use stickleback::edition::{
 use stickleback::{MunimentStore, OperationProcessor};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::Alpn;
+use transport::content::ContentSource;
+
+use crate::content::{CONTENT_REQUEST, ContentAsk, ContentSession, serve_content};
 
 pub const RELEASE_PROTOCOL: &str = "mere/release/v1";
 pub const NOT_HELD: &str = "holder does not hold the log";
 
-const VERSION: u8 = 1;
+pub(crate) const VERSION: u8 = 1;
 const READ_REQUEST: u8 = b'R';
 const CATCH_UP_REQUEST: u8 = b'C';
 const REFUSED: u8 = 0;
@@ -65,11 +69,11 @@ pub fn key_alpn(key: &[u8; 32]) -> Alpn {
 pub type EditionStore<B = MemoryBackend> = MunimentStore<B, EditionExt>;
 pub(crate) type Processor<B = MemoryBackend> = OperationProcessor<B, EditionExt, EditionPolicy>;
 
-fn protocol(what: impl ToString) -> StreamSyncError {
+pub(crate) fn protocol(what: impl ToString) -> StreamSyncError {
     StreamSyncError::Protocol(what.to_string())
 }
 
-async fn bounded<T>(
+pub(crate) async fn bounded<T>(
     deadline: Duration,
     work: impl Future<Output = std::io::Result<T>>,
 ) -> Result<T, StreamSyncError> {
@@ -84,6 +88,27 @@ pub struct ReadSession {
     pub(crate) store: EditionStore,
     pub(crate) processor: Processor,
     pub(crate) held: Vec<EditionOperation>,
+}
+
+pub enum Pull {
+    Log(ReadSession),
+    Content(ContentSession),
+}
+
+impl StreamSession for Pull {
+    async fn run<St>(
+        self,
+        stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
+    where
+        St: AsyncRead + AsyncWrite + Unpin,
+    {
+        match self {
+            Self::Log(session) => session.run(stream, limits).await,
+            Self::Content(session) => session.run(stream, limits).await,
+        }
+    }
 }
 
 impl StreamSession for ReadSession {
@@ -162,17 +187,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
     }
 
     pub async fn chain(&self, key: &[u8; 32]) -> Result<Option<EditionChain>, EditionError> {
-        let Ok(author) = VerifyingKey::from_bytes(key) else {
-            return Ok(None);
-        };
-        let held = self
-            .store
-            .get_log_entries(&author, &0u64, None, None)
-            .await
-            .map_err(|error| EditionError::Invalid(error.to_string()))?;
-        let Some(held) = held else { return Ok(None) };
-        let operations: Vec<EditionOperation> = held.into_iter().map(|(op, _)| op).collect();
-        verify_edition_chain(key, &operations, EditionLimits::default()).map(Some)
+        chain_of(&self.store, key).await
     }
 
     pub async fn forget(&self, key: &[u8; 32]) -> usize {
@@ -194,12 +209,14 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
     pub fn session(&self) -> HolderSession<B> {
         HolderSession {
             store: self.store.clone(),
+            content: None,
         }
     }
 }
 
 pub struct HolderSession<B = MemoryBackend> {
     store: EditionStore<B>,
+    content: Option<Arc<dyn ContentSource>>,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession<B> {
@@ -219,13 +236,66 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession
         let since = match (request[0], request[1]) {
             (READ_REQUEST, VERSION) => None,
             (CATCH_UP_REQUEST, VERSION) => Some(HeldHead::read(&mut stream, deadline).await?),
+            (CONTENT_REQUEST, VERSION) => {
+                let ask = ContentAsk::read(&mut stream, deadline).await?;
+                let held = match &self.content {
+                    Some(source) if names(&self.store, &key, &ask.digest).await => {
+                        source.content(&ask.digest)
+                    },
+                    _ => None,
+                };
+                return serve_content(&mut stream, held.as_deref(), ask.offset, limits).await;
+            },
             _ => return Err(protocol("not a release-log request")),
         };
         self.serve_key(stream, key, since, true, limits).await
     }
 }
 
+async fn names<B>(store: &EditionStore<B>, key: &[u8; 32], digest: &[u8; 32]) -> bool
+where
+    B: Backend + Clone + Send + Sync + 'static,
+{
+    chain_of(store, key)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|chain| names_content(&chain, digest))
+}
+
+pub fn names_content(chain: &EditionChain, digest: &[u8; 32]) -> bool {
+    chain
+        .editions()
+        .iter()
+        .any(|edition| edition.body.content.digest() == *digest)
+}
+
+async fn chain_of<B>(
+    store: &EditionStore<B>,
+    key: &[u8; 32],
+) -> Result<Option<EditionChain>, EditionError>
+where
+    B: Backend + Clone + Send + Sync + 'static,
+{
+    let Ok(author) = VerifyingKey::from_bytes(key) else {
+        return Ok(None);
+    };
+    let held = store
+        .get_log_entries(&author, &0u64, None, None)
+        .await
+        .map_err(|error| EditionError::Invalid(error.to_string()))?;
+    let Some(held) = held else { return Ok(None) };
+    let operations: Vec<EditionOperation> = held.into_iter().map(|(op, _)| op).collect();
+    verify_edition_chain(key, &operations, EditionLimits::default()).map(Some)
+}
+
 impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
+    #[must_use]
+    pub fn with_content(mut self, source: Arc<dyn ContentSource>) -> Self {
+        self.content = Some(source);
+        self
+    }
+
     async fn contains(&self, key: &[u8; 32], head: HeldHead) -> bool {
         let Ok(author) = VerifyingKey::from_bytes(key) else {
             return false;

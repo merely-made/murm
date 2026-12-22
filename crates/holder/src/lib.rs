@@ -1,4 +1,6 @@
 mod ack;
+mod content;
+mod deposit;
 mod dial;
 mod node;
 mod pool;
@@ -6,6 +8,7 @@ mod replication;
 mod service;
 
 pub use ack::{ACK_LEN, Ack, AckError};
+pub use deposit::DepositSession;
 pub use dial::{
     AckSession, Dial, DialError, Errand, HolderTarget, IrohDialer, NoiseTcpDialer, PushSession,
     Reach, TransportDialer,
@@ -16,6 +19,6 @@ pub use pool::{
     Refused, Resolution,
 };
 pub use replication::{
-    AckSink, Replication, ReplicationStatus, Round, RoundError, push, request_acks,
+    AckSink, Replication, ReplicationStatus, Round, RoundError, push, push_content, request_acks,
 };
 pub use service::HolderService;
