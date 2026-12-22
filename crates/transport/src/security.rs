@@ -133,9 +133,7 @@ pub enum SetupError {
     #[error("setup capacity exhausted")]
     Capacity,
     #[error("setup deadline at {stage:?}")]
-    Deadline {
-        stage: SetupStage,
-    },
+    Deadline { stage: SetupStage },
     #[error("setup peer or protocol mismatch")]
     PeerOrProtocolMismatch,
     #[error("secure setup failed")]

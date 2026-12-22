@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -55,6 +56,54 @@ pub trait Transport: Send + Sync {
         &self,
         alpn: Alpn,
     ) -> impl Future<Output = Result<AcceptedSession<Self::Stream>, TransportError>> + Send;
+}
+
+impl<T: Transport> Transport for Arc<T> {
+    type Stream = T::Stream;
+
+    fn local_peer_id(&self) -> PeerID {
+        T::local_peer_id(self)
+    }
+
+    fn carrier_context(&self) -> crate::IngressContext {
+        T::carrier_context(self)
+    }
+
+    fn holds_route(&self, peer: PeerID) -> Option<bool> {
+        T::holds_route(self, peer)
+    }
+
+    fn connect(
+        &self,
+        peer: PeerID,
+        alpn: Alpn,
+    ) -> impl Future<Output = Result<Self::Stream, TransportError>> + Send {
+        T::connect(self, peer, alpn)
+    }
+
+    fn connect_session(
+        &self,
+        peer: PeerID,
+        alpn: Alpn,
+    ) -> impl Future<Output = Result<OutboundSession<Self::Stream>, TransportError>> + Send {
+        T::connect_session(self, peer, alpn)
+    }
+
+    fn learn_address(
+        &self,
+        peer: PeerID,
+        carrier: &str,
+        endpoint: &str,
+    ) -> impl Future<Output = Result<bool, TransportError>> + Send {
+        T::learn_address(self, peer, carrier, endpoint)
+    }
+
+    fn accept(
+        &self,
+        alpn: Alpn,
+    ) -> impl Future<Output = Result<AcceptedSession<Self::Stream>, TransportError>> + Send {
+        T::accept(self, alpn)
+    }
 }
 
 #[cfg(test)]

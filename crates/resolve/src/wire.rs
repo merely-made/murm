@@ -17,7 +17,41 @@ use transport::Alpn;
 pub const RELEASE_PROTOCOL: &str = "mere/release/v1";
 pub const NOT_HELD: &str = "holder does not hold the log";
 
-const MAGIC: [u8; 2] = [b'R', 1];
+const VERSION: u8 = 1;
+const READ_REQUEST: u8 = b'R';
+const CATCH_UP_REQUEST: u8 = b'C';
+const REFUSED: u8 = 0;
+const FROM_HEAD: u8 = 1;
+const FROM_START: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldHead {
+    pub seq: u32,
+    pub id: [u8; 32],
+}
+
+impl HeldHead {
+    fn of(editions: &[EditionOperation]) -> Option<Self> {
+        editions.last().map(|head| Self {
+            seq: head.header.seq_num,
+            id: *head.hash.as_bytes(),
+        })
+    }
+
+    pub async fn read<St: AsyncRead + Unpin>(
+        stream: &mut St,
+        deadline: Duration,
+    ) -> Result<Self, StreamSyncError> {
+        let mut seq = [0u8; 4];
+        let mut id = [0u8; 32];
+        bounded(deadline, stream.read_exact(&mut seq)).await?;
+        bounded(deadline, stream.read_exact(&mut id)).await?;
+        Ok(Self {
+            seq: u32::from_be_bytes(seq),
+            id,
+        })
+    }
+}
 
 pub fn release_alpn() -> Alpn {
     Alpn::new(RELEASE_PROTOCOL)
@@ -49,6 +83,7 @@ pub struct ReadSession {
     pub(crate) key: [u8; 32],
     pub(crate) store: EditionStore,
     pub(crate) processor: Processor,
+    pub(crate) held: Vec<EditionOperation>,
 }
 
 impl StreamSession for ReadSession {
@@ -61,9 +96,18 @@ impl StreamSession for ReadSession {
         St: AsyncRead + AsyncWrite + Unpin,
     {
         let deadline = limits.deadline();
-        let mut request = [0u8; 34];
-        request[..2].copy_from_slice(&MAGIC);
-        request[2..].copy_from_slice(&self.key);
+        let head = HeldHead::of(&self.held);
+        let kind = if head.is_some() {
+            CATCH_UP_REQUEST
+        } else {
+            READ_REQUEST
+        };
+        let mut request = vec![kind, VERSION];
+        request.extend_from_slice(&self.key);
+        if let Some(head) = head {
+            request.extend_from_slice(&head.seq.to_be_bytes());
+            request.extend_from_slice(&head.id);
+        }
         bounded(deadline, async {
             stream.write_all(&request).await?;
             stream.flush().await
@@ -71,8 +115,14 @@ impl StreamSession for ReadSession {
         .await?;
         let mut reply = [0u8; 1];
         bounded(deadline, stream.read_exact(&mut reply)).await?;
-        if reply[0] != 1 {
-            return Err(protocol(NOT_HELD));
+        match (reply[0], head) {
+            (FROM_HEAD, _) => {
+                for edition in &self.held {
+                    self.processor.process(edition).await.map_err(protocol)?;
+                }
+            },
+            (FROM_START, Some(_)) => {},
+            _ => return Err(protocol(NOT_HELD)),
         }
         StreamSync::<_, u64, EditionExt, _>::new(
             edition_topic(&self.key),
@@ -96,6 +146,10 @@ impl<B: Backend + Clone + Send + Sync + 'static> Holder<B> {
             processor: OperationProcessor::new(store.clone(), EditionPolicy::default()),
             store,
         }
+    }
+
+    pub fn store(&self) -> &EditionStore<B> {
+        &self.store
     }
 
     pub async fn hold(&self, editions: &[stickleback::edition::EditionOperation]) -> usize {
@@ -160,20 +214,39 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderSession
         let deadline = limits.deadline();
         let mut request = [0u8; 34];
         bounded(deadline, stream.read_exact(&mut request)).await?;
-        if request[..2] != MAGIC {
-            return Err(protocol("not a release-log request"));
-        }
         let mut key = [0u8; 32];
         key.copy_from_slice(&request[2..]);
-        self.serve_key(stream, key, true, limits).await
+        let since = match (request[0], request[1]) {
+            (READ_REQUEST, VERSION) => None,
+            (CATCH_UP_REQUEST, VERSION) => Some(HeldHead::read(&mut stream, deadline).await?),
+            _ => return Err(protocol("not a release-log request")),
+        };
+        self.serve_key(stream, key, since, true, limits).await
     }
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
+    async fn contains(&self, key: &[u8; 32], head: HeldHead) -> bool {
+        let Ok(author) = VerifyingKey::from_bytes(key) else {
+            return false;
+        };
+        self.store
+            .get_log_entries(&author, &0u64, None, None)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|held| {
+                held.iter().any(|(edition, _)| {
+                    edition.header.seq_num == head.seq && *edition.hash.as_bytes() == head.id
+                })
+            })
+    }
+
     pub async fn serve_key<St>(
         self,
         mut stream: St,
         key: [u8; 32],
+        since: Option<HeldHead>,
         allowed: bool,
         limits: StreamSyncLimits,
     ) -> Result<StreamSyncOutcome, StreamSyncError>
@@ -190,8 +263,13 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderSession<B> {
                     .is_ok_and(|latest| latest.is_some()),
                 Err(_) => false,
             };
+        let reply = match since {
+            _ if !held => REFUSED,
+            Some(since) if !self.contains(&key, since).await => FROM_START,
+            _ => FROM_HEAD,
+        };
         bounded(deadline, async {
-            stream.write_all(&[u8::from(held)]).await?;
+            stream.write_all(&[reply]).await?;
             stream.flush().await
         })
         .await?;

@@ -93,11 +93,13 @@ fn device(listed: Result<Listed<'_>, Unlisted>) -> Result<ListedDevice, Refused>
     })?;
     let carrier = listed.key(Role::Carrier);
     let carrier = carrier.and_then(|key| PeerID::from_bytes(key).ok());
-    let addresses = listed.services().map(|(carrier, service)| PublishedAddress {
-        carrier: carrier.into(),
-        kind: service.kind().into(),
-        endpoint: service.endpoint().into(),
-    });
+    let addresses = listed
+        .services()
+        .map(|(carrier, service)| PublishedAddress {
+            carrier: carrier.into(),
+            kind: service.kind().into(),
+            endpoint: service.endpoint().into(),
+        });
     Ok(ListedDevice {
         persona: listed.persona(),
         master: *listed.master(),

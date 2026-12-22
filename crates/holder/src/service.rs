@@ -1,18 +1,25 @@
 use std::time::Duration;
 
 use identity::Ed25519Keypair;
-use muniment::Backend;
-use murm_resolve::Holder;
-use murm_sync::{StreamSession, StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
+use muniment::{Backend, MemoryBackend};
+use murm_resolve::{EditionStore, HeldHead, Holder};
+use murm_sync::{
+    StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome,
+    processor_accept,
+};
 use std::sync::Arc;
+use stickleback::OperationProcessor;
+use stickleback::edition::{EditionExt, EditionPolicy, edition_topic};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::ack::Ack;
-use crate::node::{Agreements, HolderNode, lock};
+use crate::node::{Agreements, HolderNode, lock, merge};
 
 const VERSION: u8 = 1;
 pub(crate) const ACK_REQUEST: u8 = b'A';
+pub(crate) const PUSH_REQUEST: u8 = b'P';
 const READ_REQUEST: u8 = b'R';
+const CATCH_UP_REQUEST: u8 = b'C';
 
 fn protocol(what: impl ToString) -> StreamSyncError {
     StreamSyncError::Protocol(what.to_string())
@@ -69,9 +76,17 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
             READ_REQUEST => {
                 self.holder
                     .session()
-                    .serve_key(stream, key, agreed, limits)
+                    .serve_key(stream, key, None, agreed, limits)
                     .await
             },
+            CATCH_UP_REQUEST => {
+                let since = HeldHead::read(&mut stream, deadline).await?;
+                self.holder
+                    .session()
+                    .serve_key(stream, key, Some(since), agreed, limits)
+                    .await
+            },
+            PUSH_REQUEST => self.take_push(stream, key, agreed, limits).await,
             ACK_REQUEST => {
                 let mut challenge = [0u8; 32];
                 bounded(deadline, stream.read_exact(&mut challenge)).await?;
@@ -95,6 +110,54 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
+    async fn take_push<St>(
+        self,
+        mut stream: St,
+        key: [u8; 32],
+        agreed: bool,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
+    where
+        St: AsyncRead + AsyncWrite + Unpin,
+    {
+        bounded(limits.deadline(), async {
+            stream.write_all(&[u8::from(agreed)]).await?;
+            stream.flush().await
+        })
+        .await?;
+        if !agreed {
+            return Ok(StreamSyncOutcome::default());
+        }
+        let inbox = Holder::new(MemoryBackend::new());
+        if let Some(held) = self.holder.chain(&key).await.map_err(protocol)? {
+            inbox.hold(held.operations()).await;
+        }
+        let store: EditionStore = inbox.store().clone();
+        let policy = EditionPolicy {
+            only_key: Some(key),
+            ..EditionPolicy::default()
+        };
+        let outcome = StreamSync::<_, u64, EditionExt, _>::new(
+            edition_topic(&key),
+            store.clone(),
+            processor_accept(OperationProcessor::new(store, policy)),
+        )
+        .run(stream, limits)
+        .await?;
+        if let Some(offered) = inbox.chain(&key).await.map_err(protocol)? {
+            merge(
+                &self.holder,
+                &self.agreements,
+                key,
+                offered.operations(),
+                "push",
+            )
+            .await
+            .map_err(protocol)?;
+        }
+        Ok(outcome)
+    }
+
     async fn statement(&self, key: &[u8; 32], agreed: bool, challenge: [u8; 32]) -> Option<Ack> {
         if !agreed {
             return None;

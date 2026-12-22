@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use identity::Ed25519Keypair;
 use muniment::{Backend, MemoryBackend};
 use murm_resolve::{Hint, Holder, LogAddress, ResolveError, Resolver};
-use stickleback::edition::{EditionError, EditionLimits, verify_edition_chain};
+use stickleback::edition::{EditionError, EditionLimits, EditionOperation, verify_edition_chain};
 
 use crate::service::HolderService;
 
@@ -44,6 +44,36 @@ pub(crate) fn lock(agreements: &Agreements) -> MutexGuard<'_, BTreeMap<[u8; 32],
     agreements
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) async fn merge<B: Backend + Clone + Send + Sync + 'static>(
+    holder: &Holder<B>,
+    agreements: &Agreements,
+    key: [u8; 32],
+    offered: &[EditionOperation],
+    via: &'static str,
+) -> Result<Acquired, HolderError> {
+    let retention = *lock(agreements).get(&key).ok_or(HolderError::NotAgreed)?;
+    let before = holder.chain(&key).await.map_err(HolderError::Retained)?;
+    let mut all = before
+        .as_ref()
+        .map_or_else(Vec::new, |chain| chain.operations().to_vec());
+    all.extend_from_slice(offered);
+    let merged = verify_edition_chain(&key, &all, EditionLimits::default())
+        .map_err(HolderError::Conflict)?;
+    if merged.editions().len() > retention.max_editions {
+        return Err(HolderError::OverBound {
+            have: merged.editions().len(),
+            max: retention.max_editions,
+        });
+    }
+    let added = holder.hold(merged.operations()).await;
+    Ok(Acquired {
+        before: before.map(|chain| chain.head().seq_num),
+        after: merged.head().seq_num,
+        added,
+        via,
+    })
 }
 
 pub struct HolderNode<B = MemoryBackend> {
@@ -106,39 +136,28 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
         key: [u8; 32],
         hints: &[Hint],
     ) -> Result<Acquired, HolderError> {
-        let retention = *lock(&self.agreements)
-            .get(&key)
-            .ok_or(HolderError::NotAgreed)?;
-        let address = LogAddress::new(key, "index.gmi");
-        let fetched = resolver
-            .resolve(&address, hints)
-            .await
-            .map_err(|error| HolderError::Resolve(Box::new(error)))?
-            .chain;
-        let before = self
+        if !self.is_agreed(&key) {
+            return Err(HolderError::NotAgreed);
+        }
+        let held = self
             .holder
             .chain(&key)
             .await
-            .map_err(HolderError::Retained)?;
-        let mut all = before
-            .as_ref()
-            .map_or_else(Vec::new, |c| c.operations().to_vec());
-        all.extend_from_slice(fetched.operations());
-        let merged = verify_edition_chain(&key, &all, EditionLimits::default())
-            .map_err(HolderError::Conflict)?;
-        if merged.editions().len() > retention.max_editions {
-            return Err(HolderError::OverBound {
-                have: merged.editions().len(),
-                max: retention.max_editions,
-            });
-        }
-        let added = self.holder.hold(merged.operations()).await;
-        Ok(Acquired {
-            before: before.map(|chain| chain.head().seq_num),
-            after: merged.head().seq_num,
-            added,
-            via: "resolver",
-        })
+            .map_err(HolderError::Retained)?
+            .map_or_else(Vec::new, |chain| chain.operations().to_vec());
+        let fetched = resolver
+            .resolve_from(&LogAddress::new(key, "index.gmi"), hints, &held)
+            .await
+            .map_err(|error| HolderError::Resolve(Box::new(error)))?;
+        let via = fetched.via.0;
+        merge(
+            &self.holder,
+            &self.agreements,
+            key,
+            fetched.chain.operations(),
+            via,
+        )
+        .await
     }
 
     pub fn service(&self) -> HolderService<B> {

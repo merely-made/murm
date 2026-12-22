@@ -45,12 +45,8 @@ type RouteMap = StdMutex<HashMap<PeerID, Identity>>;
 
 #[derive(Clone, Debug)]
 pub enum ReticulumInterface {
-    TcpServer {
-        bind: SocketAddr,
-    },
-    TcpClient {
-        addr: SocketAddr,
-    },
+    TcpServer { bind: SocketAddr },
+    TcpClient { addr: SocketAddr },
 }
 
 pub struct ReticulumTransport {

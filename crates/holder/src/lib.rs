@@ -6,11 +6,16 @@ mod replication;
 mod service;
 
 pub use ack::{ACK_LEN, Ack, AckError};
-pub use dial::{AckSession, Dial, DialError, HolderTarget, NoiseTcpDialer, Reach, TransportDialer};
+pub use dial::{
+    AckSession, Dial, DialError, Errand, HolderTarget, IrohDialer, NoiseTcpDialer, PushSession,
+    Reach, TransportDialer,
+};
 pub use node::{Acquired, HolderError, HolderNode, Retention};
 pub use pool::{
     CarrierClass, DataVisible, Plan, Planned, Pool, PoolId, PoolRoute, PoolSetting, PrivacyTier,
     Refused, Resolution,
 };
-pub use replication::{AckSink, Replication, ReplicationStatus, Round, RoundError, request_acks};
+pub use replication::{
+    AckSink, Replication, ReplicationStatus, Round, RoundError, push, request_acks,
+};
 pub use service::HolderService;

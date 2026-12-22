@@ -11,6 +11,7 @@ publish = false
 [features]
 p2panda = []
 reticulum = ["transport/reticulum"]
+i2p = ["transport/i2p-transport"]
 
 [dependencies]
 murm-sync = { workspace = true, features = ["sync-lane"] }

@@ -1,6 +1,8 @@
 mod address;
 mod carrier;
 mod hint;
+#[cfg(feature = "i2p")]
+mod i2p;
 #[cfg(feature = "p2panda")]
 mod p2panda;
 #[cfg(feature = "reticulum")]
@@ -12,20 +14,22 @@ use murm_sync::sync_lane::SyncLaneError;
 use murm_sync::{StreamSyncError, StreamSyncOutcome};
 use stickleback::OperationProcessor;
 use stickleback::edition::{
-    Edition, EditionChain, EditionError, EditionId, EditionLimits, EditionPolicy,
+    Edition, EditionChain, EditionError, EditionId, EditionLimits, EditionOperation, EditionPolicy,
     verify_edition_chain,
 };
 
 pub use address::{AddressHost, LogAddress, MootCollection, ReleaseAddress};
 pub use carrier::{Ask, Carrier, Local, NoiseTcpAdapter, PullError, Route, TransportAdapter};
 pub use hint::{Hint, HintError};
+#[cfg(feature = "i2p")]
+pub use i2p::i2p_adapter;
 #[cfg(feature = "p2panda")]
 pub use p2panda::P2pandaAdapter;
 #[cfg(feature = "reticulum")]
 pub use reticulum::reticulum_adapter;
 pub use wire::{
-    EditionStore, Holder, HolderSession, NOT_HELD, RELEASE_PROTOCOL, ReadSession, key_alpn,
-    release_alpn,
+    EditionStore, HeldHead, Holder, HolderSession, NOT_HELD, RELEASE_PROTOCOL, ReadSession,
+    key_alpn, release_alpn,
 };
 
 #[derive(Debug)]
@@ -103,6 +107,15 @@ impl Resolver {
         address: &(impl ReleaseAddress + ?Sized),
         hints: &[Hint],
     ) -> Result<Resolved, ResolveError> {
+        self.resolve_from(address, hints, &[]).await
+    }
+
+    pub async fn resolve_from(
+        &self,
+        address: &(impl ReleaseAddress + ?Sized),
+        hints: &[Hint],
+        held: &[EditionOperation],
+    ) -> Result<Resolved, ResolveError> {
         let AddressHost::LogKey(key) = address.host() else {
             let parts = address
                 .collection()
@@ -128,6 +141,7 @@ impl Resolver {
                     key,
                     store: store.clone(),
                     processor: processor.clone(),
+                    held: held.to_vec(),
                 };
                 let result = match carrier.pull(&route, &ask, session).await {
                     Ok(outcome) => self.judge(&store, &key, address.pin(), outcome).await,

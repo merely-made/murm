@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::ack::{Ack, AckError};
-use crate::dial::{Dial, DialError, HolderTarget};
+use stickleback::edition::EditionChain;
+
+use crate::dial::{Dial, DialError, HolderTarget, ask, offer};
 
 pub trait AckSink {
     fn accept(&mut self, ack: &Ack, challenge: &[u8; 32]) -> Result<(), AckError>;
@@ -104,7 +106,7 @@ pub async fn request_acks(
         let challenge = Replication::challenge();
         let result = match dialers.iter().find(|dialer| dialer.handles(&target.reach)) {
             None => Err(DialError::NoCarrier.into()),
-            Some(dialer) => match dialer.ask(target, replication.log, challenge).await {
+            Some(dialer) => match ask(*dialer, target, replication.log, challenge).await {
                 Ok(ack) if ack.holder != holder => Err(AckError::WrongHolder.into()),
                 Ok(ack) => replication
                     .accept(&ack, &challenge)
@@ -113,6 +115,28 @@ pub async fn request_acks(
             },
         };
         rounds.push(Round { holder, result });
+    }
+    rounds
+}
+
+pub async fn push(
+    chain: &EditionChain,
+    log: [u8; 32],
+    targets: &[HolderTarget],
+    dialers: &[&dyn Dial],
+) -> Vec<Round> {
+    let mut rounds = Vec::new();
+    for target in targets {
+        let result = match dialers.iter().find(|dialer| dialer.handles(&target.reach)) {
+            None => Err(DialError::NoCarrier.into()),
+            Some(dialer) => offer(*dialer, target, log, chain)
+                .await
+                .map_err(RoundError::from),
+        };
+        rounds.push(Round {
+            holder: target.holder.to_bytes(),
+            result,
+        });
     }
     rounds
 }

@@ -8,6 +8,8 @@ mod alpn;
 pub mod blob_source;
 #[cfg(feature = "iroh")]
 pub mod blobs;
+#[cfg(feature = "directory")]
+pub mod directory;
 mod error;
 #[cfg(feature = "i2p")]
 pub mod i2p;
@@ -17,8 +19,6 @@ pub mod i2p_transport;
 mod iroh_carrier;
 #[cfg(feature = "iroh")]
 pub mod iroh_transport;
-#[cfg(feature = "directory")]
-pub mod directory;
 pub mod memory;
 #[cfg(feature = "mux")]
 pub mod mux;

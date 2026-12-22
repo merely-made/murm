@@ -7,7 +7,7 @@ use identity::Ed25519Keypair;
 use murm_sync::StreamSyncOutcome;
 use murm_sync::sync_lane::{SyncLane, SyncLaneError};
 use transport::security::SetupLimits;
-use transport::{Alpn, PeerID, RnsRoute, Transport};
+use transport::{Alpn, PeerID, Transport};
 
 use crate::hint::Hint;
 use crate::wire::{ReadSession, key_alpn, release_alpn};
@@ -57,7 +57,7 @@ pub struct TransportAdapter<T> {
     noise_key: Ed25519Keypair,
     peers: Vec<PeerID>,
     discover: Option<fn(&T, &Alpn) -> Vec<PeerID>>,
-    route: Option<fn(&T, &RnsRoute) -> Option<PeerID>>,
+    route: Option<fn(&T, &Hint) -> Option<PeerID>>,
     discovery_wait: Duration,
     per_key_alpn: bool,
 }
@@ -90,7 +90,7 @@ impl<T: Transport> TransportAdapter<T> {
     }
 
     #[must_use]
-    pub fn routed(mut self, learn: fn(&T, &RnsRoute) -> Option<PeerID>) -> Self {
+    pub fn routed(mut self, learn: fn(&T, &Hint) -> Option<PeerID>) -> Self {
         self.route = Some(learn);
         self
     }
@@ -132,10 +132,7 @@ impl<T: Transport> Carrier for TransportAdapter<T> {
             }
             peers.extend(ask.hints.iter().filter_map(|hint| match hint {
                 Hint::Peer(peer) => Some(*peer),
-                Hint::Reticulum(route) => {
-                    self.route.and_then(|learn| learn(&self.transport, route))
-                },
-                _ => None,
+                other => self.route.and_then(|learn| learn(&self.transport, other)),
             }));
             let mut seen = Vec::new();
             for peer in peers {

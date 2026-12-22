@@ -10,100 +10,12 @@ use murm_holder::{
 use murm_resolve::{
     Hint, Holder, LogAddress, NoiseTcpAdapter, Resolver, TransportAdapter, release_alpn,
 };
-use murm_sync::sync_lane::SyncLane;
-use stickleback::edition::{
-    ContentRef, EditionBody, EditionId, EditionKind, EditionOperation, EditionWriter, Provenance,
-    SigningKey,
-};
+use stickleback::edition::EditionWriter;
 use transport::memory::MemoryTransport;
-use transport::security::SetupLimits;
-use transport::{IngressContext, PeerID, Transport};
+use transport::{IngressContext, Transport};
 
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn key(seed: u8) -> Ed25519Keypair {
-    Ed25519Keypair::from_seed([seed; 32])
-}
-
-fn id_of(key: &Ed25519Keypair) -> PeerID {
-    PeerID::from_public_key(key.public_key())
-}
-
-fn body(seed: u8) -> EditionBody {
-    EditionBody {
-        kind: EditionKind::Site,
-        content: ContentRef::Snapshot {
-            digest: EditionId([seed; 32]),
-        },
-        provenance: Provenance {
-            source: "holder-test".into(),
-            created_ms: u64::from(seed),
-        },
-        fork_of: None,
-        hints: vec![],
-        sealed: None,
-    }
-}
-
-struct Publisher {
-    signer: SigningKey,
-    writer: EditionWriter,
-    editions: Vec<EditionOperation>,
-    store: Holder<MemoryBackend>,
-}
-
-impl Publisher {
-    async fn new(editions: u8) -> Self {
-        let signer = SigningKey::generate();
-        let mut me = Self {
-            writer: EditionWriter::new(signer.clone()),
-            signer,
-            editions: vec![],
-            store: Holder::new(MemoryBackend::new()),
-        };
-        for seed in 1..=editions {
-            me.publish(seed).await;
-        }
-        me
-    }
-
-    async fn publish(&mut self, seed: u8) {
-        let edition = self.writer.append(&body(seed)).unwrap();
-        self.store.hold(std::slice::from_ref(&edition)).await;
-        self.editions.push(edition);
-    }
-
-    fn log(&self) -> [u8; 32] {
-        *self.signer.verifying_key().as_bytes()
-    }
-
-    fn head(&self) -> ([u8; 32], u32) {
-        let last = self.editions.last().unwrap();
-        (*last.hash.as_bytes(), last.header.seq_num)
-    }
-
-    fn replication(&self, holders: Vec<[u8; 32]>) -> Replication {
-        let (head, seq) = self.head();
-        Replication::new(self.log(), head, seq, holders)
-    }
-}
-
-fn lane() -> SyncLane {
-    SyncLane::new(release_alpn(), 4, SetupLimits::default())
-}
-
-fn forever() -> Retention {
-    Retention {
-        max_editions: 16,
-        hold_until_ms: u64::MAX,
-    }
-}
-
-fn node(seed: u8) -> HolderNode<MemoryBackend> {
-    HolderNode::new(MemoryBackend::new(), key(seed), 8)
-}
+mod support;
+use support::*;
 
 async fn publisher_serves(
     publisher: &Publisher,

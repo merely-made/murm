@@ -2,15 +2,17 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use identity::Ed25519Keypair;
-use murm_resolve::{Local, key_alpn, release_alpn};
+use muniment::MemoryBackend;
+use murm_resolve::{EditionStore, Holder, Local, key_alpn, release_alpn};
 use murm_sync::sync_lane::{SyncLane, SyncLaneError};
-use murm_sync::{StreamSession, StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
+use murm_sync::{StreamSession, StreamSync, StreamSyncError, StreamSyncLimits, StreamSyncOutcome};
+use stickleback::edition::{EditionChain, EditionExt, edition_topic};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::security::SetupLimits;
-use transport::{Alpn, PeerID, Transport};
+use transport::{Alpn, IrohTransport, PeerID, Transport};
 
 use crate::ack::{ACK_LEN, Ack};
-use crate::service::{ACK_REQUEST, bounded};
+use crate::service::{ACK_REQUEST, PUSH_REQUEST, bounded};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
@@ -36,7 +38,7 @@ pub enum DialError {
     NoAck,
 }
 
-type Slot = Arc<Mutex<Option<Option<Ack>>>>;
+pub(crate) type Slot = Arc<Mutex<Option<Option<Ack>>>>;
 
 pub struct AckSession {
     key: [u8; 32],
@@ -45,7 +47,7 @@ pub struct AckSession {
 }
 
 impl AckSession {
-    fn new(key: [u8; 32], challenge: [u8; 32]) -> (Self, Slot) {
+    pub(crate) fn new(key: [u8; 32], challenge: [u8; 32]) -> (Self, Slot) {
         let slot = Slot::default();
         (
             Self {
@@ -93,15 +95,124 @@ impl StreamSession for AckSession {
     }
 }
 
+pub struct PushSession {
+    key: [u8; 32],
+    store: EditionStore,
+    refused: Refusal,
+}
+
+pub(crate) type Refusal = Arc<Mutex<bool>>;
+
+impl PushSession {
+    pub(crate) async fn new(chain: &EditionChain, key: [u8; 32]) -> (Self, Refusal) {
+        let offer = Holder::new(MemoryBackend::new());
+        offer.hold(chain.operations()).await;
+        let refused = Refusal::default();
+        (
+            Self {
+                key,
+                store: offer.store().clone(),
+                refused: refused.clone(),
+            },
+            refused,
+        )
+    }
+}
+
+impl StreamSession for PushSession {
+    async fn run<St>(
+        self,
+        mut stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
+    where
+        St: AsyncRead + AsyncWrite + Unpin,
+    {
+        let deadline = limits.deadline();
+        let mut request = vec![PUSH_REQUEST, 1];
+        request.extend_from_slice(&self.key);
+        bounded(deadline, async {
+            stream.write_all(&request).await?;
+            stream.flush().await
+        })
+        .await?;
+        let mut status = [0u8; 1];
+        bounded(deadline, stream.read_exact(&mut status)).await?;
+        if status[0] != 1 {
+            *self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            return Ok(StreamSyncOutcome::default());
+        }
+        StreamSync::<_, u64, EditionExt, _>::new(
+            edition_topic(&self.key),
+            self.store,
+            |_operation| std::future::ready(false),
+        )
+        .run(stream, limits)
+        .await
+    }
+}
+
+pub enum Errand {
+    Ack(AckSession),
+    Push(PushSession),
+}
+
+impl StreamSession for Errand {
+    async fn run<St>(
+        self,
+        stream: St,
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
+    where
+        St: AsyncRead + AsyncWrite + Unpin,
+    {
+        match self {
+            Self::Ack(session) => session.run(stream, limits).await,
+            Self::Push(session) => session.run(stream, limits).await,
+        }
+    }
+}
+
 pub trait Dial {
     fn name(&self) -> &'static str;
     fn handles(&self, reach: &Reach) -> bool;
-    fn ask<'a>(
+    fn run<'a>(
         &'a self,
         target: &'a HolderTarget,
         key: [u8; 32],
-        challenge: [u8; 32],
-    ) -> Local<'a, Result<Ack, DialError>>;
+        errand: Errand,
+    ) -> Local<'a, Result<(), DialError>>;
+}
+
+pub(crate) async fn ask(
+    dialer: &dyn Dial,
+    target: &HolderTarget,
+    key: [u8; 32],
+    challenge: [u8; 32],
+) -> Result<Ack, DialError> {
+    let (session, slot) = AckSession::new(key, challenge);
+    dialer.run(target, key, Errand::Ack(session)).await?;
+    answer(&slot)
+}
+
+pub(crate) async fn offer(
+    dialer: &dyn Dial,
+    target: &HolderTarget,
+    key: [u8; 32],
+    chain: &EditionChain,
+) -> Result<(), DialError> {
+    let (session, refused) = PushSession::new(chain, key).await;
+    dialer.run(target, key, Errand::Push(session)).await?;
+    let refused = *refused
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if refused {
+        return Err(DialError::NotHeld);
+    }
+    Ok(())
 }
 
 fn lane(alpn: Alpn) -> SyncLane {
@@ -153,12 +264,12 @@ impl<T: Transport> Dial for TransportDialer<T> {
         matches!(reach, Reach::Peer(_))
     }
 
-    fn ask<'a>(
+    fn run<'a>(
         &'a self,
         target: &'a HolderTarget,
         key: [u8; 32],
-        challenge: [u8; 32],
-    ) -> Local<'a, Result<Ack, DialError>> {
+        errand: Errand,
+    ) -> Local<'a, Result<(), DialError>> {
         Box::pin(async move {
             let Reach::Peer(peer) = target.reach else {
                 return Err(DialError::NoCarrier);
@@ -168,17 +279,16 @@ impl<T: Transport> Dial for TransportDialer<T> {
             } else {
                 release_alpn()
             };
-            let (session, slot) = AckSession::new(key, challenge);
             lane(alpn)
                 .dial_noise_any(
                     &self.transport,
                     peer,
                     &self.noise_key,
                     Some(target.holder),
-                    session,
+                    errand,
                 )
                 .await?;
-            answer(&slot)
+            Ok(())
         })
     }
 }
@@ -202,21 +312,57 @@ impl Dial for NoiseTcpDialer {
         matches!(reach, Reach::NoiseTcp(_))
     }
 
-    fn ask<'a>(
+    fn run<'a>(
         &'a self,
         target: &'a HolderTarget,
-        key: [u8; 32],
-        challenge: [u8; 32],
-    ) -> Local<'a, Result<Ack, DialError>> {
+        _key: [u8; 32],
+        errand: Errand,
+    ) -> Local<'a, Result<(), DialError>> {
         Box::pin(async move {
             let Reach::NoiseTcp(addr) = target.reach else {
                 return Err(DialError::NoCarrier);
             };
-            let (session, slot) = AckSession::new(key, challenge);
             lane(release_alpn())
-                .dial_noise_tcp(addr, &self.noise_key, target.holder, session)
+                .dial_noise_tcp(addr, &self.noise_key, target.holder, errand)
                 .await?;
-            answer(&slot)
+            Ok(())
+        })
+    }
+}
+
+pub struct IrohDialer {
+    carrier: Arc<IrohTransport>,
+}
+
+impl IrohDialer {
+    pub fn new(carrier: Arc<IrohTransport>) -> Self {
+        Self { carrier }
+    }
+}
+
+impl Dial for IrohDialer {
+    fn name(&self) -> &'static str {
+        "iroh"
+    }
+
+    fn handles(&self, reach: &Reach) -> bool {
+        matches!(reach, Reach::Peer(_))
+    }
+
+    fn run<'a>(
+        &'a self,
+        target: &'a HolderTarget,
+        _key: [u8; 32],
+        errand: Errand,
+    ) -> Local<'a, Result<(), DialError>> {
+        Box::pin(async move {
+            let Reach::Peer(peer) = target.reach else {
+                return Err(DialError::NoCarrier);
+            };
+            lane(release_alpn())
+                .dial_native(&self.carrier, peer, errand)
+                .await?;
+            Ok(())
         })
     }
 }
