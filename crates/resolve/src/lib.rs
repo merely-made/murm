@@ -49,6 +49,7 @@ pub enum Failure {
     Mismatch { declined: u64 },
     Invalid(EditionError),
     PinMissing,
+    Diverged { head: [u8; 32] },
 }
 
 #[derive(Debug)]
@@ -79,6 +80,14 @@ pub struct Resolved {
     pub path: String,
     pub via: (&'static str, String),
     pub attempts: Vec<Attempt>,
+}
+
+impl Resolved {
+    pub fn diverged(&self) -> bool {
+        self.attempts
+            .iter()
+            .any(|attempt| matches!(attempt.result, Err(Failure::Diverged { .. })))
+    }
 }
 
 pub struct Resolver {
@@ -138,45 +147,53 @@ impl Resolver {
                 page: parts.page,
             });
         };
-        let store = EditionStore::<MemoryBackend>::new(MemoryBackend::new());
         let policy = EditionPolicy {
             only_key: Some(key),
             limits: self.edition,
         };
-        let processor = OperationProcessor::new(store.clone(), policy);
         let ask = Ask { key, hints };
         let mut attempts = Vec::new();
-        let mut via = None;
+        let mut best: Option<(EditionChain, (&'static str, String))> = None;
         for carrier in &self.carriers {
             for route in carrier.routes(&ask).await {
+                let store = EditionStore::<MemoryBackend>::new(MemoryBackend::new());
                 let session = ReadSession {
                     key,
                     store: store.clone(),
-                    processor: processor.clone(),
+                    processor: OperationProcessor::new(store.clone(), policy.clone()),
                     held: held.to_vec(),
                 };
-                let result = match carrier.pull(&route, &ask, Pull::Log(session)).await {
+                let judged = match carrier.pull(&route, &ask, Pull::Log(session)).await {
                     Ok(outcome) => self.judge(&store, &key, address.pin(), outcome).await,
                     Err(error) => Err(classify(error)),
                 };
-                let verified = result.is_ok();
+                let from = (carrier.name(), route.label.clone());
+                let result = judged.and_then(|(outcome, chain)| {
+                    let newer = match &best {
+                        None => true,
+                        Some((known, _)) if known.get(&chain.head().id).is_some() => false,
+                        Some((known, _)) if chain.get(&known.head().id).is_some() => true,
+                        Some(_) => {
+                            let head = chain.head().id.0;
+                            return Err(Failure::Diverged { head });
+                        },
+                    };
+                    if newer {
+                        best = Some((chain, from));
+                    }
+                    Ok(outcome)
+                });
                 attempts.push(Attempt {
                     carrier: carrier.name(),
-                    route: route.label.clone(),
-                    result: result.map(|(outcome, _)| outcome),
+                    route: route.label,
+                    result,
                 });
-                if verified && via.is_none() {
-                    via = Some((carrier.name(), route.label));
-                    if !self.exhaustive {
-                        return self.finish(&store, &key, address, via, attempts).await;
-                    }
+                if best.is_some() && !self.exhaustive {
+                    return Self::finish(address, best, attempts);
                 }
             }
         }
-        if via.is_some() {
-            return self.finish(&store, &key, address, via, attempts).await;
-        }
-        Err(ResolveError::Unresolved { attempts })
+        Self::finish(address, best, attempts)
     }
 
     pub async fn content(
@@ -252,31 +269,27 @@ impl Resolver {
         verify_edition_chain(key, &operations, self.edition).map_err(Failure::Invalid)
     }
 
-    async fn finish(
-        &self,
-        store: &EditionStore,
-        key: &[u8; 32],
+    fn finish(
         address: &(impl ReleaseAddress + ?Sized),
-        via: Option<(&'static str, String)>,
+        best: Option<(EditionChain, (&'static str, String))>,
         attempts: Vec<Attempt>,
     ) -> Result<Resolved, ResolveError> {
-        let chain = match self.chain(store, key).await {
-            Ok(chain) => chain,
-            Err(_) => return Err(ResolveError::Unresolved { attempts }),
+        let Some((chain, via)) = best else {
+            return Err(ResolveError::Unresolved { attempts });
         };
         let selected = match address.pin() {
             Some(pin) => chain.get(&EditionId(pin)).cloned(),
             None => Some(chain.head().clone()),
         };
-        match (selected, via) {
-            (Some(selected), Some(via)) => Ok(Resolved {
+        match selected {
+            Some(selected) => Ok(Resolved {
                 chain,
                 selected,
                 path: address.path().to_owned(),
                 via,
                 attempts,
             }),
-            _ => Err(ResolveError::Unresolved { attempts }),
+            None => Err(ResolveError::Unresolved { attempts }),
         }
     }
 }
