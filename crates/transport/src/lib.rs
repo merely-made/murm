@@ -8,6 +8,8 @@ mod alpn;
 pub mod blob_source;
 #[cfg(feature = "iroh")]
 pub mod blobs;
+#[cfg(feature = "content")]
+pub mod content;
 #[cfg(feature = "directory")]
 pub mod directory;
 mod error;

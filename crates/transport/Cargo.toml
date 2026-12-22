@@ -14,7 +14,8 @@ categories = ["network-programming"]
 [features]
 default = ["iroh"]
 iroh = ["dep:iroh", "dep:netdev", "dep:iroh-blobs", "dep:iroh-tickets", "dep:bao-tree", "dep:n0-future", "dep:bytes", "dep:async-trait", "dep:tracing"]
-reticulum = ["dep:retinue", "dep:hkdf", "dep:sha2"]
+content = ["dep:bao-tree"]
+reticulum = ["dep:retinue", "dep:hkdf", "dep:sha2", "content"]
 noise = ["dep:snow", "dep:sha2", "tokio/net"]
 mux = ["noise", "dep:yamux", "dep:tokio-util"]
 notochord = ["dep:notochord"]
@@ -77,7 +78,12 @@ required-features = ["iroh"]
 name = "both_ways"
 required-features = ["iroh"]
 
+[[test]]
+name = "reticulum_content"
+required-features = ["reticulum"]
+
 [dev-dependencies]
+blake3 = "1"
 insigne = { workspace = true, features = ["verify"] }
 serde_json.workspace = true
 zeroize = "1"
