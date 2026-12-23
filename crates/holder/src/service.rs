@@ -14,9 +14,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use transport::content::HeldContent;
 
 use crate::ack::Ack;
+use crate::brought::{BROUGHT, Brought};
 use crate::content::ContentStore;
 use crate::deposit::{DEPOSIT_REQUEST, Offer, take_deposit};
-use crate::node::{Agreements, HolderNode, lock, merge};
+use crate::node::{Agreements, HolderNode, lock, merge, record_key};
 
 const VERSION: u8 = 1;
 pub(crate) const ACK_REQUEST: u8 = b'A';
@@ -43,6 +44,10 @@ pub struct HolderService<B> {
     content: Arc<ContentStore<B>>,
     agreements: Agreements,
     signer: Arc<Ed25519Keypair>,
+    backend: B,
+    max_logs: usize,
+    brought: Option<Brought>,
+    own_device: bool,
 }
 
 impl<B> HolderService<B> {
@@ -55,7 +60,18 @@ impl<B> HolderService<B> {
             content: node.content.clone(),
             agreements: node.agreements.clone(),
             signer: node.signer.clone(),
+            backend: node.backend.clone(),
+            max_logs: node.max_logs,
+            brought: node.brought.clone(),
+            own_device: false,
         }
+    }
+
+    /// The caller proved it is one of the owner's devices, so it may bring logs.
+    #[must_use]
+    pub fn for_own_device(mut self) -> Self {
+        self.own_device = true;
+        self
     }
 }
 
@@ -110,16 +126,27 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
                 } else {
                     None
                 };
+                let mut budget = lock(&self.agreements)
+                    .get(&key)
+                    .map_or(0, |retention| retention.max_content_bytes);
+                let brought = (self.brought.as_ref()).filter(|b| b.logs().contains(&key));
+                let _turn = match brought {
+                    Some(brought) => {
+                        let turn = brought.turn.lock().await;
+                        budget = budget.min(self.room_left(brought, &key).await?);
+                        Some(turn)
+                    },
+                    None => None,
+                };
                 let offer = Offer {
                     log: key,
                     chain: chain.as_ref(),
-                    budget: lock(&self.agreements)
-                        .get(&key)
-                        .map_or(0, |retention| retention.max_content_bytes),
+                    budget,
                 };
                 take_deposit(&self.content, offer, &mut stream, limits).await
             },
-            PUSH_REQUEST => self.take_push(stream, key, agreed, limits).await,
+            PUSH_REQUEST if agreed => self.take_push(stream, key, true, limits).await,
+            PUSH_REQUEST => self.take_new_log(stream, key, limits).await,
             ACK_REQUEST => {
                 let mut challenge = [0u8; 32];
                 bounded(deadline, stream.read_exact(&mut challenge)).await?;
@@ -143,8 +170,51 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
+    async fn room_left(&self, brought: &Brought, key: &[u8; 32]) -> Result<u64, StreamSyncError> {
+        let others: Vec<_> = brought
+            .logs()
+            .iter()
+            .filter(|log| *log != key)
+            .copied()
+            .collect();
+        let mut used = 0u64;
+        for log in others {
+            used = used.saturating_add(self.content.size(&log).await.map_err(protocol)?);
+        }
+        Ok(brought.allowance.max_total_bytes.saturating_sub(used))
+    }
+
+    async fn take_new_log<St>(
+        &self,
+        stream: St,
+        key: [u8; 32],
+        limits: StreamSyncLimits,
+    ) -> Result<StreamSyncOutcome, StreamSyncError>
+    where
+        St: AsyncRead + AsyncWrite + Unpin,
+    {
+        let brought = self.brought.as_ref().filter(|_| self.own_device);
+        let Some(brought) = brought.filter(|b| b.admit(&self.agreements, key, self.max_logs))
+        else {
+            return self.take_push(stream, key, false, limits).await;
+        };
+        let taken = self.take_push(stream, key, true, limits).await;
+        let held = matches!(self.holder.chain(&key).await, Ok(Some(_)));
+        let recorded = match held {
+            true => self.backend.put(&record_key(&key), &[BROUGHT]).await,
+            false => Ok(()),
+        };
+        if !held || recorded.is_err() {
+            brought.logs().remove(&key);
+            lock(&self.agreements).remove(&key);
+            self.holder.forget(&key).await;
+        }
+        recorded.map_err(protocol)?;
+        taken
+    }
+
     async fn take_push<St>(
-        self,
+        &self,
         mut stream: St,
         key: [u8; 32],
         agreed: bool,

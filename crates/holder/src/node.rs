@@ -8,6 +8,7 @@ use stickleback::edition::{
     EditionChain, EditionError, EditionLimits, EditionOperation, verify_edition_chain,
 };
 
+use crate::brought::{BROUGHT, Brought, LISTED};
 use crate::content::ContentStore;
 use crate::service::HolderService;
 
@@ -53,7 +54,7 @@ pub(crate) fn hex(bytes: &[u8; 32]) -> String {
     })
 }
 
-fn record_key(log: &[u8; 32]) -> String {
+pub(crate) fn record_key(log: &[u8; 32]) -> String {
     format!("{AGREED}{}", hex(log))
 }
 
@@ -123,12 +124,13 @@ pub(crate) async fn merge<B: Backend + Clone + Send + Sync + 'static>(
 }
 
 pub struct HolderNode<B = MemoryBackend> {
-    backend: B,
+    pub(crate) backend: B,
+    pub(crate) brought: Option<Brought>,
     pub(crate) holder: Arc<Holder<B>>,
     pub(crate) content: Arc<ContentStore<B>>,
     pub(crate) agreements: Agreements,
     pub(crate) signer: Arc<Ed25519Keypair>,
-    max_logs: usize,
+    pub(crate) max_logs: usize,
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
@@ -137,6 +139,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
             holder: Arc::new(Holder::new(backend.clone())),
             content: Arc::new(ContentStore::new(backend.clone())),
             backend,
+            brought: None,
             agreements: Arc::default(),
             signer: Arc::new(signer),
             max_logs,
@@ -162,13 +165,25 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
             let Some(log) = recorded_log(&key).filter(|log| !known(log)) else {
                 continue;
             };
+            if let Some(brought) = &self.brought
+                && self.backend.get(&key).await?.as_deref() == Some(&[BROUGHT])
+                && brought.admit(&self.agreements, log, self.max_logs)
+            {
+                let chain = self.holder.chain(&log).await;
+                let chain = chain.map_err(HolderError::Retained)?;
+                let budget = brought.allowance.each.max_content_bytes;
+                self.content.trim(&log, chain.as_ref(), budget).await?;
+                continue;
+            }
             self.release(&log).await;
             self.content.forget(&log).await?;
             self.backend.delete(&key).await?;
             dropped.push(log);
         }
         for agreement in wanted {
-            self.backend.put(&record_key(&agreement.log), &[1]).await?;
+            self.backend
+                .put(&record_key(&agreement.log), &[LISTED])
+                .await?;
             self.agree(agreement.log, agreement.retention)?;
             let chain = self.holder.chain(&agreement.log).await;
             let chain = chain.map_err(HolderError::Retained)?;
@@ -206,6 +221,9 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderNode<B> {
 
     pub async fn release(&self, key: &[u8; 32]) -> usize {
         lock(&self.agreements).remove(key);
+        if let Some(brought) = &self.brought {
+            brought.logs().remove(key);
+        }
         let _ = self.content.forget(key).await;
         self.holder.forget(key).await
     }

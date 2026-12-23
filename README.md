@@ -16,7 +16,7 @@ history, crate names, and licenses preserved.
 | `murm-webrtc` | [`crates/webrtc-carrier`](crates/webrtc-carrier) | Wasm-clean WebRTC carrier core with optional browser and native adapters |
 | `murm-i2p` | [`crates/murm-i2p`](crates/murm-i2p) | Embedded emissary I2P router handing out a local SAMv3 bridge |
 | `murm-resolve` | [`crates/resolve`](crates/resolve) | Resolves `knot://` release-log addresses to verified edition chains over enabled carriers |
-| `murm-holder` | [`crates/holder`](crates/holder) | Acquires and retains verified release-log editions, custody acknowledgements, and pool selections |
+| `murm-holder` | [`crates/holder`](crates/holder) | Acquires and retains verified release-log editions, custody acknowledgements, and pool selections; can take logs the owner's own devices bring, within a size limit |
 | `murm-relay` | [`crates/relay`](crates/relay) | Bounded stream relays over admitted iroh or I2P-only carriers |
 | `mere-comms` | [`crates/comms`](crates/comms) | Portable conversation model with opt-in Misfin and LXMF adapters |
 | `murm-ocapn` | [`crates/ocapn`](crates/ocapn) | Bounded two-party CapTP sessions over admitted ordered streams |

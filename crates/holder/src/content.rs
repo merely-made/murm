@@ -93,6 +93,10 @@ impl<B: Backend> ContentStore<B> {
             .collect())
     }
 
+    pub(crate) async fn size(&self, log: &[u8; 32]) -> Result<u64, StoreError> {
+        Ok(self.kept(log).await?.iter().map(|kept| kept.size).sum())
+    }
+
     pub(crate) async fn has(&self, log: &[u8; 32], digest: &[u8; 32]) -> Result<bool, StoreError> {
         let kept = self.kept(log).await?;
         Ok(kept.iter().any(|kept| kept.digest == *digest))

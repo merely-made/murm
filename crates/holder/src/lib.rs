@@ -1,4 +1,5 @@
 mod ack;
+mod brought;
 mod content;
 mod deposit;
 mod dial;
@@ -8,6 +9,7 @@ mod replication;
 mod service;
 
 pub use ack::{ACK_LEN, Ack, AckError};
+pub use brought::Allowance;
 pub use deposit::DepositSession;
 pub use dial::{
     AckSession, Dial, DialError, Errand, HolderTarget, IrohDialer, NoiseTcpDialer, PushSession,
