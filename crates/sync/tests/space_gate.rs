@@ -8,6 +8,7 @@ use identity::Ed25519Keypair;
 use insigne::document::Role;
 use insigne::document::device::DeviceDocument;
 use insigne::document::persona::PersonaDocument;
+use insigne::document::root::{RootRecord, SignedRoot};
 use insigne::persona_uuid;
 use murm_sync::sync_lane::{SyncLane, space_sync_alpn};
 use murm_sync::{
@@ -17,6 +18,7 @@ use murm_sync::{
 };
 use p2panda_core::{Hash, Operation, SigningKey, Topic};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use transport::directory::{DoorError, PersonaError};
 use transport::memory::MemoryTransport;
 use transport::security::SetupLimits;
 use transport::{IrohTransport, PeerID, Transport};
@@ -542,4 +544,57 @@ async fn two_gated_ends_converge_over_loopback_iroh() {
     let [a, b] = [&ends[0], &ends[1]];
     wait_until("catch-up over iroh", async || counts(&[a, b]).await == [5, 5]).await;
     assert_eq!(a.status().refused_at_door + b.status().refused_at_door, 0);
+}
+
+const WORDS: u8 = 30;
+const R_ONE: u8 = 31;
+const R_TWO: u8 = 32;
+
+fn under(root: u8, recorded: &str, devices: &[(&str, u8)]) -> PersonaDocument {
+    let record = RootRecord::new(public(WORDS), public(root)).unwrap();
+    let record = text(record.sign(recorded, signer(&key(WORDS))).unwrap());
+    let mut document = PersonaDocument::under(&SignedRoot::parse(&record).unwrap());
+    for (tag, seed) in devices {
+        document = document.with_device(tag, public(*seed)).unwrap();
+    }
+    document
+}
+
+fn offer_under(document: &PersonaDocument, root: u8, created: &str, carrier: PeerID) -> Offered {
+    let persona = text(document.sign(created, signer(&key(root))).unwrap());
+    let device = DeviceDocument::new(document, A.0)
+        .and_then(|device| device.with_key(Role::Carrier, "mesh", carrier.to_bytes()))
+        .unwrap();
+    let device = text(device.sign(CREATED, signer(&key(A.1))).unwrap());
+    Offered::Documents(Presented { persona, device })
+}
+
+#[test]
+fn a_persona_under_a_root_is_admitted_by_name_until_another_root_replaces_it() {
+    let peer = PeerID::from_public_key(key(KEY_A).public_key());
+    let door = gate(offer(P_AB, A, public(KEY_A)), &[WORDS]);
+    let stolen = under(R_ONE, CREATED, &[A]);
+    door.judge(peer, &offer_under(&stolen, R_ONE, CREATED, peer)).unwrap();
+    assert!(door.stands(peer));
+
+    let mut impostor = offer_under(&stolen, R_ONE, CREATED, peer);
+    if let Offered::Documents(presented) = &mut impostor {
+        presented.persona = presented.persona.replace(CREATED, LATER);
+    }
+    assert!(matches!(door.judge(peer, &impostor), Err(DoorError::Invalid(_))));
+
+    let restored = under(R_TWO, LATER, &[]);
+    let restored = text(restored.sign(LATER, signer(&key(R_TWO))).unwrap());
+    assert!(door.take_persona(&restored).unwrap());
+    assert!(!door.stands(peer));
+    let again = offer_under(&stolen, R_ONE, "2036-01-01T00:00:00Z", peer);
+    assert!(matches!(
+        door.judge(peer, &again),
+        Err(DoorError::Invalid(PersonaError::RootReplaced))
+    ));
+    assert!(!door.stands(peer));
+
+    let paired = offer_under(&under(R_TWO, LATER, &[A]), R_TWO, "2026-12-10T00:00:00Z", peer);
+    door.judge(peer, &paired).unwrap();
+    assert!(door.stands(peer));
 }
