@@ -192,6 +192,7 @@ SPDX-License-Identifier: MPL-2.0
 - `crates/webrtc-carrier/src/fingerprint.rs`
 - `crates/webrtc-carrier/src/frame.rs`
 - `crates/webrtc-carrier/src/invite.rs`
+- `crates/webrtc-carrier/src/invite/tests.rs`
 - `crates/webrtc-carrier/src/lib.rs`
 - `crates/webrtc-carrier/src/native/answerer.rs`
 - `crates/webrtc-carrier/src/native/driver.rs`

@@ -17,10 +17,6 @@ path = "crates/transport/src/security.rs"
 reason = "Exact owner-selected security profiles and bounded setup leases. Existing source-size debt; a responsibility split must preserve SecurityMode, SetupLimits, ServiceSecurityPolicy and existing module visibility."
 
 [[exception]]
-path = "crates/webrtc-carrier/src/invite.rs"
-reason = "Invitation identifiers and the C2 invitation payload. Existing source-size debt; a responsibility split must preserve InviteId, InviteV1 and existing module visibility."
-
-[[exception]]
 path = "crates/webrtc-carrier/src/native/session.rs"
 reason = "The live session: the handles an application holds, and the state they share with the driver task. Existing source-size debt; a responsibility split must preserve DriverPlacement, SessionFingerprints, CarrierConfig and existing module visibility."
 
