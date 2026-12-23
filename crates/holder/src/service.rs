@@ -246,13 +246,14 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
             only_key: Some(key),
             ..EditionPolicy::default()
         };
+        // A sender may hang up once it has sent everything, so what arrived is kept first.
         let outcome = StreamSync::<_, u64, EditionExt, _>::new(
             edition_topic(&key),
             store.clone(),
             processor_accept(OperationProcessor::new(store, policy)),
         )
         .run(stream, limits)
-        .await?;
+        .await;
         if let Some(offered) = inbox.chain(&key).await.map_err(protocol)? {
             merge(
                 &self.holder,
@@ -264,7 +265,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
             .await
             .map_err(protocol)?;
         }
-        Ok(outcome)
+        outcome
     }
 
     async fn statement(&self, key: &[u8; 32], agreed: bool, challenge: [u8; 32]) -> Option<Ack> {
