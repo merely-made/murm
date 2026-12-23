@@ -121,6 +121,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
                 serve_content(&mut stream, held.as_ref(), ask.offset, limits).await
             },
             DEPOSIT_REQUEST => {
+                let turn = self.turn(&key).await;
                 let chain = if agreed {
                     self.holder.chain(&key).await.map_err(protocol)?
                 } else {
@@ -129,15 +130,9 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
                 let mut budget = lock(&self.agreements)
                     .get(&key)
                     .map_or(0, |retention| retention.max_content_bytes);
-                let brought = (self.brought.as_ref()).filter(|b| b.logs().contains(&key));
-                let _turn = match brought {
-                    Some(brought) => {
-                        let turn = brought.turn.lock().await;
-                        budget = budget.min(self.room_left(brought, &key).await?);
-                        Some(turn)
-                    },
-                    None => None,
-                };
+                if let Some((brought, _)) = &turn {
+                    budget = budget.min(self.room_left(brought, &key).await?);
+                }
                 let offer = Offer {
                     log: key,
                     chain: chain.as_ref(),
@@ -170,6 +165,16 @@ impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
+    /// One session at a time for logs own devices bring, so content sent right after a
+    /// push finds the pushed log stored.
+    async fn turn(&self, key: &[u8; 32]) -> Option<(&Brought, tokio::sync::MutexGuard<'_, ()>)> {
+        let brought = self.brought.as_ref()?;
+        if !brought.logs().contains(key) {
+            return None;
+        }
+        Some((brought, brought.turn.lock().await))
+    }
+
     async fn room_left(&self, brought: &Brought, key: &[u8; 32]) -> Result<u64, StreamSyncError> {
         let others: Vec<_> = brought
             .logs()
@@ -223,6 +228,7 @@ impl<B: Backend + Clone + Send + Sync + 'static> HolderService<B> {
     where
         St: AsyncRead + AsyncWrite + Unpin,
     {
+        let _turn = self.turn(&key).await;
         bounded(limits.deadline(), async {
             stream.write_all(&[u8::from(agreed)]).await?;
             stream.flush().await

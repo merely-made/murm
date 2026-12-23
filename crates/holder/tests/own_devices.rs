@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use muniment::MemoryBackend;
+use muniment::{Backend, MemoryBackend, StoreError, TransactFn, WriteOp};
 use murm_holder::{
     Agreement, Allowance, Dial, DialError, Errand, HolderNode, HolderTarget, Reach, Retention,
     RoundError, push, push_content,
@@ -172,4 +172,96 @@ async fn brought_logs_outlive_a_restart_and_listed_ones_are_not_put_down() {
     let node = open_to(&backend, allowance(4, 64, 64));
     node.settle(&[agreement]).await.unwrap();
     assert!(node.brought_logs().is_empty() && !holds(&node, &brought).await);
+}
+
+/// Stores slowly, so a sender is done before what it pushed is.
+#[derive(Clone)]
+struct Slow(MemoryBackend);
+
+#[async_trait::async_trait]
+impl Backend for Slow {
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.get(key).await
+    }
+
+    async fn put(&self, key: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        self.0.put(key, bytes).await
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), StoreError> {
+        self.0.delete(key).await
+    }
+
+    async fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.0.list(prefix).await
+    }
+
+    async fn scan(&self, start: &str, end: &str) -> Result<Vec<String>, StoreError> {
+        self.0.scan(start, end).await
+    }
+
+    async fn apply(&self, ops: &[WriteOp]) -> Result<(), StoreError> {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        self.0.apply(ops).await
+    }
+
+    async fn transact(&self, f: TransactFn) -> Result<(), StoreError> {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        self.0.transact(f).await
+    }
+}
+
+struct Detached<'a>(&'a HolderNode<Slow>);
+
+impl Dial for Detached<'_> {
+    fn name(&self) -> &'static str {
+        "detached"
+    }
+
+    fn handles(&self, _reach: &Reach) -> bool {
+        true
+    }
+
+    fn run<'a>(
+        &'a self,
+        _target: &'a HolderTarget,
+        _key: [u8; 32],
+        errand: Errand,
+    ) -> Local<'a, Result<(), DialError>> {
+        Box::pin(async move {
+            let limits =
+                StreamSyncLimits::new(64 * 1024, 64 << 20, Duration::from_secs(20)).unwrap();
+            let (near, far) = tokio::io::duplex(64 * KIB);
+            tokio::task::spawn_local(self.0.service().for_own_device().run(far, limits));
+            let sent = errand.run(near, limits).await;
+            sent.map(|_| ())
+                .map_err(|error| DialError::Lane(error.into()))
+        })
+    }
+}
+
+#[tokio::test]
+async fn content_sent_before_the_holder_has_stored_the_push_still_lands() {
+    let mut node = HolderNode::new(Slow(MemoryBackend::new()), key(2), 8);
+    node.allow_own_devices(allowance(4, 64, 64));
+    let (publisher, content) = clip(1, 8).await;
+    let log = publisher.log();
+    let chain = publisher.store.chain(&log).await.unwrap().unwrap();
+    let dialer = Detached(&node);
+
+    let work = async {
+        let mut pushed = push(&chain, log, &here(), &[&dialer]).await;
+        pushed.remove(0).result.unwrap();
+        assert!(node.chain(&log).await.unwrap().is_none(), "not stored yet");
+        let mut sent = push_content(&content, log, &here(), &[&dialer]).await;
+        sent.remove(0).result.unwrap();
+    };
+    tokio::task::LocalSet::new().run_until(work).await;
+    assert!(
+        node.content(&log, &content.digest())
+            .await
+            .unwrap()
+            .is_some()
+    );
 }
