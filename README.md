@@ -1,52 +1,53 @@
-# Murm: peer carriers, sessions and conversations
+# Murm
 
-Murm is the peer layer of the Merely stack: carriers, sessions, admission,
-release-log carriage and conversations. It was cut from the `native/`
-workspace of [merely-made/retinue](https://github.com/merely-made/retinue) on
-2026-11-25, with that directory's history. Crate names, package identities,
-APIs and licences are unchanged.
+Murm is the experimental peer networking layer of the Merely stack: carriers,
+endpoint admission, sync sessions, release-log resolution, stream relays, and
+conversations. It was split from the `native/` workspace of
+[Retinue](https://github.com/merely-made/retinue) on 2026-11-25 with source
+history, crate names, and licenses preserved.
 
-| Package | Source | What it is |
+## Workspace
+
+| Package | Path | Role |
 | --- | --- | --- |
-| `mere-transport` | [crates/transport](crates/transport) | Peer carriers and endpoint admission: iroh QUIC by default, with opt-in WebRTC, I2P and Reticulum. |
-| `murm-overlay` | [crates/overlay](crates/overlay) | p2panda's address book, discovery, gossip, mDNS and log sync, mounted on an endpoint the host binds. MIT OR Apache-2.0. |
-| `murm-sync` | [crates/sync](crates/sync) | Shared peer sync sessions over injected endpoints and domain-validated operation stores. |
-| `murm-webrtc` | [crates/webrtc-carrier](crates/webrtc-carrier) | Wasm-clean WebRTC carrier core with optional browser and native adapters. |
-| `murm-i2p` | [crates/murm-i2p](crates/murm-i2p) | An embedded emissary I2P router for Murm hosts, handing out its SAMv3 bridge. |
-| `murm-resolve` | [crates/resolve](crates/resolve) | Resolves a `knot://` release-log address to a verified edition chain, and reads the content an edition names, over any enabled carrier. |
-| `murm-holder` | [crates/holder](crates/holder) | Release-log holders: keep verified editions and, within a size limit per log, the pages they name; serve both, acknowledge custody, select pools. |
-| `murm-relay` | [crates/relay](crates/relay) | Bounded application stream relays over admitted carriers, native iroh and, with feature `i2p`, I2P-only; with the `Admission` and `Credentials` they take. |
-| `mere-comms` | [crates/comms](crates/comms) | The portable comms model, with opt-in Misfin and LXMF adapters. |
-| `murm-ocapn` | [crates/ocapn](crates/ocapn) | Bounded two-party CapTP sessions on already admitted ordered streams. |
-| `retained-repair` | [crates/retained-repair](crates/retained-repair) | Host-side bounded incremental RaptorQ production and authenticated collection. Its own workspace. |
-| `transport-conformance` | [testing/transport-conformance](testing/transport-conformance) | Standards-vector and bounded transport-composition probes. Its own workspace. |
+| `mere-transport` | [`crates/transport`](crates/transport) | Peer carriers and endpoint admission: iroh QUIC by default, with opt-in WebRTC, I2P, and Reticulum |
+| `murm-overlay` | [`crates/overlay`](crates/overlay) | p2panda address book, discovery, gossip, mDNS, and log sync over a host-bound endpoint (MIT OR Apache-2.0) |
+| `murm-sync` | [`crates/sync`](crates/sync) | Shared peer sync sessions over injected endpoints and domain-validated operation stores |
+| `murm-webrtc` | [`crates/webrtc-carrier`](crates/webrtc-carrier) | Wasm-clean WebRTC carrier core with optional browser and native adapters |
+| `murm-i2p` | [`crates/murm-i2p`](crates/murm-i2p) | Embedded emissary I2P router handing out a local SAMv3 bridge |
+| `murm-resolve` | [`crates/resolve`](crates/resolve) | Resolves `knot://` release-log addresses to verified edition chains over enabled carriers |
+| `murm-holder` | [`crates/holder`](crates/holder) | Acquires and retains verified release-log editions, custody acknowledgements, and pool selections |
+| `murm-relay` | [`crates/relay`](crates/relay) | Bounded stream relays over admitted iroh or I2P-only carriers |
+| `mere-comms` | [`crates/comms`](crates/comms) | Portable conversation model with opt-in Misfin and LXMF adapters |
+| `murm-ocapn` | [`crates/ocapn`](crates/ocapn) | Bounded two-party CapTP sessions over admitted ordered streams |
+| `retained-repair` | [`crates/retained-repair`](crates/retained-repair) | Standalone workspace: bounded incremental RaptorQ production and authenticated collection |
+| `transport-conformance` | [`testing/transport-conformance`](testing/transport-conformance) | Standalone workspace: standards-vector and carrier-composition probes |
 
 ## Where it sits
 
-Murm takes the replication layer from crates.io (`p2mere-*`) and Stickleback
-from Eidetic, and owns the iroh endpoint: p2panda's overlay runs on it from
-`murm-overlay`. Its Reticulum and I2P carriers take `retinue` and `truchman`
-from [merely-made/retinue](https://github.com/merely-made/retinue). Retinue's
-[repository layers plan](https://github.com/merely-made/retinue/blob/main/design_docs/2026-11-25_repository_layers_plan.md)
-records the split and what is still open.
+Murm consumes `p2mere-*` from crates.io, `stickleback` from
+[Eidetic](https://github.com/merely-made/eidetic), and `retinue` and `truchman`
+from [Retinue](https://github.com/merely-made/retinue), while owning the host's
+iroh endpoint binding. Architecture and active plans live in
+[`design_docs/DOC_README.md`](design_docs/DOC_README.md) and
+[`design_docs/2026-12-01_murm_under_p2mere_plan.md`](design_docs/2026-12-01_murm_under_p2mere_plan.md).
 
-The plans that govern this code are still in Retinue's `design_docs`:
-[transport consolidation](https://github.com/merely-made/retinue/blob/main/design_docs/2026-10-28_transport_consolidation_plan.md)
-and
-[secure sessions and live interaction](https://github.com/merely-made/retinue/blob/main/design_docs/2026-10-29_secure_sessions_and_live_interaction_plan.md).
-The plan for Murm owning the endpoint is
-[Murm under p2mere](design_docs/2026-12-01_murm_under_p2mere_plan.md).
+## Build and check
 
-## Building
-
-Development uses Rust 1.99.1; the declared MSRV is 1.97.1.
+Builds on stable Rust (`rust-toolchain.toml`, MSRV 1.97.1). `Cargo.lock` is
+untracked; inspect recorded resolutions via `house resolved show <commit>`.
 
 ```sh
 cargo test --workspace --lib
+cargo test --manifest-path crates/retained-repair/Cargo.toml
 ```
 
-`retained-repair` and `transport-conformance` build from their own manifests.
+Enable commit hooks with `prek install` and run `prek run --all-files`.
 
-## Licence
+## License
 
-MPL-2.0; see [LICENSE](LICENSE).
+MPL-2.0 ([`LICENSE`](LICENSE)); `murm-overlay` retains MIT OR Apache-2.0.
+
+---
+
+*This readme is periodically refreshed with an automated workflow. I edit as needed but take it with a grain of salt!*
