@@ -15,6 +15,7 @@ history, crate names, and licenses preserved.
 | `murm-sync` | [`crates/sync`](crates/sync) | Shared peer sync sessions over injected endpoints and domain-validated operation stores |
 | `murm-webrtc` | [`crates/webrtc-carrier`](crates/webrtc-carrier) | Wasm-clean WebRTC carrier core with optional browser and native adapters |
 | `murm-i2p` | [`crates/murm-i2p`](crates/murm-i2p) | Embedded emissary I2P router handing out a local SAMv3 bridge |
+| `murm-tor` | [crates/murm-tor](crates/murm-tor) | An embedded arti Tor client: onion services that carry Murm sessions or answer plain HTTP. A build that uses it needs the `tor-dirmgr` patch in [Cargo.toml](Cargo.toml). |
 | `murm-resolve` | [`crates/resolve`](crates/resolve) | Resolves `knot://` release-log addresses to verified edition chains over enabled carriers |
 | `murm-holder` | [`crates/holder`](crates/holder) | Acquires and retains verified release-log editions, custody acknowledgements, and pool selections; can take logs the owner's own devices bring, within a size limit |
 | `murm-relay` | [`crates/relay`](crates/relay) | Bounded stream relays over admitted iroh or I2P-only carriers |

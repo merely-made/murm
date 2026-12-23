@@ -64,3 +64,19 @@ allow = ["CDLA-Permissive-2.0"]
 [[licenses.exceptions]]
 crate = "tiny-keccak"
 allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+crate = "async_executors"
+allow = ["Unlicense"]
+
+[[licenses.exceptions]]
+crate = "coarsetime"
+allow = ["BSD-2-Clause"]
+
+[[licenses.exceptions]]
+crate = "notify"
+allow = ["CC0-1.0"]
+
+[[licenses.exceptions]]
+crate = "xxhash-rust"
+allow = ["BSL-1.0"]
