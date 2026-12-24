@@ -13,7 +13,7 @@ use super::peers::SpacePeer;
 use super::preference::CarrierPreference;
 use super::shared::{SharedCarrier, graph_frame};
 use crate::sync_lane::{SyncLane, SyncLaneError, space_sync_alpn};
-use crate::{JoinError, StreamSyncLimits};
+use crate::{JoinError, StreamSyncLimits, StreamSyncOverrides};
 
 const MAX_PENDING: usize = 16;
 
@@ -38,10 +38,7 @@ pub enum SpaceHostError {
     #[error("a space host needs a carrier")]
     NoCarrier,
     #[error("the host's carriers prove two keys")]
-    KeysDiffer {
-        first: [u8; 32],
-        other: [u8; 32],
-    },
+    KeysDiffer { first: [u8; 32], other: [u8; 32] },
     #[error("a host on a shared carrier needs its graph's name")]
     NoGraphName,
     #[error("another host holds this graph's name on the shared carrier")]
@@ -92,9 +89,14 @@ impl SpaceHost {
     }
 
     pub fn builder() -> SpaceHostBuilder {
+        Self::builder_with(StreamSyncOverrides::default())
+    }
+
+    pub fn builder_with(limits: StreamSyncOverrides) -> SpaceHostBuilder {
         SpaceHostBuilder {
             shared: Arc::new(Shared {
-                lane: SyncLane::new(space_sync_alpn(), MAX_PENDING, SetupLimits::default()),
+                lane: SyncLane::new(space_sync_alpn(), MAX_PENDING, SetupLimits::default())
+                    .with_overrides(limits),
                 lanes: Mutex::new(HashMap::new()),
                 doors: Semaphore::new(MAX_AT_DOOR),
                 graph: OnceLock::new(),

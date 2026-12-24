@@ -19,9 +19,9 @@ use transport::{
 };
 
 use super::carrier::IrohCarrier;
-use crate::MunimentAddressBook;
 use crate::space::{GossipPeers, SpaceHost};
 use crate::sync_lane::space_sync_alpn;
+use crate::{MunimentAddressBook, StreamSyncOverrides};
 
 const SPACE_ACCEPT_CAPACITY: usize = 64;
 const SPACE_FIRST_STREAM: Duration = Duration::from_secs(10);
@@ -39,6 +39,7 @@ pub struct IrohOverlayBuilder {
     gossip: bool,
     observed_address_capacity: usize,
     observed_address_ttl: Duration,
+    sync_limits: StreamSyncOverrides,
 }
 
 impl Default for IrohOverlayBuilder {
@@ -49,6 +50,7 @@ impl Default for IrohOverlayBuilder {
             gossip: false,
             observed_address_capacity: DEFAULT_OBSERVED_ADDRESS_CAPACITY,
             observed_address_ttl: DEFAULT_OBSERVED_ADDRESS_TTL,
+            sync_limits: StreamSyncOverrides::default(),
         }
     }
 }
@@ -80,6 +82,11 @@ impl IrohOverlayBuilder {
 
     pub fn observed_address_ttl(mut self, ttl: Duration) -> Self {
         self.observed_address_ttl = ttl;
+        self
+    }
+
+    pub fn sync_limits(mut self, limits: StreamSyncOverrides) -> Self {
+        self.sync_limits = limits;
         self
     }
 
@@ -132,6 +139,7 @@ impl IrohOverlayBuilder {
             _mdns: mdns,
             handle,
             space: Mutex::new(None),
+            sync_limits: self.sync_limits,
             address_book,
             address_store,
             carrier,
@@ -145,6 +153,7 @@ pub struct IrohOverlay {
     _mdns: Option<MdnsDiscovery>,
     handle: CarrierHandle,
     space: Mutex<Option<SpaceHost>>,
+    sync_limits: StreamSyncOverrides,
     pub(super) address_book: AddressBook,
     pub(super) address_store: AddressStore,
     pub(super) carrier: Arc<IrohTransport>,
@@ -216,10 +225,13 @@ impl IrohOverlay {
             Err(TransportError::Backend(reason)) if reason.contains("already registered") => {},
             Err(error) => return Err(error),
         }
-        let host = SpaceHost::native(Arc::new(OverlayCarrier {
-            handle: self.handle.clone(),
-            carrier: Arc::clone(&self.carrier),
-        }));
+        let host = SpaceHost::builder_with(self.sync_limits)
+            .native(Arc::new(OverlayCarrier {
+                handle: self.handle.clone(),
+                carrier: Arc::clone(&self.carrier),
+            }))
+            .build()
+            .expect("one carrier proves one key");
         *space = Some(host.clone());
         Ok(host)
     }

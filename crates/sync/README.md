@@ -29,6 +29,12 @@ first by default, or fastest first; the owner can change it with
 is kept, on the carrier that end picked. `JoinedSpace::sessions` says which
 carrier each live session runs on.
 
+`SpaceHost::builder_with(StreamSyncOverrides)` and
+`IrohOverlayBuilder::sync_limits` replace the message size, session budget and
+deadline that a host would take from its carrier. Both ends need a limit that
+holds the message: while an operation over it waits to be sent, the two peers
+exchange nothing more in that space, in either direction.
+
 `JoinedSpace::join(host, peers, lane, store, topic, accept)` takes its peers
 from a `PeerSource`: `GossipPeers` (gossip neighbours on the iroh overlay),
 `PeerList` (peers the owner names, from invitations or routes) or, with the

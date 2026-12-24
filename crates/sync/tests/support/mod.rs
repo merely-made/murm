@@ -68,15 +68,25 @@ impl Peer {
 
     pub async fn write(&self, key: &SigningKey, seq: u32, backlink: Option<Hash>) -> Operation<()> {
         let payload = format!("release {seq}");
+        self.write_body(key, (seq, backlink), payload.as_bytes())
+            .await
+    }
+
+    pub async fn write_body(
+        &self,
+        key: &SigningKey,
+        (seq, backlink): (u32, Option<Hash>),
+        payload: &[u8],
+    ) -> Operation<()> {
         let header = Header::<()>::builder()
-            .body(payload.as_bytes())
+            .body(payload)
             .seq_num(seq)
             .backlink(backlink)
             .build(key, ());
         let op = Operation {
             hash: header.hash(),
             header,
-            body: Some(Body::from_bytes(payload.as_bytes())),
+            body: Some(Body::from_bytes(payload)),
         };
         self.store
             .insert_indexed_operation(&self.topic, &op, &0u64)
