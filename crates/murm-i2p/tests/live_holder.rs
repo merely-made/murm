@@ -40,19 +40,25 @@ async fn an_i2p_holder_serves_a_release_with_its_publisher_gone() {
             session(false).await,
         ]
     };
-    let sessions = tokio::time::timeout(Duration::from_secs(600), sessions)
-        .await
-        .unwrap();
-    println!("three tunnels up after {:?}", started.elapsed());
-    let story = hidden::hidden_holder_story(
-        sessions,
-        Duration::from_secs(300),
-        "i2p",
-        murm_resolve::i2p_adapter,
-    );
-    tokio::time::timeout(Duration::from_secs(900), story)
-        .await
-        .unwrap();
+    let run = async {
+        let sessions = tokio::time::timeout(Duration::from_secs(600), sessions)
+            .await
+            .unwrap();
+        println!("three tunnels up after {:?}", started.elapsed());
+        let story = hidden::hidden_holder_story(
+            sessions,
+            Duration::from_secs(300),
+            "i2p",
+            murm_resolve::i2p_adapter,
+        );
+        tokio::time::timeout(Duration::from_secs(900), story)
+            .await
+            .unwrap();
+    };
+    tokio::select! {
+        () = run => {},
+        end = router.stopped() => panic!("router ended mid-run: {end:?}"),
+    }
     println!("read after {:?}", started.elapsed());
     router.shutdown().await;
 }

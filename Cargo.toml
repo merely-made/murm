@@ -30,9 +30,6 @@ stickleback = { git = "https://github.com/merely-made/eidetic.git", branch = "ma
 muniment = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 mere-proofs = { git = "https://github.com/merely-made/eidetic.git", branch = "main" }
 
-[profile.dev.package.emissary-core]
-debug-assertions = false
-
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
 

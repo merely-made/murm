@@ -9,8 +9,8 @@ publish = false
 description = "An embedded emissary I2P router for murm hosts, handing out its SAMv3 bridge."
 
 [dependencies]
-emissary-core = "0.4.0"
-emissary-util = "0.4.0"
+emissary-core = { git = "https://github.com/eepnet/emissary", branch = "master" }
+emissary-util = { git = "https://github.com/eepnet/emissary", branch = "master", default-features = false, features = ["tokio", "rustls"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 truchman = { version = ">=0.1.1", git = "https://github.com/merely-made/retinue.git", branch = "main" }
 

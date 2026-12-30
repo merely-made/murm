@@ -48,6 +48,7 @@ The sole canonical index for `design_docs/` (core §6 of
 
 ## Active docs
 
+- [2026-12-30_i2p_holder_plan.md](2026-12-30_i2p_holder_plan.md): move `murm-i2p` to Emissary upstream git (`0928cf3`) without C TLS dependencies, settle the `emissary-core` debug-assertion override on live I2P, add per-carrier signing on `HolderService`, and qualify `anonymous_i2p_key` across a live router restart.
 - [2026-12-01_murm_under_p2mere_plan.md](2026-12-01_murm_under_p2mere_plan.md)
   — audit and plan for Murm owning the iroh endpoint, with p2mere-net moving
   from endpoint authority to a tenant, then one session layer over every
