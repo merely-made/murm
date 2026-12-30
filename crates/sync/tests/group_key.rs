@@ -49,6 +49,7 @@ async fn admitted_group_keys_reconcile_rotate_and_release_their_sessions() {
             GroupKeyExt {
                 group: [0xff; 32],
                 parents: vec![],
+                persona: None,
             },
         );
         let foreign = Operation {
