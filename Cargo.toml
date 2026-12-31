@@ -33,6 +33,10 @@ mere-proofs = { git = "https://github.com/merely-made/eidetic.git", branch = "ma
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
 
+# emissary-core 0928cf3 still carries `debug_assert!(false)` on stale peer RouterInfos in `transport::ssu2::peer_test`.
+[profile.dev.package.emissary-core]
+debug-assertions = false
+
 [workspace.lints.clippy]
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
