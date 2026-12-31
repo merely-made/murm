@@ -1,6 +1,6 @@
 # I2P holder on Emissary main and per-carrier holder identity
 
-**Status, 2026-12-30: in progress.** Phases 1 and 2 of bringing I2P release holding and publishing into Djinn (`graphshell/design_docs/graphshell_docs/implementation_strategy/2026-12-30_i2p_release_holder_plan.md`).
+**Status, 2026-12-30: landed.** Phases 1 and 2 of bringing I2P release holding and publishing into Djinn (`graphshell/design_docs/graphshell_docs/implementation_strategy/2026-12-30_i2p_release_holder_plan.md`).
 
 ## Decisions
 
@@ -29,9 +29,11 @@
 - 2026-12-30: `https://github.com/eepnet/emissary` has `HEAD` at `0928cf3bc87643c2907b4cd70a0170bcdbcab481` on `refs/heads/master`; the upstream repository has `master` and `v0.3`, with no `main` branch.
 - 2026-12-30: Switching `emissary-util` to `default-features = false, features = ["tokio", "rustls"]` removes `openssl-sys` (`0.9.119`), `openssl`, `native-tls`, `tokio-native-tls` and `hyper-tls` from Murm's all-targets graph, and brings no `aws-lc-sys` into `murm-i2p` (`aws-lc-sys` in `--workspace --all-features` comes only from `murm-webrtc`/`str0m` and `iroh-relay`/`misfin`/`rcgen`). Upstream `emissary-util` moved `zip` from `4.6.1` to `9.0.5` with `deflate-flate2-zlib`, which links `libz-sys` alongside `emissary-util`'s existing `natpmp` and `rustls`'s `ring`.
 - 2026-12-30: Removing `[profile.dev.package.emissary-core] debug-assertions = false` from root `Cargo.toml` caused zero debug-assertion panics across two consecutive debug runs of `crates/murm-i2p/tests/live_holder.rs` on the public I2P network against Emissary `0928cf3`. The profile override is dropped rather than copied to downstream workspaces.
-- 2026-12-30: `SamFixture` (`crates/transport/src/i2p/fixture.rs:128-130`) previously ignored `DESTINATION=<private>` on `SESSION CREATE` and always minted a sequence-numbered destination, which prevented persistent destination round-trips and `NAMING LOOKUP` matches in offline fixture tests.
+- 2026-12-30: `SamFixture` (`crates/transport/src/i2p/fixture.rs:128-130`) previously ignored `DESTINATION=<private>` on `SESSION CREATE` and always minted a sequence-numbered destination, which prevented persistent destination round-trips and `NAMING LOOKUP` matches in offline fixture tests. `SamFixture` now parses persistent `PrivateKey` destinations, refuses active duplicate destinations, and supports `SamFixture::start_at` for restart tests on the same loopback SAM port.
+- 2026-12-30: `anonymous_i2p_key` met a live public I2P router in `crates/murm-i2p/tests/live_holder.rs` on Emissary `0928cf3` (`debug-assertions = true`). First start reseeded 121 routers in 18.0 s, built push tunnels at 196.3 s (`trhly6gsnofh7dgafyevwrzkcr3ydjnx54nw5wt2jkjtlfpktvha.b32.i2p`), pushed 4 editions plus 1.3 MB of content and verified the unassociated I2P acknowledgement at 239.6 s, shut down and restarted in 0.3 s from 105 stored routers without reseeding, reopened the identical `.b32.i2p` destination and `mi2p1.` ticket at 362.7 s, and served the verified release and 1.3 MB payload to a cold reader at 396.3 s after the publisher had dropped.
 
 ## Progress
 
 - 2026-12-30: plan opened on branch `i2p-in-djinn` from `27698c4`.
 - 2026-12-30: Phase 1 landed. `murm-i2p` builds on Emissary `master` (`0928cf3`) with `rustls`, drops `[profile.dev.package.emissary-core]`, refreshes `duplicates.toml` and `deny.toml` (`0BSD` for `mock_instant`), and passes `live_holder` twice in a row on public I2P with debug assertions enabled.
+- 2026-12-30: Phase 2 landed. `HolderService::with_signer` signs carrier-specific receipts over one shared `HolderNode` store, `SamFixture` honours persistent keys and port rebinding, unit tests verify zero shared key material across iroh, I2P and persona keys, and `live_holder` verifies `anonymous_i2p_key` across a live public I2P router restart.

@@ -312,3 +312,272 @@ async fn an_i2p_holder_serves_a_release_under_keys_no_persona_shares() {
         .expect("i2p holder timed out");
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn carrier_signers_issue_unlinked_receipts_over_one_shared_store() {
+    use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider, UnassociatedKeypair};
+    use murm_holder::{ReplicationStatus, push_content, request_acks};
+    use std::sync::Arc;
+    use transport::content::HeldContent;
+
+    let mut publisher = Publisher::new(2).await;
+    let page = Arc::new(HeldContent::new(b"held once across carriers".to_vec()));
+    publisher.publish_content(&page).await;
+
+    let persona = InMemoryProvider::from_seed([55; 32]);
+    let primary_key = key(2);
+    let secondary_signer = Arc::new(Ed25519Keypair::from_seed(
+        UnassociatedKeypair::generate().to_seed(),
+    ));
+    for other in [
+        primary_key.public_key().to_bytes(),
+        persona.master_public_key().to_bytes(),
+        persona
+            .derived_keypair(b"holder")
+            .unwrap()
+            .public_key()
+            .to_bytes(),
+    ] {
+        assert_ne!(secondary_signer.public_key().to_bytes(), other);
+    }
+
+    let holder = node(2);
+    holder.agree(publisher.log(), forever()).unwrap();
+    let (pub_b, hold_b) = MemoryTransport::pair(id_of(&key(101)), id_of(&secondary_signer));
+    let serve_b = async {
+        for _ in 0..4 {
+            let accepted = hold_b.accept(release_alpn()).await.unwrap();
+            let _ = lane()
+                .serve_noise_accepted(
+                    &secondary_signer,
+                    accepted,
+                    |_| true,
+                    holder.service().with_signer(secondary_signer.clone()),
+                )
+                .await;
+        }
+    };
+    let dialer_b = TransportDialer::new("secondary", pub_b, key(102));
+    let target_b = target(id_of(&secondary_signer), hold_b.local_peer_id());
+    let wrong_expected = target(id_of(&primary_key), hold_b.local_peer_id());
+    let push_and_verify_b = async {
+        let chain = publisher
+            .store
+            .chain(&publisher.log())
+            .await
+            .unwrap()
+            .unwrap();
+        let rounds = push(&chain, publisher.log(), &[target_b], &[&dialer_b]).await;
+        assert!(rounds[0].result.is_ok(), "{rounds:?}");
+        let rounds = push_content(&page, publisher.log(), &[target_b], &[&dialer_b]).await;
+        assert!(rounds[0].result.is_ok(), "{rounds:?}");
+        let mut wrong_rep = publisher.replication(vec![id_of(&primary_key).to_bytes()]);
+        let wrong = request_acks(&mut wrong_rep, &[wrong_expected], &[&dialer_b]).await;
+        assert!(wrong[0].result.is_err());
+        let mut rep_b = publisher
+            .replication(vec![id_of(&secondary_signer).to_bytes()])
+            .with_content();
+        let rounds = request_acks(&mut rep_b, &[target_b], &[&dialer_b]).await;
+        assert!(rounds[0].result.is_ok(), "{rounds:?}");
+        assert_eq!(rep_b.status(), ReplicationStatus::Replicated);
+    };
+    tokio::join!(serve_b, push_and_verify_b);
+
+    let (pub_a, hold_a) = MemoryTransport::pair(id_of(&key(103)), id_of(&primary_key));
+    let dialer_a = TransportDialer::new("primary", pub_a, key(104));
+    let targets_a = [target(id_of(&primary_key), hold_a.local_peer_id())];
+    let dialers_a: [&dyn Dial; 1] = [&dialer_a];
+    let mut rep_a = publisher
+        .replication(vec![id_of(&primary_key).to_bytes()])
+        .with_content();
+    let (rounds_a, ()) = tokio::join!(
+        request_acks(&mut rep_a, &targets_a, &dialers_a),
+        serve_once(&holder, &hold_a, key(2), release_alpn())
+    );
+    assert!(rounds_a[0].result.is_ok(), "{rounds_a:?}");
+    assert_eq!(rep_a.status(), ReplicationStatus::Replicated);
+}
+
+#[cfg(all(feature = "p2panda", feature = "i2p"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn iroh_and_i2p_legs_share_held_releases_without_sharing_any_key() {
+    use identity::{Ed25519Keypair, IdentityProvider, InMemoryProvider, UnassociatedKeypair};
+    use murm_holder::{IrohDialer, ReplicationStatus, push_content, request_acks};
+    use murm_resolve::{Hint, P2pandaAdapter, i2p_adapter};
+    use murm_sync::IrohOverlay;
+    use std::sync::Arc;
+    use transport::IrohTransport;
+    use transport::content::HeldContent;
+    use transport::i2p::fixture::SamFixture;
+    use transport::i2p::{I2pSession, TunnelProfile, anonymous_i2p_key};
+    use transport::i2p_transport::I2pTransport;
+
+    let mut publisher = Publisher::new(2).await;
+    let page = Arc::new(HeldContent::new(b"iroh and i2p share one store".to_vec()));
+    publisher.publish_content(&page).await;
+
+    let persona = InMemoryProvider::from_seed([66; 32]);
+    let iroh_seed = [2u8; 32];
+    let iroh_key = Ed25519Keypair::from_seed(iroh_seed);
+    let i2p_unassociated = UnassociatedKeypair::generate();
+    let i2p_signer = Arc::new(Ed25519Keypair::from_seed(i2p_unassociated.to_seed()));
+    let i2p_dest = anonymous_i2p_key(&i2p_unassociated);
+    let i2p_dest_raw = truchman::base64_decode(i2p_dest.expose_base64()).unwrap();
+
+    for forbidden in [
+        iroh_seed,
+        iroh_key.public_key().to_bytes(),
+        persona.master_public_key().to_bytes(),
+        persona
+            .derived_keypair(b"release-holder")
+            .unwrap()
+            .public_key()
+            .to_bytes(),
+    ] {
+        assert_ne!(i2p_signer.public_key().to_bytes(), forbidden);
+        assert_ne!(i2p_unassociated.to_seed(), forbidden);
+        assert!(!i2p_dest_raw.windows(32).any(|w| w == forbidden));
+    }
+    assert!(
+        !i2p_dest_raw
+            .windows(32)
+            .any(|w| w == i2p_signer.public_key().to_bytes())
+    );
+
+    let holder = node(2);
+    holder.agree(publisher.log(), forever()).unwrap();
+
+    let bind_iroh = |seed: u8| async move {
+        Arc::new(
+            IrohTransport::builder_from_seed_ref(&[seed; 32])
+                .loopback()
+                .alpns(vec![release_alpn()])
+                .bind()
+                .await
+                .unwrap(),
+        )
+    };
+    let (holder_iroh_t, reader_iroh_t, pub_iroh_t) =
+        (bind_iroh(2).await, bind_iroh(84).await, bind_iroh(85).await);
+    let holder_iroh_o = IrohOverlay::builder()
+        .mount(holder_iroh_t.clone())
+        .await
+        .unwrap();
+    let reader_iroh_o = IrohOverlay::builder().mount(reader_iroh_t).await.unwrap();
+    let pub_iroh_o = IrohOverlay::builder()
+        .mount(pub_iroh_t.clone())
+        .await
+        .unwrap();
+    let holder_iroh_addr = holder_iroh_o.endpoint_addr().await.unwrap();
+    reader_iroh_o
+        .add_peer(holder_iroh_addr.clone())
+        .await
+        .unwrap();
+    pub_iroh_o.add_peer(holder_iroh_addr).await.unwrap();
+    let holder_iroh_peer = holder_iroh_o.local_peer_id();
+
+    let fixture = SamFixture::start().await;
+    let holder_i2p_s = I2pSession::create(
+        fixture.bridge(),
+        truchman::Key::Persistent(i2p_dest),
+        TunnelProfile::new(2, 2, 2, true).unwrap(),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    let pub_i2p_s = I2pSession::create(
+        fixture.bridge(),
+        truchman::Key::Transient,
+        TunnelProfile::new(2, 2, 2, false).unwrap(),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    let reader_i2p_s = I2pSession::create(
+        fixture.bridge(),
+        truchman::Key::Transient,
+        TunnelProfile::new(2, 2, 2, false).unwrap(),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+
+    let holder_i2p_t =
+        I2pTransport::new(holder_i2p_s, &i2p_unassociated, vec![release_alpn()])
+            .with_connect_timeout(Duration::from_secs(5));
+    let i2p_ticket = holder_i2p_t.ticket().unwrap();
+    assert!(!i2p_ticket.contains(&hex(&holder_iroh_peer.to_bytes())));
+
+    let serve_iroh = async {
+        loop {
+            let accepted = holder_iroh_o.accept(release_alpn()).await.unwrap();
+            let _ = lane()
+                .serve_native(accepted, |_| true, holder.service())
+                .await;
+        }
+    };
+    let serve_i2p = async {
+        loop {
+            let accepted = holder_i2p_t.accept(release_alpn()).await.unwrap();
+            let _ = lane()
+                .serve_noise_accepted(
+                    &i2p_signer,
+                    accepted,
+                    |_| true,
+                    holder.service().with_signer(i2p_signer.clone()),
+                )
+                .await;
+        }
+    };
+    let story = async {
+        let pub_i2p_t = I2pTransport::new(pub_i2p_s, &UnassociatedKeypair::generate(), vec![])
+            .with_connect_timeout(Duration::from_secs(5));
+        let holder_i2p_peer = pub_i2p_t.add_peer_ticket(&i2p_ticket).unwrap();
+        assert_ne!(holder_i2p_peer, holder_iroh_peer);
+        let i2p_dialer = TransportDialer::new("i2p", pub_i2p_t, key(111));
+        let i2p_target = target(holder_i2p_peer, holder_i2p_peer);
+
+        pushed_then_acknowledged(&holder, &publisher, i2p_target, &i2p_dialer).await;
+        let rounds = push_content(&page, publisher.log(), &[i2p_target], &[&i2p_dialer]).await;
+        assert!(rounds[0].result.is_ok(), "{rounds:?}");
+        drop(i2p_dialer);
+
+        // Acknowledgment on the iroh leg signs as the iroh identity without re-pushing.
+        let iroh_dialer = IrohDialer::new(pub_iroh_t);
+        let iroh_target = target(holder_iroh_peer, holder_iroh_peer);
+        let mut iroh_rep = publisher
+            .replication(vec![holder_iroh_peer.to_bytes()])
+            .with_content();
+        let ack_rounds = request_acks(&mut iroh_rep, &[iroh_target], &[&iroh_dialer]).await;
+        assert!(ack_rounds[0].result.is_ok(), "{ack_rounds:?}");
+        assert_eq!(iroh_rep.status(), ReplicationStatus::Replicated);
+        drop((iroh_dialer, pub_iroh_o));
+
+        let address = LogAddress::new(publisher.log(), "index.gmi");
+        let iroh_resolver = Resolver::new().with(P2pandaAdapter::new(reader_iroh_o));
+        let from_iroh = iroh_resolver
+            .resolve(&address, &[Hint::Peer(holder_iroh_peer)])
+            .await
+            .unwrap();
+        assert_eq!(from_iroh.chain.head().id.0, publisher.head().0);
+
+        let reader_i2p_t =
+            I2pTransport::new(reader_i2p_s, &UnassociatedKeypair::generate(), vec![])
+                .with_connect_timeout(Duration::from_secs(5));
+        let i2p_resolver = Resolver::new().with(i2p_adapter(reader_i2p_t, key(112)));
+        let i2p_hint = [Hint::parse(&format!("i2p:{i2p_ticket}")).unwrap()];
+        let from_i2p = i2p_resolver.resolve(&address, &i2p_hint).await.unwrap();
+        assert_eq!(from_i2p.chain.head().id.0, publisher.head().0);
+        let fetched = i2p_resolver
+            .content(publisher.log(), page.digest(), &i2p_hint, 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(fetched, page.bytes());
+    };
+    tokio::select! {
+        () = serve_iroh => unreachable!(),
+        () = serve_i2p => unreachable!(),
+        done = tokio::time::timeout(PATIENCE, story) => done.expect("dual-carrier holder timed out"),
+    }
+    fixture.shutdown().await;
+}

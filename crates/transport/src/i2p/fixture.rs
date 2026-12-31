@@ -29,8 +29,13 @@ pub struct SamFixture {
 }
 impl SamFixture {
     pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        Self::start_at(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .unwrap()
+    }
+    pub async fn start_at(address: SocketAddr) -> std::io::Result<Self> {
+        let listener = TcpListener::bind(address).await?;
+        let address = listener.local_addr()?;
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
         let task = tokio::spawn(async move {
@@ -45,11 +50,11 @@ impl SamFixture {
                 }
             }
         });
-        Self {
+        Ok(Self {
             address,
             state,
             task,
-        }
+        })
     }
     pub fn bridge(&self) -> Bridge {
         Bridge::new(self.address)
@@ -120,34 +125,67 @@ async fn connection(stream: TcpStream, state: Arc<Mutex<State>>) {
             return;
         };
         let (stop, mut stopped) = watch::channel(false);
+        let requested = match value(&command, "DESTINATION") {
+            None | Some("TRANSIENT") => None,
+            Some(raw) => {
+                let Ok(key) = truchman::PrivateKey::from_base64(raw) else {
+                    let _ = reader
+                        .get_mut()
+                        .write_all(b"SESSION STATUS RESULT=INVALID_KEY\n")
+                        .await;
+                    return;
+                };
+                Some((key.destination().clone(), raw.to_string()))
+            },
+        };
         let private = {
             let mut state = state.lock().unwrap();
             if state.sessions.len() >= 16 {
                 return;
             }
-            state.sequence += 1;
-            let (destination, private) = destination(state.sequence);
-            state.profiles.push(
-                command
-                    .split_whitespace()
-                    .filter_map(|part| part.split_once('='))
-                    .filter(|(key, _)| {
-                        key.starts_with("inbound.")
-                            || key.starts_with("outbound.")
-                            || key.starts_with("i2cp.")
-                    })
-                    .map(|(key, value)| (key.to_string(), value.to_string()))
-                    .collect(),
-            );
-            state.sessions.insert(
-                id.clone(),
-                Session {
-                    destination,
-                    waiting: VecDeque::new(),
-                    stop,
+            let (destination, private) = match requested {
+                Some(pair) => pair,
+                None => {
+                    state.sequence += 1;
+                    destination(state.sequence)
                 },
-            );
-            private
+            };
+            if state
+                .sessions
+                .values()
+                .any(|existing| existing.destination == destination)
+            {
+                None
+            } else {
+                state.profiles.push(
+                    command
+                        .split_whitespace()
+                        .filter_map(|part| part.split_once('='))
+                        .filter(|(key, _)| {
+                            key.starts_with("inbound.")
+                                || key.starts_with("outbound.")
+                                || key.starts_with("i2cp.")
+                        })
+                        .map(|(key, value)| (key.to_string(), value.to_string()))
+                        .collect(),
+                );
+                state.sessions.insert(
+                    id.clone(),
+                    Session {
+                        destination,
+                        waiting: VecDeque::new(),
+                        stop,
+                    },
+                );
+                Some(private)
+            }
+        };
+        let Some(private) = private else {
+            let _ = reader
+                .get_mut()
+                .write_all(b"SESSION STATUS RESULT=DUPLICATED_DEST\n")
+                .await;
+            return;
         };
         let reply = format!("SESSION STATUS RESULT=OK DESTINATION={private}\n");
         if reader.get_mut().write_all(reply.as_bytes()).await.is_ok() {

@@ -73,6 +73,13 @@ impl<B> HolderService<B> {
         self.own_device = true;
         self
     }
+
+    /// Sign acknowledgements as this carrier's identity rather than the node's default signer.
+    #[must_use]
+    pub fn with_signer(mut self, signer: impl Into<Arc<Ed25519Keypair>>) -> Self {
+        self.signer = signer.into();
+        self
+    }
 }
 
 impl<B: Backend + Clone + Send + Sync + 'static> StreamSession for HolderService<B> {

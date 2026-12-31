@@ -86,3 +86,56 @@ async fn parent_session_termination_poison_streams_and_restart_needs_a_new_alias
     drop((stream, inbound, server, client, replacement));
     fixture.shutdown().await;
 }
+
+#[cfg(feature = "test-identity")]
+#[tokio::test]
+async fn persistent_key_keeps_its_alias_across_fixture_restart_on_the_same_port() {
+    use identity::UnassociatedKeypair;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let fixture = fixture::SamFixture::start().await;
+    let bridge = fixture.bridge();
+    let profile = TunnelProfile::new(2, 2, 2, true).unwrap();
+    let key = UnassociatedKeypair::generate();
+    let first = I2pSession::create(
+        bridge,
+        Key::Persistent(anonymous_i2p_key(&key)),
+        profile,
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    let address = first.address().unwrap();
+    drop(first);
+    fixture.shutdown().await;
+
+    let restarted = fixture::SamFixture::start_at(bridge.addr()).await.unwrap();
+    let second = I2pSession::create(
+        restarted.bridge(),
+        Key::Persistent(anonymous_i2p_key(&key)),
+        profile,
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.address().unwrap(), address);
+    let client = I2pSession::create(
+        restarted.bridge(),
+        Key::Transient,
+        TunnelProfile::new(2, 2, 2, false).unwrap(),
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+    let accepted = second.clone();
+    let task = tokio::spawn(async move { accepted.accept().await.unwrap() });
+    tokio::task::yield_now().await;
+    let mut outbound = client.connect(&address).await.unwrap();
+    let mut inbound = task.await.unwrap();
+    outbound.write_all(b"restarted").await.unwrap();
+    let mut received = [0u8; 9];
+    inbound.read_exact(&mut received).await.unwrap();
+    assert_eq!(&received, b"restarted");
+    drop((outbound, inbound, second, client));
+    restarted.shutdown().await;
+}

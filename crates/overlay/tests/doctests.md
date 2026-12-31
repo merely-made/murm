@@ -144,8 +144,12 @@ Ok(())
 ```
 
 ```rust
+# #[cfg(not(feature = "supervisor"))]
+# fn main() {}
+# #[cfg(feature = "supervisor")]
 use std::error::Error;
 
+# #[cfg(feature = "supervisor")]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
 use murm_overlay::{Discovery, Supervisor, AddressBook};
