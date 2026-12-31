@@ -1,14 +1,15 @@
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use arti_client::config::TorClientConfigBuilder;
-use arti_client::{BootstrapBehavior, DataStream, StreamPrefs, TorClient};
+use arti_client::{BootstrapBehavior, DataStream, StreamPrefs, TorClient, TorClientConfig};
 use futures::{Stream, StreamExt};
 use safelog::DisplayRedacted;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tor_cell::relaycell::msg::Connected;
 use tor_hscrypto::pk::HsId;
 use tor_hsservice::config::OnionServiceConfigBuilder;
@@ -36,6 +37,8 @@ pub enum TorError {
 
 #[derive(Clone)]
 pub struct EmbeddedTor {
+    state: PathBuf,
+    config: TorClientConfig,
     client: Arc<TorClient<PreferredRuntime>>,
 }
 
@@ -49,10 +52,14 @@ impl EmbeddedTor {
         let runtime =
             PreferredRuntime::current().map_err(|error| TorError::Config(error.to_string()))?;
         let client = TorClient::with_runtime(runtime)
-            .config(config)
+            .config(config.clone())
             .bootstrap_behavior(BootstrapBehavior::OnDemand)
             .create_unbootstrapped()?;
-        Ok(Self { client })
+        Ok(Self {
+            state,
+            config,
+            client,
+        })
     }
 
     pub async fn bootstrap(&self) -> Result<(), TorError> {
@@ -87,28 +94,111 @@ impl EmbeddedTor {
         self.launch(name, WEB_PORT).map(WebOnion)
     }
 
+    pub fn remove_service(&self, name: &str) -> Result<(), TorError> {
+        let refused = |error: &dyn std::fmt::Display| TorError::Config(error.to_string());
+        let nickname = HsNickname::new(name.to_owned()).map_err(|error| refused(&error))?;
+        let nick = nickname.to_string();
+        let state_dir = self.state.join("state");
+        for dir in [
+            state_dir.join("keystore").join("hss").join(&nick),
+            state_dir.join("hss").join(&nick),
+        ] {
+            let mut attempt = 0u8;
+            loop {
+                match std::fs::remove_dir_all(&dir) {
+                    Ok(()) => break,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(error)
+                        if attempt < 25
+                            && error.kind() == std::io::ErrorKind::PermissionDenied =>
+                    {
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(error) => {
+                        return Err(TorError::Config(format!(
+                            "could not remove {}: {error}",
+                            dir.display()
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn launch(&self, name: &str, port: u16) -> Result<Service, TorError> {
         let refused = |error: &dyn std::fmt::Display| TorError::Config(error.to_string());
         let nickname = HsNickname::new(name.to_owned()).map_err(|error| refused(&error))?;
-        let config = OnionServiceConfigBuilder::default()
-            .nickname(nickname)
+        let svc_config = OnionServiceConfigBuilder::default()
+            .nickname(nickname.clone())
             .build()
             .map_err(|error| refused(&error))?;
-        let (running, requests) = self
-            .client
-            .launch_onion_service(config)?
-            .ok_or(TorError::Closed)?;
+        let hsid = TorClient::<PreferredRuntime>::create_onion_service(&self.config, svc_config)?
+            .generate_identity_key(Default::default())
+            .map_err(|error| refused(&error))?;
+        let address = onion(&hsid);
+        let shared = Arc::new(ServiceShared {
+            stopped: AtomicBool::new(false),
+            live: StdMutex::new(None),
+            ready: Notify::new(),
+        });
         let client = self.client.clone();
+        let task_shared = Arc::clone(&shared);
         let connecting = tokio::spawn(async move {
             while client.bootstrap().await.is_err() {
+                if task_shared.stopped.load(Ordering::Acquire) {
+                    return;
+                }
                 tokio::time::sleep(BOOTSTRAP_RETRY).await;
             }
+            if task_shared.stopped.load(Ordering::Acquire) {
+                return;
+            }
+            let mut attempt = 0u8;
+            let (running, requests) = loop {
+                let Ok(cfg) = OnionServiceConfigBuilder::default()
+                    .nickname(nickname.clone())
+                    .build()
+                else {
+                    return;
+                };
+                match client.launch_onion_service(cfg) {
+                    Ok(Some(pair)) => break pair,
+                    Ok(None) => return,
+                    Err(error)
+                        if attempt < 25 && format!("{error:?}").contains("AlreadyLocked") =>
+                    {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                    }
+                    Err(_) => {
+                        if task_shared.stopped.load(Ordering::Acquire) {
+                            return;
+                        }
+                        tokio::time::sleep(BOOTSTRAP_RETRY).await;
+                    }
+                }
+            };
+            let live = Arc::new(LiveService {
+                running,
+                requests: Mutex::new(Box::pin(handle_rend_requests(requests))),
+            });
+            if task_shared.stopped.load(Ordering::Acquire) {
+                return;
+            }
+            if let Ok(mut guard) = task_shared.live.lock()
+                && !task_shared.stopped.load(Ordering::Acquire)
+            {
+                *guard = Some(live);
+            }
+            task_shared.ready.notify_waiters();
         });
         Ok(Service {
             port,
-            running,
+            address,
+            shared,
             connecting,
-            requests: Mutex::new(Box::pin(handle_rend_requests(requests))),
         })
     }
 }
@@ -123,25 +213,50 @@ async fn dial(
     Ok(client.connect_with_prefs((onion, port), &prefs).await?)
 }
 
+struct LiveService {
+    running: Arc<RunningOnionService>,
+    requests: Mutex<Pin<Box<dyn Stream<Item = StreamRequest> + Send>>>,
+}
+
+struct ServiceShared {
+    stopped: AtomicBool,
+    live: StdMutex<Option<Arc<LiveService>>>,
+    ready: Notify,
+}
+
 struct Service {
     port: u16,
-    running: Arc<RunningOnionService>,
+    address: String,
+    shared: Arc<ServiceShared>,
     connecting: tokio::task::JoinHandle<()>,
-    requests: Mutex<Pin<Box<dyn Stream<Item = StreamRequest> + Send>>>,
 }
 
 impl Service {
     fn address(&self) -> Result<String, TorError> {
-        let id = self.running.onion_address().ok_or(TorError::Closed)?;
-        Ok(onion(&id))
+        Ok(self.address.clone())
+    }
+
+    fn live(&self) -> Option<Arc<LiveService>> {
+        self.shared.live.lock().ok()?.clone()
     }
 
     fn reachable(&self) -> bool {
-        self.running.status().state().is_fully_reachable()
+        self.live()
+            .is_some_and(|live| live.running.status().state().is_fully_reachable())
     }
 
     async fn answer(&self) -> Result<DataStream, TorError> {
-        let mut requests = self.requests.lock().await;
+        let live = loop {
+            let notified = self.shared.ready.notified();
+            if let Some(live) = self.live() {
+                break live;
+            }
+            if self.shared.stopped.load(Ordering::Acquire) {
+                return Err(TorError::Closed);
+            }
+            notified.await;
+        };
+        let mut requests = live.requests.lock().await;
         while let Some(request) = requests.next().await {
             let ours = matches!(
                 request.request(),
@@ -178,7 +293,12 @@ impl WebOnion {
 
 impl Drop for Service {
     fn drop(&mut self) {
+        self.shared.stopped.store(true, Ordering::Release);
         self.connecting.abort();
+        if let Ok(mut guard) = self.shared.live.lock() {
+            *guard = None;
+        }
+        self.shared.ready.notify_waiters();
     }
 }
 
@@ -263,5 +383,28 @@ mod tests {
         ] {
             assert!(TorSession::parse_address(&bad).is_none(), "{bad}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn remove_service_deletes_the_onion_key_and_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let tor = EmbeddedTor::open(temp.path()).unwrap();
+        let web = tor.web("page-one").unwrap();
+        let first = web.address().unwrap();
+        assert!(TorSession::parse_address(&first).is_some());
+        drop(web);
+        tokio::task::yield_now().await;
+
+        let same = tor.web("page-one").unwrap();
+        assert_eq!(same.address().unwrap(), first);
+        drop(same);
+        tokio::task::yield_now().await;
+
+        tor.remove_service("page-one").unwrap();
+        assert!(!temp.path().join("state/keystore/hss/page-one").exists());
+        assert!(!temp.path().join("state/hss/page-one").exists());
+
+        let fresh = tor.web("page-one").unwrap();
+        assert_ne!(fresh.address().unwrap(), first);
     }
 }
