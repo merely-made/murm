@@ -8,6 +8,7 @@ use identity::Ed25519Keypair;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use super::connection::{Driver, Handle, Settings};
 use super::stream::Shared;
@@ -176,17 +177,26 @@ impl Mux {
             return false;
         };
         let (gate, policy) = this.policy(true, None);
-        let Ok(guard) = gate.reserve(&policy) else {
-            return true;
+        let guard = match gate.reserve(&policy) {
+            Ok(guard) => guard,
+            Err(error) => {
+                tracing::debug!(%error, "inbound stream refused before Noise setup");
+                return true;
+            },
         };
         let identity = Arc::clone(&this.identity);
         let owner = Weak::clone(owner);
         drop(this);
         tokio::spawn(async move {
-            let Ok((secured, facts, guard)) = guard.noise_responder(&identity, carrier).await
-            else {
-                return;
+            let started = Instant::now();
+            let (secured, facts, guard) = match guard.noise_responder(&identity, carrier).await {
+                Ok(ready) => ready,
+                Err(error) => {
+                    tracing::debug!(%error, after = ?started.elapsed(), "inbound Noise setup failed");
+                    return;
+                },
             };
+            tracing::debug!(after = ?started.elapsed(), "inbound Noise setup finished");
             let SessionSecurityFacts::Noise(facts) = facts else {
                 guard.refused();
                 return;

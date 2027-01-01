@@ -225,6 +225,11 @@ impl HiddenSession for TorSession {
         true
     }
 
+    /// `answer` fails only once the onion service has ended.
+    fn answers_again(&self) -> bool {
+        false
+    }
+
     fn local_address(&self) -> Result<String, TorError> {
         self.service.as_ref().ok_or(TorError::Closed)?.address()
     }

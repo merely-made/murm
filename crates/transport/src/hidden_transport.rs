@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use identity::{CarrierKeypair, Ed25519Keypair};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use zeroize::Zeroize;
 
 use crate::mux::{Mux, MuxStream, Queues, Turns, queues};
@@ -18,6 +19,8 @@ use crate::{
 
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(240);
+const FIRST_ACCEPT_WAIT: Duration = Duration::from_millis(100);
+const MAX_ACCEPT_WAIT: Duration = Duration::from_secs(5);
 
 type Inbound = AcceptedSession<MuxStream>;
 
@@ -35,6 +38,10 @@ pub trait HiddenSession: Clone + Send + Sync + 'static {
 
     fn publishes(&self) -> bool;
     fn is_alive(&self) -> bool;
+    /// Whether `answer` can still succeed after it has returned an error.
+    fn answers_again(&self) -> bool {
+        self.is_alive()
+    }
     fn local_address(&self) -> Result<String, Self::Error>;
     fn parse_address(text: &str) -> Option<Self::Address>;
     fn dial(
@@ -53,6 +60,7 @@ pub struct HiddenTransport<S: HiddenSession> {
     turns: Turns<PeerID>,
     connect_timeout: Duration,
     acceptor: Option<JoinHandle<()>>,
+    accepting: watch::Receiver<()>,
 }
 
 impl<S: HiddenSession> HiddenTransport<S> {
@@ -72,8 +80,9 @@ impl<S: HiddenSession> HiddenTransport<S> {
             ..SetupLimits::default()
         };
         let mux = Mux::new(identity, inbound, Some(RateClass::Constrained), limits);
-        let acceptor =
-            serving.then(|| tokio::spawn(accept_loop(session.clone(), Arc::downgrade(&mux))));
+        let (running, accepting) = watch::channel(());
+        let acceptor = serving
+            .then(|| tokio::spawn(accept_loop(session.clone(), Arc::downgrade(&mux), running)));
         Self {
             session,
             local: mux.local_peer_id(),
@@ -83,6 +92,7 @@ impl<S: HiddenSession> HiddenTransport<S> {
             turns: Turns::new(),
             connect_timeout: CONNECT_TIMEOUT,
             acceptor,
+            accepting,
         }
     }
 
@@ -141,6 +151,7 @@ impl<S: HiddenSession> HiddenTransport<S> {
             .get(&peer)
             .cloned()
             .ok_or_else(|| backend::<S>("connect", "no destination is known for this peer"))?;
+        let asked = Instant::now();
         let stream = timeout(self.connect_timeout, async {
             loop {
                 match self.session.dial(&address).await {
@@ -153,10 +164,15 @@ impl<S: HiddenSession> HiddenTransport<S> {
         .await
         .map_err(|_| backend::<S>("connect", "the destination stayed unreachable"))?
         .map_err(|error| backend::<S>("connect", error))?;
+        tracing::debug!(carrier = S::CARRIER, after = ?asked.elapsed(), "outbound stream opened");
+        let opened = Instant::now();
         let handle = self
             .mux
             .dial(std::future::ready(Ok(stream)), Some(peer))
-            .await?;
+            .await
+            .inspect_err(|error| {
+                tracing::debug!(%error, after = ?opened.elapsed(), "outbound Noise setup failed");
+            })?;
         self.mux.stream(&handle, alpn).await
     }
 }
@@ -208,13 +224,46 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-async fn accept_loop<S: HiddenSession>(session: S, mux: Weak<Mux>) {
-    while let Ok(stream) = session.answer().await {
-        if !Mux::admit(&mux, stream) {
+/// `_running` drops when the loop ends, which ends every waiting `accept` with an error.
+async fn accept_loop<S: HiddenSession>(session: S, mux: Weak<Mux>, _running: watch::Sender<()>) {
+    let mut wait = FIRST_ACCEPT_WAIT;
+    while mux.strong_count() > 0 {
+        let asked = Instant::now();
+        let error = match session.answer().await {
+            Ok(stream) => {
+                tracing::debug!(
+                    carrier = S::CARRIER,
+                    waited = ?asked.elapsed(),
+                    "inbound stream accepted"
+                );
+                if !Mux::admit(&mux, stream) {
+                    return;
+                }
+                wait = FIRST_ACCEPT_WAIT;
+                continue;
+            },
+            Err(error) => error,
+        };
+        if !session.answers_again() {
+            tracing::debug!(carrier = S::CARRIER, %error, "accepting ended with its session");
             return;
         }
+        if asked.elapsed() > MAX_ACCEPT_WAIT {
+            wait = FIRST_ACCEPT_WAIT;
+        }
+        if wait == FIRST_ACCEPT_WAIT {
+            tracing::warn!(carrier = S::CARRIER, %error, "an accept failed, accepting again");
+        } else {
+            tracing::debug!(carrier = S::CARRIER, %error, ?wait, "an accept failed again");
+        }
+        sleep(wait).await;
+        wait = (wait * 2).min(MAX_ACCEPT_WAIT);
     }
 }
+
+#[cfg(test)]
+#[path = "hidden_transport_tests.rs"]
+mod tests;
 
 impl<S: HiddenSession> Transport for HiddenTransport<S> {
     fn carrier_context(&self) -> IngressContext {
@@ -263,6 +312,11 @@ impl<S: HiddenSession> Transport for HiddenTransport<S> {
     }
 
     async fn accept(&self, alpn: Alpn) -> Result<Inbound, TransportError> {
-        self.queues.accept(&alpn).await
+        let mut accepting = self.accepting.clone();
+        tokio::select! {
+            biased;
+            accepted = self.queues.accept(&alpn) => accepted,
+            _ = accepting.changed() => Err(TransportError::Closed),
+        }
     }
 }

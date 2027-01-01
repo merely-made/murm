@@ -164,3 +164,72 @@ async fn several_alpns_share_one_sam_stream_and_one_handshake() {
     drop((outbound, inbound, client, server));
     fixture.shutdown().await;
 }
+
+#[tokio::test]
+async fn an_accept_that_fails_leaves_the_next_dial_answered() {
+    let fixture = SamFixture::start().await;
+    let server = I2pTransport::new(
+        session(&fixture, true).await,
+        &UnassociatedKeypair::generate(),
+        vec![Alpn::new(ALPN)],
+    );
+    let client = I2pTransport::new(
+        session(&fixture, false).await,
+        &UnassociatedKeypair::generate(),
+        vec![],
+    )
+    .with_connect_timeout(Duration::from_secs(5));
+    let peer = client.add_peer_ticket(&server.ticket().unwrap()).unwrap();
+    fixture.drop_accepted(1);
+    let first = client.connect(peer, Alpn::new(ALPN)).await;
+    assert!(first.is_err(), "the bridge dropped this stream");
+
+    let (second, accepted) = tokio::join!(
+        client.connect(peer, Alpn::new(ALPN)),
+        timeout(Duration::from_secs(10), server.accept(Alpn::new(ALPN)))
+    );
+    second.expect("the next dial completes Noise setup");
+    let accepted = accepted.expect("the next dial is accepted").unwrap();
+    assert_eq!(accepted.peer, Some(client.local_peer_id()));
+    assert_eq!(server.accept_setup_stats().admitted, 1);
+    drop((client, server));
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_closed_session_ends_accepting_with_an_error() {
+    let fixture = SamFixture::start().await;
+    let session = session(&fixture, true).await;
+    let server = I2pTransport::new(
+        session.clone(),
+        &UnassociatedKeypair::generate(),
+        vec![Alpn::new(ALPN)],
+    );
+    let waiting = async {
+        while fixture.accepts() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        fixture.terminate(&session.address().unwrap());
+    };
+    let (ended, ()) = tokio::join!(
+        timeout(Duration::from_secs(5), server.accept(Alpn::new(ALPN))),
+        waiting
+    );
+    assert!(matches!(
+        ended.expect("accept ends with the session"),
+        Err(TransportError::Closed)
+    ));
+    let asked = fixture.accepts();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        fixture.accepts(),
+        asked,
+        "no accept follows a closed session"
+    );
+    assert!(matches!(
+        server.accept(Alpn::new(ALPN)).await,
+        Err(TransportError::Closed)
+    ));
+    drop(server);
+    fixture.shutdown().await;
+}

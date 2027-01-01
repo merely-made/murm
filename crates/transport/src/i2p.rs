@@ -167,7 +167,10 @@ impl I2pSession {
             return Err(I2pError::Profile);
         }
         tokio::select! {
-            result = self.session.accept() => result.map(|(stream, _)| self.wrap(stream)).map_err(|_| I2pError::Unavailable),
+            result = self.session.accept() => result.map(|(stream, _)| self.wrap(stream)).map_err(|error| {
+                tracing::debug!(cause = %cause(&error), "SAM accept failed");
+                I2pError::Unavailable
+            }),
             _ = self.closed() => Err(I2pError::Unavailable),
         }
     }
@@ -178,6 +181,17 @@ impl I2pSession {
             closed: Box::pin(async move { session.closed().await }),
             ended: false,
         }
+    }
+}
+
+/// A SAM failure without the bridge's own text, which can name a destination.
+fn cause(error: &truchman::Error) -> String {
+    match error {
+        truchman::Error::Io(error) => format!("i/o: {:?}", error.kind()),
+        truchman::Error::Protocol(_) => "unexpected reply".into(),
+        truchman::Error::Refused { .. } => "refused".into(),
+        truchman::Error::LineTooLong => "reply line too long".into(),
+        _ => "other".into(),
     }
 }
 

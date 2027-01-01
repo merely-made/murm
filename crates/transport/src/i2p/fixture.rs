@@ -20,6 +20,8 @@ struct State {
     sequence: u64,
     profiles: Vec<Vec<(String, String)>>,
     connects: usize,
+    accepts: usize,
+    drop_accepted: usize,
 }
 
 pub struct SamFixture {
@@ -64,6 +66,13 @@ impl SamFixture {
     }
     pub fn connects(&self) -> usize {
         self.state.lock().unwrap().connects
+    }
+    pub fn accepts(&self) -> usize {
+        self.state.lock().unwrap().accepts
+    }
+    /// The next `count` accept sockets close once a dialer reaches them, before the peer line.
+    pub fn drop_accepted(&self, count: usize) {
+        self.state.lock().unwrap().drop_accepted = count;
     }
     pub fn terminate(&self, address: &I2pAddress) {
         for session in self.state.lock().unwrap().sessions.values() {
@@ -218,6 +227,7 @@ async fn connection(stream: TcpStream, state: Arc<Mutex<State>>) {
         let (sender, arrival) = oneshot::channel();
         {
             let mut state = state.lock().unwrap();
+            state.accepts += 1;
             let Some(session) = state.sessions.get_mut(id) else {
                 return;
             };
@@ -241,6 +251,13 @@ async fn connection(stream: TcpStream, state: Arc<Mutex<State>>) {
         let Ok((mut outbound, peer)) = arrived else {
             return;
         };
+        {
+            let mut state = state.lock().unwrap();
+            if state.drop_accepted > 0 {
+                state.drop_accepted -= 1;
+                return;
+            }
+        }
         if reader
             .get_mut()
             .write_all(format!("{}\n", peer.to_base64()).as_bytes())
