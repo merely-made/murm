@@ -1,5 +1,5 @@
 [package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 name = "transport-conformance"
 version = "0.1.0"
 edition = "2024"
@@ -31,7 +31,7 @@ tokio-util = { version = "0.7", features = ["compat"] }
 transport = { package = "mere-transport", path = "../../crates/transport", default-features = false, features = ["noise"] }
 
 [workspace.package]
-rust-version = "1.97.1"
+rust-version = "1.101"
 
 [workspace.lints.clippy]
 missing_errors_doc = "warn"

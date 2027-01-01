@@ -35,7 +35,7 @@ iroh endpoint binding. Architecture and active plans live in
 
 ## Build and check
 
-Builds on stable Rust (`rust-toolchain.toml`, MSRV 1.97.1). `Cargo.lock` is
+Builds on stable Rust (`rust-toolchain.toml`, MSRV 1.101). `Cargo.lock` is
 untracked; inspect recorded resolutions via `house resolved show <commit>`.
 
 ```sh

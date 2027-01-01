@@ -5,7 +5,7 @@ members = ["crates/relay", "crates/murm-i2p", "crates/murm-tor", "crates/holder"
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.101"
 license = "MPL-2.0"
 repository = "https://github.com/merely-made/murm"
 
